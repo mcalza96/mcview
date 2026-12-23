@@ -523,6 +523,54 @@ fn toml_edit_invalidates_the_cached_project() {
     );
 }
 
+/// Una fila de la sonda de ejecución, en una carpeta documentada.
+fn deja_sonda(dir: &Path, carpeta: &str, archivo: &str, nombre: &str, linea: u32) {
+    let fila = format!("{{\"f\":\"/srv/{archivo}\",\"q\":\"{nombre}\",\"l\":{linea},\"t\":80}}\n");
+    write(dir, &format!("{carpeta}/liveness-1.jsonl"), &fila);
+}
+
+/// AUD-26: la sonda llega con el servidor ya en marcha y sin que cambie el
+/// código; la llamada siguiente la refleja.
+#[test]
+fn status_sees_a_runtime_probe_that_lands_after_the_first_call() {
+    for carpeta in [".mcview", ".salud"] {
+        let dir = Dir(fixture(&format!("sonda-status{carpeta}")));
+        let toml = fs::read_to_string(dir.0.join("mcview.toml")).unwrap();
+        write(&dir.0, "mcview.toml", &toml.replace("dirs = [\"app/\"]\nproduct", "dirs = [\"app/main.py\"]\nproduct"));
+        write(&dir.0, "app/a.py", "def zeta():\n    return 2\n");
+        let mut srv = Server::start(&dir.0);
+        let mut zeta = || {
+            let p = srv.call(1, "mcview_status", serde_json::json!({"level": "DEAD_CANDIDATE"}));
+            assert_eq!(p["total"], 1, "{carpeta}: {p}");
+            assert_eq!(p["symbols"][0]["name"], "zeta", "{carpeta}: {p}");
+            p["symbols"][0]["status"].clone()
+        };
+        assert_eq!(zeta(), "DEAD_CANDIDATE", "{carpeta}: sin sonda");
+        deja_sonda(&dir.0, carpeta, "app/a.py", "zeta", 1);
+        assert_eq!(zeta(), "ALIVE_PROVEN", "{carpeta}: con sonda");
+    }
+}
+
+/// AUD-26: lo mismo para las marcas de `mcview_process` con `runtime`.
+#[test]
+fn process_sees_a_runtime_probe_that_lands_after_the_first_call() {
+    for carpeta in [".mcview", ".salud"] {
+        let dir = Dir(fixture(&format!("sonda-process{carpeta}")));
+        let mut srv = Server::start(&dir.0);
+        let mut relato = || {
+            let args = serde_json::json!({"target": "main", "runtime": true});
+            let p = srv.call(1, "mcview_process", args);
+            assert_eq!(p["tree"]["steps"][0]["name"], "helper", "{carpeta}: {p}");
+            assert_eq!(p["tree"]["ejecutado"], false, "{carpeta}: main no está en la sonda: {p}");
+            let sin_censo = p["runtime_caveat"].as_str().unwrap().contains("No runtime census found");
+            (p["tree"]["steps"][0]["ejecutado"].clone(), sin_censo)
+        };
+        assert_eq!(relato(), (false.into(), true), "{carpeta}: sin sonda");
+        deja_sonda(&dir.0, carpeta, "app/main.py", "helper", 4);
+        assert_eq!(relato(), (true.into(), false), "{carpeta}: con sonda");
+    }
+}
+
 /// AUD-13: el servidor vivo nota la edición, el archivo nuevo y el borrado en
 /// cada extensión registrada. El borrado es de un archivo viejo: quitarlo no
 /// mueve el mtime más nuevo del árbol.

@@ -123,13 +123,19 @@ sha256_of() {
   fi
 }
 
-# Does this Linux use musl as its libc? Same check as `sistema_es_musl`
-# in crates/cli/src/cmd_update.rs: a libc.musl-* file in /lib or /usr/lib.
+# Does this Linux use musl as its libc? Same check as `es_musl` in
+# crates/cli/src/cmd_update.rs. libc.musl-* is Alpine's own name. Any
+# other musl system only has the ld-musl-* loader, which a glibc system
+# can also have (Debian's `musl` package), so there the glibc loader
+# decides. MCVIEW_TEST_ROOT: another root, for the tests.
 linux_musl() {
-  for _dir in /lib /usr/lib; do
-    for _libc in "$_dir"/libc.musl-*.so.1; do
-      [ -e "$_libc" ] && return 0
-    done
+  _root=${MCVIEW_TEST_ROOT:-}
+  for _libc in "$_root"/lib/libc.musl-* "$_root"/usr/lib/libc.musl-*; do
+    [ -e "$_libc" ] && return 0
+  done
+  [ -e "$_root/lib64/ld-linux-x86-64.so.2" ] && return 1
+  for _libc in "$_root"/lib/ld-musl-* "$_root"/usr/lib/ld-musl-*; do
+    [ -e "$_libc" ] && return 0
   done
   return 1
 }

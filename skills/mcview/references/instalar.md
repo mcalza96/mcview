@@ -47,8 +47,10 @@ on Windows.
 Each `v*` tag publishes one archive per supported target with its `sha256`
 (see the [releases page](https://github.com/mcalza96/mcview/releases)).
 Targets: `aarch64-apple-darwin` (macOS ARM), `x86_64-apple-darwin` (macOS
-Intel), `x86_64-unknown-linux-gnu` (Linux x86_64), `x86_64-pc-windows-msvc`
-(Windows x86_64, a `.zip`).
+Intel), `x86_64-unknown-linux-gnu` (Linux x86_64 with glibc),
+`x86_64-unknown-linux-musl` (since 0.6.0) (Linux x86_64 with musl, such as
+Alpine), `aarch64-unknown-linux-musl` (since 0.6.0) (Linux ARM64),
+`x86_64-pc-windows-msvc` (Windows x86_64, a `.zip`).
 
 macOS and Linux:
 

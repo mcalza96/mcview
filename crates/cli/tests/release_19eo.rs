@@ -214,13 +214,13 @@ fn install_y_update_eligen_lo_mismo_en_linux() {
 
     // La detección de musl es el mismo criterio en los dos archivos.
     let region_musl = update
-        .split("fn sistema_es_musl()")
+        .split("fn es_musl(")
         .nth(1)
         .and_then(|resto| resto.split("fn objetivo_para").next())
-        .expect("sistema_es_musl en cmd_update.rs");
-    for trozo in ["libc.musl-", "\"/lib\"", "\"/usr/lib\""] {
-        assert!(region_musl.contains(trozo), "sistema_es_musl busca {trozo}");
-        assert!(install.contains(trozo.trim_matches('"')), "install.sh busca {trozo}");
+        .expect("es_musl en cmd_update.rs");
+    for trozo in ["libc.musl-", "ld-musl-", "lib64/ld-linux-x86-64.so.2", "usr/lib"] {
+        assert!(region_musl.contains(trozo), "es_musl busca {trozo}");
+        assert!(install.contains(trozo), "install.sh busca {trozo}");
     }
 
     // Las dos tablas Linux: x86_64 según libc, ARM64 a musl.

@@ -202,20 +202,22 @@ fn ultima_version(base: &str, tmp: &Path) -> Result<String, String> {
     ))
 }
 
-/// ¿El sistema usa musl como libc? Mismo criterio que `linux_musl()`
-/// en `scripts/install.sh`: un `libc.musl-*` en `/lib` o `/usr/lib`.
-/// En un sistema sin esas carpetas (macOS, Windows) es falso.
-fn sistema_es_musl() -> bool {
-    ["/lib", "/usr/lib"].iter().any(|dir| {
-        std::fs::read_dir(dir)
-            .map(|mut entradas| {
-                entradas.any(|e| {
-                    e.map(|e| e.file_name().to_string_lossy().starts_with("libc.musl-"))
-                        .unwrap_or(false)
-                })
+/// ¿El sistema bajo `raiz` usa musl como libc? Mismo criterio que
+/// `linux_musl()` en `scripts/install.sh`: `libc.musl-*` es el nombre
+/// propio de Alpine; otro sistema musl solo tiene el cargador
+/// `ld-musl-*`, que también puede estar en uno con glibc (paquete `musl`
+/// de Debian), así que ahí decide el cargador de glibc.
+fn es_musl(raiz: &Path) -> bool {
+    let hay = |prefijo: &str| {
+        ["lib", "usr/lib"].iter().any(|dir| {
+            std::fs::read_dir(raiz.join(dir)).is_ok_and(|entradas| {
+                entradas
+                    .flatten()
+                    .any(|e| e.file_name().to_string_lossy().starts_with(prefijo))
             })
-            .unwrap_or(false)
-    })
+        })
+    };
+    hay("libc.musl-") || (!raiz.join("lib64/ld-linux-x86-64.so.2").exists() && hay("ld-musl-"))
 }
 
 /// El target publicado para este equipo. Misma tabla que
@@ -246,7 +248,7 @@ fn objetivo() -> Result<String, String> {
     objetivo_para(
         std::env::consts::OS,
         std::env::consts::ARCH,
-        sistema_es_musl(),
+        es_musl(Path::new("/")),
     )
 }
 
@@ -964,6 +966,29 @@ mod tests {
         let err = objetivo_para("linux", "riscv64", false).unwrap_err();
         assert!(err.contains("x86_64-unknown-linux-musl"), "{err}");
         assert!(err.contains("aarch64-unknown-linux-musl"), "{err}");
+    }
+
+    #[test]
+    fn es_musl_distingue_los_sistemas() {
+        // (archivos presentes, ¿musl?): los mismos casos que el 6c de
+        // scripts/tests/install_test.sh.
+        let glibc = "lib64/ld-linux-x86-64.so.2";
+        for (nombre, archivos, musl) in [
+            ("alpine", vec!["lib/ld-musl-x86_64.so.1", "lib/libc.musl-x86_64.so.1"], true),
+            ("alpine-gcompat", vec!["lib/libc.musl-x86_64.so.1", glibc], true),
+            ("void-musl", vec!["usr/lib/ld-musl-x86_64.so.1"], true),
+            ("debian", vec![glibc], false),
+            ("debian-con-musl", vec!["lib/ld-musl-x86_64.so.1", glibc], false),
+            ("vacio", vec![], false),
+        ] {
+            let raiz = crate::tmp_test::fixture(nombre);
+            for a in archivos {
+                let p = raiz.join(a);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, "").unwrap();
+            }
+            assert_eq!(es_musl(&raiz), musl, "{nombre}");
+        }
     }
 
     #[test]

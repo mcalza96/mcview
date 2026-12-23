@@ -21,11 +21,8 @@ case $(uname -s)/$(uname -m) in
   Darwin/arm64|Darwin/aarch64) TRIPLE=aarch64-apple-darwin ;;
   Darwin/x86_64) TRIPLE=x86_64-apple-darwin ;;
   Linux/x86_64|Linux/amd64)
-    # La misma elección que install.sh: musl si el sistema es musl.
-    case $(ls /lib/libc.musl-*.so.1 /usr/lib/libc.musl-*.so.1 2>/dev/null | head -n 1) in
-      */libc.musl-*) TRIPLE=x86_64-unknown-linux-musl ;;
-      *) TRIPLE=x86_64-unknown-linux-gnu ;;
-    esac ;;
+    # La elección según la libc se prueba en el caso 6c con raíces falsas.
+    if [ -e /lib64/ld-linux-x86-64.so.2 ]; then TRIPLE=x86_64-unknown-linux-gnu; else TRIPLE=x86_64-unknown-linux-musl; fi ;;
   Linux/arm64|Linux/aarch64) TRIPLE=aarch64-unknown-linux-musl ;;
   *) echo "install_test: sin release falsa para $(uname -s)/$(uname -m)"; exit 0 ;;
 esac
@@ -77,6 +74,7 @@ EOF
 make_release 0.3.0
 make_release 0.2.0
 make_release 0.3.0 aarch64-unknown-linux-musl
+for t in gnu musl; do [ "$TRIPLE" = x86_64-unknown-linux-$t ] || make_release 0.3.0 x86_64-unknown-linux-$t; done
 
 OUT=$TMP/out.txt
 
@@ -287,6 +285,26 @@ sed 's/^/  /' "$OUT"
 grep -q 'for aarch64-unknown-linux-musl' "$OUT" && ok "en ARM64 baja el asset aarch64 musl" || falla "en ARM64 no bajó el asset aarch64 musl"
 v=$("$TMP/p6arm/bin/mcview" --version 2>&1)
 [ "$v" = "0.3.0" ] && ok "en ARM64 instala la última versión" || falla "en ARM64 quedó '$v'"
+
+# --- 6c. Linux x86_64: gnu o musl según los archivos del sistema (raíces falsas).
+mkdir -p "$TMP/fakeuname-x64"
+sed 's/aarch64/x86_64/' "$TMP/fakeuname-arm/uname" > "$TMP/fakeuname-x64/uname"
+chmod 755 "$TMP/fakeuname-x64/uname"
+elige() { # <nombre> <gnu|musl> <archivos...>
+  _n=$1; _libc=$2; shift 2
+  for _a in "$@"; do mkdir -p "$TMP/raiz-$_n/${_a%/*}"; : > "$TMP/raiz-$_n/$_a"; done
+  MCVIEW_TEST_ROOT=$TMP/raiz-$_n; export MCVIEW_TEST_ROOT
+  TEST_PATH=$TMP/fakeuname-x64:$PATH_BASE
+  instala --prefix "$TMP/p6-$_n" > "$OUT" 2>&1
+  TEST_PATH=; unset MCVIEW_TEST_ROOT
+  grep -q "for x86_64-unknown-linux-$_libc" "$OUT" && ok "$_n baja el $_libc" || falla "$_n no bajó el $_libc: $(cat "$OUT")"
+}
+GLIBC=lib64/ld-linux-x86-64.so.2
+elige alpine musl lib/ld-musl-x86_64.so.1 lib/libc.musl-x86_64.so.1
+elige alpine-gcompat musl lib/libc.musl-x86_64.so.1 "$GLIBC"
+elige void-musl musl usr/lib/ld-musl-x86_64.so.1
+elige debian gnu "$GLIBC"
+elige debian-con-musl gnu lib/ld-musl-x86_64.so.1 "$GLIBC"
 
 # --- 7. Reinstalar sobre una versión anterior.
 P4=$TMP/p4

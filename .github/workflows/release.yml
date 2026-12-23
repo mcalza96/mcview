@@ -66,6 +66,11 @@ jobs:
         # Word splitting is intended: `targets` lists every target of
         # this machine, and each one must be installed.
         run: rustup target add ${{ matrix.targets }}
+      # The tree-sitter grammars are C, and the runner images bring no
+      # musl compiler.
+      - name: install the musl C compiler
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.label }}

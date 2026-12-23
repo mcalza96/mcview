@@ -81,6 +81,9 @@ struct Facts {
     /// Métodos sobre variables de patrón tipadas en otro archivo
     /// (T-RUST-19EB), en orden de walk.
     pattern_receivers: Vec<mcview_facts::PatternReceiver>,
+    /// Métodos cuyo receptor se deriva en el grafo (T-RUST-19BD), en
+    /// orden de walk.
+    deferred_receivers: Vec<mcview_facts::DeferredReceiver>,
 }
 
 impl From<&mcview_facts::FileFacts> for Facts {
@@ -139,6 +142,7 @@ impl From<&mcview_facts::FileFacts> for Facts {
                 .map(|u| (u.line as i64, u.name.clone()))
                 .collect(),
             pattern_receivers: f.pattern_receivers.clone(),
+            deferred_receivers: f.deferred_receivers.clone(),
         }
     }
 }
@@ -151,6 +155,16 @@ impl From<&mcview_facts::FileFacts> for Facts {
 struct DeclIndex {
     exact: BTreeMap<(String, String, String, String, Option<u32>), BTreeSet<String>>,
     bare: BTreeMap<(String, String, String, Option<u32>), BTreeSet<(String, String)>>,
+}
+
+/// T-RUST-19BD: retornos declarados de todo el crate. `by_symbol` va
+/// del símbolo definidor (`archivo:línea:nombre`) a su retorno;
+/// `by_owner_method` del tipo dueño resuelto a un método concreto a
+/// los símbolos que lo definen con retorno declarado.
+#[derive(Debug, Clone, Default)]
+struct ReturnIndex {
+    by_symbol: BTreeMap<String, (String, bool)>,
+    by_owner_method: BTreeMap<(String, String), Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -894,6 +908,9 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // T-RUST-19EB: campos declarados de todo el crate, por ruta
     // calificada del dueño y por nombre pelado.
     let mut decl_index = DeclIndex::default();
+    // T-RUST-19BD: retornos declarados de todo el crate, crudos por
+    // archivo; el índice por símbolo se arma tras el paso 1.
+    let mut ret_rows: Vec<(String, mcview_facts::FnReturn)> = Vec::new();
 
     // Paso 1 — composición del inventario.
     for (rel, facts) in facts_by_file {
@@ -1052,6 +1069,12 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
                 .or_default()
                 .insert((d.module.clone(), d.type_path.clone()));
         }
+        // T-RUST-19BD: retornos declarados de este archivo.
+        if cfg.language == "rust" {
+            for r in &facts.fn_returns {
+                ret_rows.push((rel.clone(), r.clone()));
+            }
+        }
     }
     // T-RUST-19AS: archivos bajo `external = [...]` del toml. Se indexan
     // igual que el resto (sus llamadas resuelven y mantienen vivo lo que
@@ -1108,6 +1131,8 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         None
     };
     let idx = ResolveIndex::build(&g);
+    // T-RUST-19BD: el índice de retornos declarados, ya con símbolos.
+    let ret_index = build_return_index(&g, &idx, rs_ctx.as_ref(), &ret_rows);
     let mut edge_build = EdgeStore::default();
     // T-OPT-03: un solo `TsCtx` para toda la construcción (antes se clonaba
     // vacío por archivo): sus memos de resolución valen entre archivos.
@@ -1135,6 +1160,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             ts_ctx.as_mut(),
             go.as_mut(),
             &decl_index,
+            &ret_index,
         );
     }
     drop(alias_by_file);
@@ -1246,6 +1272,7 @@ fn resolve(
     mut ts_ctx: Option<&mut TsCtx>,
     mut go_ctx: Option<&mut GoCtx>,
     decl_index: &DeclIndex,
+    ret_index: &ReturnIndex,
 ) {
     let is_root_module = cfg.is_root_dir(rel);
     // {name: id} sobre by_file ya ordenado: el último gana (el de mayor span).
@@ -1515,6 +1542,10 @@ fn resolve(
         if cfg.language == "rust" && path.is_empty() {
             if let Some(ctx) = rs_ctx {
                 if let Some(tipo) = tipo_de_campo_patron(facts, decl_index, ctx, *line, name) {
+                    path_sintetico = Some(format!("{tipo}::{name}"));
+                } else if let Some(tipo) = tipo_de_receptor_diferido(
+                    facts, decl_index, ret_index, idx, g, ctx, *line, name,
+                ) {
                     path_sintetico = Some(format!("{tipo}::{name}"));
                 }
             }
@@ -2122,6 +2153,274 @@ fn tipo_de_campo_patron(
         }
     }
     (tipos.len() == 1).then(|| tipos.iter().next().cloned()).flatten()
+}
+
+/// T-RUST-19BD: el único símbolo `type` llamado `name` en el módulo de
+/// `path` (normalizada), o el único en todo el grafo si la ruta no
+/// califica o ningún candidato trae módulo conocido. Dos homónimos sin
+/// `use` que decida ⇒ `None`: nunca se afirma por el nombre solo.
+fn resolver_tipo(
+    g: &Graph,
+    idx: &ResolveIndex,
+    ctx: &RsCtx,
+    name: &str,
+    path: &str,
+) -> Option<SymId> {
+    let (_, ids) = idx.by_name_targets(name)?;
+    let cands: Vec<SymId> = ids
+        .iter()
+        .copied()
+        .filter(|&id| g.symbols[idx.sym_key(id)].kind == "type")
+        .collect();
+    if cands.len() == 1 && path.split("::").count() < 2 {
+        return Some(cands[0]);
+    }
+    if path.contains("::") {
+        let norm = ctx.normalizar_ruta(path);
+        let module = norm.rsplit_once("::")?.0;
+        let hits: Vec<SymId> = cands
+            .iter()
+            .copied()
+            .filter(|&id| idx.symmod(id) == Some(module))
+            .collect();
+        if hits.len() == 1 {
+            return Some(hits[0]);
+        }
+        if hits.is_empty() && cands.iter().all(|&id| idx.symmod(id).is_none()) && cands.len() == 1 {
+            return Some(cands[0]);
+        }
+        return None;
+    }
+    (cands.len() == 1).then_some(cands[0])
+}
+
+/// T-RUST-19BD: resuelve una ruta de tipo de retorno (`modulo::Tipo` o
+/// nombre pelado) a su única definición.
+fn resolver_tipo_ruta(
+    g: &Graph,
+    idx: &ResolveIndex,
+    ctx: &RsCtx,
+    type_path: &str,
+) -> Option<SymId> {
+    let name = type_path.rsplit("::").next()?;
+    if name.is_empty() {
+        return None;
+    }
+    resolver_tipo(g, idx, ctx, name, type_path)
+}
+
+/// T-RUST-19BD: arma el índice de retornos: por símbolo definidor y por
+/// (tipo dueño resuelto, método). Un dueño homónimo sin ruta que decida
+/// no entra: su método quedaría ambiguo.
+fn build_return_index(
+    g: &Graph,
+    idx: &ResolveIndex,
+    ctx: Option<&RsCtx>,
+    rows: &[(String, mcview_facts::FnReturn)],
+) -> ReturnIndex {
+    let mut out = ReturnIndex::default();
+    for (rel, r) in rows {
+        if r.type_path.is_empty() {
+            continue;
+        }
+        let sym = format!("{rel}:{}:{}", r.line, r.name);
+        if !g.symbols.contains_key(&sym) {
+            continue;
+        }
+        out.by_symbol
+            .insert(sym.clone(), (r.type_path.clone(), r.wrapped));
+        if r.owner.is_empty() {
+            continue;
+        }
+        let Some(ctx) = ctx else { continue };
+        let Some(owner_id) = resolver_tipo(g, idx, ctx, &r.owner, &r.owner_path) else {
+            continue;
+        };
+        let key = (idx.sym_key(owner_id).to_owned(), r.name.clone());
+        let v = out.by_owner_method.entry(key).or_default();
+        if !v.contains(&sym) {
+            v.push(sym);
+        }
+    }
+    out
+}
+
+/// T-RUST-19BD: el tipo que un método devuelve según su única firma
+/// declarada sobre el tipo `type_id`. Homónimos, envuelto sin `?` o
+/// tipo de retorno no único ⇒ `None`.
+fn retorno_de_metodo(
+    g: &Graph,
+    idx: &ResolveIndex,
+    ctx: &RsCtx,
+    rets: &ReturnIndex,
+    type_id: SymId,
+    method: &str,
+    unwrapped: bool,
+) -> Option<SymId> {
+    let key = (idx.sym_key(type_id).to_owned(), method.to_owned());
+    let syms = rets.by_owner_method.get(&key)?;
+    if syms.len() != 1 {
+        return None;
+    }
+    let (type_path, wrapped) = rets.by_symbol.get(&syms[0])?;
+    if *wrapped && !unwrapped {
+        return None;
+    }
+    resolver_tipo_ruta(g, idx, ctx, type_path)
+}
+
+/// T-RUST-19BD: el tipo que una función libre devuelve: un solo
+/// candidato sin dueño (en el módulo escrito, si lo hay) con retorno
+/// declarado. Homónimos sin resolver ⇒ `None`.
+fn retorno_libre(
+    g: &Graph,
+    idx: &ResolveIndex,
+    ctx: &RsCtx,
+    rets: &ReturnIndex,
+    name: &str,
+    module: &str,
+    unwrapped: bool,
+) -> Option<SymId> {
+    let (_, ids) = idx.by_name_targets(name)?;
+    let mut cands: Vec<SymId> = ids
+        .iter()
+        .copied()
+        .filter(|&id| {
+            g.symbols[idx.sym_key(id)].kind == "function" && idx.dueno(id).is_none()
+        })
+        .collect();
+    if !module.is_empty() {
+        let norm = ctx.normalizar_ruta(module);
+        let hits: Vec<SymId> = cands
+            .iter()
+            .copied()
+            .filter(|&id| idx.symmod(id) == Some(norm.as_ref()))
+            .collect();
+        if !hits.is_empty() {
+            cands = hits;
+        } else if !cands.iter().all(|&id| idx.symmod(id).is_none()) {
+            return None;
+        }
+    }
+    if cands.len() != 1 {
+        return None;
+    }
+    let (type_path, wrapped) = rets.by_symbol.get(idx.sym_key(cands[0]))?;
+    if *wrapped && !unwrapped {
+        return None;
+    }
+    resolver_tipo_ruta(g, idx, ctx, type_path)
+}
+
+/// T-RUST-19BD: recorre una cadena diferida (tope 8, orden estable) y
+/// devuelve el símbolo del tipo del receptor, o `None` ante cualquier
+/// paso que no resuelva a una única definición.
+fn evaluar_cadena(
+    steps: &[mcview_facts::ReceiverStep],
+    decls: &DeclIndex,
+    rets: &ReturnIndex,
+    idx: &ResolveIndex,
+    g: &Graph,
+    ctx: &RsCtx,
+) -> Option<SymId> {
+    use mcview_facts::ReceiverStep as Step;
+    if steps.is_empty() || steps.len() > 8 {
+        return None;
+    }
+    let mut cur: Option<SymId> = None;
+    for step in steps {
+        cur = Some(match step {
+            Step::Root { name, path } => resolver_tipo(g, idx, ctx, name, path)?,
+            Step::Field { field, index } => {
+                let t = cur?;
+                let owner = idx.name(t).to_owned();
+                let tipo_path = match idx.symmod(t) {
+                    Some(module) => {
+                        let key =
+                            (module.to_owned(), owner, String::new(), field.clone(), *index);
+                        let tipos = decls.exact.get(&key)?;
+                        (tipos.len() == 1).then(|| tipos.iter().next().cloned()).flatten()?
+                    }
+                    None => {
+                        let key = (owner, String::new(), field.clone(), *index);
+                        let entries = decls.bare.get(&key)?;
+                        let tipos: BTreeSet<&String> = entries.iter().map(|(_, tp)| tp).collect();
+                        (tipos.len() == 1)
+                            .then(|| tipos.iter().next().map(|s| (*s).clone()))
+                            .flatten()?
+                    }
+                };
+                resolver_tipo_ruta(g, idx, ctx, &tipo_path)?
+            }
+            Step::MethodReturn { method, unwrapped } => {
+                let t = cur?;
+                retorno_de_metodo(g, idx, ctx, rets, t, method, *unwrapped)?
+            }
+            Step::AssocReturn { owner, owner_path, method, unwrapped } => {
+                let t = resolver_tipo(g, idx, ctx, owner, owner_path)?;
+                retorno_de_metodo(g, idx, ctx, rets, t, method, *unwrapped)?
+            }
+            Step::FreeReturn { name, module, unwrapped } => {
+                retorno_libre(g, idx, ctx, rets, name, module, *unwrapped)?
+            }
+        });
+    }
+    cur
+}
+
+/// T-RUST-19BD: si el sitio `(line, method)` lleva un receptor diferido,
+/// el tipo de su cadena resuelto contra el crate (ruta calificada del
+/// tipo). Dos cadenas distintas en el mismo sitio no deciden nada.
+fn tipo_de_receptor_diferido(
+    facts: &Facts,
+    decls: &DeclIndex,
+    rets: &ReturnIndex,
+    idx: &ResolveIndex,
+    g: &Graph,
+    ctx: &RsCtx,
+    line: i64,
+    method: &str,
+) -> Option<String> {
+    let mut tipos: BTreeSet<String> = BTreeSet::new();
+    for d in &facts.deferred_receivers {
+        if d.line as i64 == line && d.method == method {
+            if let Some(id) = evaluar_cadena(&d.steps, decls, rets, idx, g, ctx)
+                .filter(|&id| tipo_tiene_metodo(g, idx, id, method))
+            {
+                let tipo = match idx.symmod(id) {
+                    Some(m) if !m.is_empty() => format!("{m}::{}", idx.name(id)),
+                    _ => idx.name(id).to_owned(),
+                };
+                tipos.insert(tipo);
+            }
+        }
+    }
+    (tipos.len() == 1).then(|| tipos.iter().next().cloned()).flatten()
+}
+
+/// T-RUST-19BD (Do 3): el tipo resuelto tiene al menos un método con
+/// ese nombre (dueño por nombre o trait del `impl`). Sin método propio
+/// —un `Clone` derivado, un método de std— no hay ruta sintética: el
+/// reparto de siempre no debe firmar al único homónimo lejano. El dueño
+/// se guarda por nombre, así que con dos tipos homónimos el método solo
+/// cuenta si vive en el módulo del tipo resuelto.
+fn tipo_tiene_metodo(g: &Graph, idx: &ResolveIndex, type_id: SymId, method: &str) -> bool {
+    let Some((_, ids)) = idx.by_name_targets(method) else {
+        return false;
+    };
+    let tname = idx.name(type_id);
+    let homonimos = idx.by_name_targets(tname).map_or(0, |(_, ts)| {
+        ts.iter()
+            .filter(|&&t| g.symbols[idx.sym_key(t)].kind == "type")
+            .count()
+    });
+    ids.iter().any(|&id| {
+        (homonimos < 2 || idx.symmod(id) == idx.symmod(type_id))
+            && (idx.dueno(id).is_some_and(|d| idx.sym_key(d) == tname)
+                || idx
+                    .impl_traits(id)
+                    .is_some_and(|ts| ts.iter().any(|&t| idx.sym_key(t) == tname)))
+    })
 }
 
 fn sym_ids(idx: &ResolveIndex, ids: Vec<String>) -> Vec<SymId> {

@@ -74,7 +74,7 @@
 //! all, absolute cross-crate calls included.
 
 use crate::children_of;
-use mcview_facts::{blank_strings_and_comments, is_macro_noise, macro_bare_calls, BlockEntry, CfgCond, DeclField, DecoratorEntry, FileFacts, ImplMethod, LocaleScope, MacroUse, MethodOwner, PatternReceiver, RefSite, SkeletonEntry, StringLit, SymbolFact};
+use mcview_facts::{blank_strings_and_comments, BlockEntry, CfgCond, DeclField, DecoratorEntry, DeferredReceiver, FileFacts, FnReturn, ImplMethod, is_macro_noise, LocaleScope, macro_bare_calls, MacroUse, MethodOwner, PatternReceiver, ReceiverStep, RefSite, SkeletonEntry, StringLit, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::{Node, Point};
 
@@ -915,6 +915,33 @@ fn enclosing_impl_type<'a>(
     None
 }
 
+/// T-RUST-19BD: los segmentos escritos del tipo del `impl` envolvente
+/// (`Pila` en `impl Pila`, `crate::pila::Pila` si así se escribió), para
+/// calificarlo por el `use` igual que en [`qualified_type_segs`].
+fn enclosing_impl_segs<'a>(
+    node: Node<'a>,
+    src: &str,
+    parents: &HashMap<usize, Node<'a>>,
+) -> Option<Vec<String>> {
+    let mut cur = node;
+    while let Some(p) = parent_in(cur, parents) {
+        if p.kind() == "impl_item" {
+            let ty = p.child_by_field_name("type")?;
+            let head = if ty.kind() == "generic_type" {
+                ty.child_by_field_name("type")?
+            } else {
+                ty
+            };
+            return path_segments(head, src);
+        }
+        if matches!(p.kind(), "trait_item" | "mod_item" | "source_file") {
+            return None;
+        }
+        cur = p;
+    }
+    None
+}
+
 /// Unwrap a method-call receiver to its base node plus the field names
 /// between base and call, base-outward (`self.mundo.borrow().m()` →
 /// (`self`, [`mundo`])). `borrow()`/`borrow_mut()` calls and
@@ -1229,6 +1256,41 @@ fn return_kind(fn_node: Node, src: &str, self_ty: Option<&str>) -> Option<Return
     }
 }
 
+/// T-RUST-19BD: los segmentos escritos del tipo que una firma devuelve
+/// y su nodo, espejo de [`return_kind`]: directo (`-> T`) o envuelto
+/// (`-> Result<T, _>` / `-> Option<T>`, primer argumento de tipo).
+fn return_type_segs<'a>(fn_node: Node<'a>, src: &str) -> Option<(Vec<String>, Node<'a>, bool)> {
+    let ty = fn_node.child_by_field_name("return_type")?;
+    match ty.kind() {
+        "type_identifier" | "scoped_type_identifier" => {
+            Some((path_segments(ty, src)?, ty, false))
+        }
+        "generic_type" => {
+            let head = ty.child_by_field_name("type")?;
+            let head_name = path_segments(head, src)?.last()?.clone();
+            if !matches!(head_name.as_str(), "Result" | "Option") {
+                return None;
+            }
+            let args = children_of(ty)
+                .into_iter()
+                .find(|c| c.kind() == "type_arguments")?;
+            for a in children_of(args) {
+                if !a.is_named() || a.kind() == "lifetime" {
+                    continue;
+                }
+                return match a.kind() {
+                    "type_identifier" | "scoped_type_identifier" => {
+                        Some((path_segments(a, src)?, a, true))
+                    }
+                    _ => None,
+                };
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
 /// T-RUST-19CO: si `name` es un tipo del proyecto. Lo es si este archivo lo
 /// define, o si la ruta escrita por donde llega no viene de std/core/alloc.
 /// Los tipos de la prelude nunca lo son aunque no haya `use`, y un nombre
@@ -1282,6 +1344,35 @@ fn typed_name_of(
         return None;
     }
     Some(name)
+}
+
+/// T-RUST-19BD: como [`typed_name_of`], pero además la ruta calificada
+/// del tipo en el contexto `caller` (por el `use` del archivo): sin ella
+/// dos tipos homónimos en módulos distintos no se distinguen. Sin ruta
+/// conocida viaja el nombre pelado y el grafo exige definición única.
+#[allow(clippy::too_many_arguments)]
+fn typed_name_and_path(
+    ty: Node,
+    src: &str,
+    generics: &BTreeSet<String>,
+    same_file: &BTreeSet<String>,
+    use_map: &BTreeMap<String, Vec<String>>,
+    own_crate: Option<&str>,
+    caller: &[String],
+    mod_decls: &BTreeSet<String>,
+) -> Option<(String, String)> {
+    let segs = simple_type_segs(ty, src)?;
+    let name = segs.last()?.clone();
+    if name == "Self" || name == "_" || generics.contains(&name) {
+        return None;
+    }
+    if !project_type(&name, Some(&segs), same_file, use_map, own_crate) {
+        return None;
+    }
+    let path = qualified_type_segs(&segs, caller, own_crate, use_map, mod_decls, same_file)
+        .map(|p| p.join("::"))
+        .unwrap_or_else(|| name.clone());
+    Some((name, path))
 }
 
 /// T-RUST-19CO: el tipo de `let x = <valor>` cuando el valor lo dice: una
@@ -1563,7 +1654,68 @@ fn collect_type_decls<'a>(
 enum BindTy {
     Typed(String),
     Deferred(PatTemplate),
+    /// T-RUST-19BD: la cadena diferida de un `let` cuyo inicializador
+    /// nombra un tipo de otro archivo (constructor, retorno libre o de
+    /// método, literal, campo): el grafo la recorre con tope de 8.
+    Chain(Vec<ChainStep>),
 }
+
+/// T-RUST-19BD: un paso de la cadena diferida, espejo de
+/// [`mcview_facts::ReceiverStep`] mientras el extractor aún junta las
+/// ligaduras de la función.
+#[derive(Clone)]
+enum ChainStep {
+    Root { name: String, path: String },
+    Field { field: String, index: Option<u32> },
+    MethodReturn { method: String, unwrapped: bool },
+    AssocReturn { owner: String, owner_path: String, method: String, unwrapped: bool },
+    FreeReturn { name: String, module: String, unwrapped: bool },
+}
+
+impl ChainStep {
+    fn en_hecho(&self) -> ReceiverStep {
+        match self {
+            ChainStep::Root { name, path } => {
+                ReceiverStep::Root { name: name.clone(), path: path.clone() }
+            }
+            ChainStep::Field { field, index } => {
+                ReceiverStep::Field { field: field.clone(), index: *index }
+            }
+            ChainStep::MethodReturn { method, unwrapped } => ReceiverStep::MethodReturn {
+                method: method.clone(),
+                unwrapped: *unwrapped,
+            },
+            ChainStep::AssocReturn { owner, owner_path, method, unwrapped } => {
+                ReceiverStep::AssocReturn {
+                    owner: owner.clone(),
+                    owner_path: owner_path.clone(),
+                    method: method.clone(),
+                    unwrapped: *unwrapped,
+                }
+            }
+            ChainStep::FreeReturn { name, module, unwrapped } => ReceiverStep::FreeReturn {
+                name: name.clone(),
+                module: module.clone(),
+                unwrapped: *unwrapped,
+            },
+        }
+    }
+
+    fn marcar_unwrapped(&mut self) -> bool {
+        match self {
+            ChainStep::MethodReturn { unwrapped, .. }
+            | ChainStep::AssocReturn { unwrapped, .. }
+            | ChainStep::FreeReturn { unwrapped, .. } => {
+                *unwrapped = true;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// T-RUST-19BD: tope de profundidad de las cadenas diferidas.
+const MAX_CHAIN: usize = 8;
 
 /// T-RUST-19EB: el patrón diferido de un campo (sin la llamada: línea,
 /// método y receptor los pone el sitio).
@@ -1585,6 +1737,9 @@ struct ScopedBinding {
     lo: usize,
     hi: usize,
     ty: Option<BindTy>,
+    /// T-RUST-19BD: la ruta calificada del tipo si el `Typed` la conoce
+    /// (parámetro, `let` anotado o campo de patrón, por el `use`).
+    ty_path: Option<String>,
 }
 
 /// T-RUST-19EB: los tipos de una función: el mapa histórico de 19CO
@@ -1602,6 +1757,7 @@ enum ScopedLookup {
     Untyped,
     Typed(String),
     Deferred(PatTemplate),
+    Chain,
 }
 
 /// La variable ligada directamente por un subpatrón (`x`, `mut x`,
@@ -1808,6 +1964,7 @@ struct PatBind {
     name: String,
     pos: usize,
     ty: Option<BindTy>,
+    ty_path: Option<String>,
 }
 
 /// T-RUST-19EB: las variables ligadas directamente por los campos de un
@@ -1887,25 +2044,39 @@ fn pattern_field_bindings<'a>(
             let Some((name, bpos)) = binding_name(c, src) else {
                 continue;
             };
-            let ty = match &kind {
+            let (ty, ty_path) = match &kind {
                 HeadKind::Decl(i) => decls[*i]
                     .tuple
                     .get(cur)
                     .and_then(|ty| {
-                        typed_name_of(*ty, src, &decls[*i].generics, same_file, use_map, own_crate)
+                        typed_name_and_path(
+                            *ty,
+                            src,
+                            &decls[*i].generics,
+                            same_file,
+                            use_map,
+                            own_crate,
+                            &caller,
+                            mod_decls,
+                        )
                     })
-                    .map(BindTy::Typed),
-                HeadKind::Deferred(p) => Some(template(
-                    p,
-                    info.variant.as_deref().unwrap_or(""),
-                    "",
-                    Some(cur as u32),
-                )),
+                    .map(|(n, p)| (Some(BindTy::Typed(n)), Some(p)))
+                    .unwrap_or((None, None)),
+                HeadKind::Deferred(p) => (
+                    Some(template(
+                        p,
+                        info.variant.as_deref().unwrap_or(""),
+                        "",
+                        Some(cur as u32),
+                    )),
+                    None,
+                ),
             };
             out.push(PatBind {
                 name,
                 pos: bpos,
                 ty,
+                ty_path,
             });
         }
     } else {
@@ -1928,26 +2099,35 @@ fn pattern_field_bindings<'a>(
             let Some((name, bpos)) = binding_name(bind, src) else {
                 continue;
             };
-            let ty = match &kind {
+            let (ty, ty_path) = match &kind {
                 HeadKind::Decl(i) => decls[*i]
                     .named
                     .iter()
                     .find(|(fname, _)| *fname == field)
                     .and_then(|(_, ty)| {
-                        typed_name_of(*ty, src, &decls[*i].generics, same_file, use_map, own_crate)
+                        typed_name_and_path(
+                            *ty,
+                            src,
+                            &decls[*i].generics,
+                            same_file,
+                            use_map,
+                            own_crate,
+                            &caller,
+                            mod_decls,
+                        )
                     })
-                    .map(BindTy::Typed),
-                HeadKind::Deferred(p) => Some(template(
-                    p,
-                    info.variant.as_deref().unwrap_or(""),
-                    &field,
+                    .map(|(n, p)| (Some(BindTy::Typed(n)), Some(p)))
+                    .unwrap_or((None, None)),
+                HeadKind::Deferred(p) => (
+                    Some(template(p, info.variant.as_deref().unwrap_or(""), &field, None)),
                     None,
-                )),
+                ),
             };
             out.push(PatBind {
                 name,
                 pos: bpos,
                 ty,
+                ty_path,
             });
         }
     }
@@ -1975,17 +2155,322 @@ fn scoped_receiver(call: Node, src: &str, ft: &FnTypes) -> (Option<String>, Scop
         return (Some(name), ScopedLookup::NotPattern);
     }
     let at = call.start_byte();
-    let best = ft
-        .scoped
-        .iter()
-        .filter(|b| b.name == name && b.pos < at && b.lo <= at && at <= b.hi)
-        .min_by_key(|b| (b.hi - b.lo, std::cmp::Reverse(b.pos)));
+    let best = best_binding(&ft.scoped, &name, at);
     let lookup = match best.and_then(|b| b.ty.clone()) {
         Some(BindTy::Typed(t)) => ScopedLookup::Typed(t),
         Some(BindTy::Deferred(t)) => ScopedLookup::Deferred(t),
+        Some(BindTy::Chain(_)) => ScopedLookup::Chain,
         None => ScopedLookup::Untyped,
     };
     (Some(name), lookup)
+}
+
+/// T-RUST-19BD: la ligadura que manda para `name` en `at`: la de alcance
+/// más ajustado y, a igual alcance, la última escrita (el sombreado de
+/// 19EB, ahora también para las cadenas de `let` de este ticket).
+fn best_binding<'x>(scoped: &'x [ScopedBinding], name: &str, at: usize) -> Option<&'x ScopedBinding> {
+    scoped
+        .iter()
+        .filter(|b| b.name == name && b.pos < at && b.lo <= at && at <= b.hi)
+        .min_by_key(|b| (b.hi - b.lo, std::cmp::Reverse(b.pos)))
+}
+
+/// T-RUST-19BD: el módulo del llamante para calificar tipos escritos en
+/// `node`: la base del archivo más los `mod` en línea que lo envuelven.
+fn caller_mods<'a>(
+    node: Node<'a>,
+    src: &str,
+    parents: &HashMap<usize, Node<'a>>,
+    file_base: &[String],
+) -> Vec<String> {
+    let mut caller = file_base.to_vec();
+    caller.extend(inline_mods(node, src, parents));
+    caller
+}
+
+/// T-RUST-19BD: los segmentos del TIPO de un literal de struct: en
+/// `Verdict::Red { … }` el tipo es `Verdict` (el primer segmento con
+/// forma de tipo); en `crate::pila::Pila { … }` es la ruta entera.
+fn struct_type_segs(segs: &[String]) -> Option<Vec<String>> {
+    let i = segs.iter().position(|s| starts_upper(s))?;
+    if i + 1 < segs.len() && starts_upper(&segs[i + 1]) {
+        Some(segs[..=i].to_vec())
+    } else {
+        Some(segs.to_vec())
+    }
+}
+
+/// T-RUST-19BD: la cadena diferida del receptor completo de una llamada
+/// `expr.m()`: campos (`c.pila`), métodos que devuelven otro tipo
+/// (`p.otra()`) y literales, desde una raíz escrita (parámetro, `let`,
+/// `self`) o desde la cadena diferida de un `let` previo. `None` ante
+/// cualquier forma no reconocida o sobre el tope de 8.
+#[allow(clippy::too_many_arguments)]
+fn receiver_chain_steps<'a>(
+    expr_in: Node<'a>,
+    src: &str,
+    parents: &HashMap<usize, Node<'a>>,
+    scoped: &[ScopedBinding],
+    file_base: &[String],
+    same_file: &BTreeSet<String>,
+    use_map: &BTreeMap<String, Vec<String>>,
+    own_crate: Option<&str>,
+    mod_decls: &BTreeSet<String>,
+) -> Option<Vec<ChainStep>> {
+    let expr = transparent_base(expr_in, src)?;
+    match expr.kind() {
+        "identifier" => {
+            let name = text(expr, src).to_owned();
+            if name == "self" {
+                let segs = enclosing_impl_segs(expr, src, parents)?;
+                let tname = segs.last()?.clone();
+                let caller = caller_mods(expr, src, parents, file_base);
+                let path =
+                    qualified_type_segs(&segs, &caller, own_crate, use_map, mod_decls, same_file)
+                        .map(|p| p.join("::"))
+                        .unwrap_or_else(|| tname.clone());
+                return Some(vec![ChainStep::Root { name: tname, path }]);
+            }
+            let b = best_binding(scoped, &name, expr.start_byte())?;
+            match &b.ty {
+                Some(BindTy::Chain(steps)) => Some(steps.clone()),
+                Some(BindTy::Typed(t)) => Some(vec![ChainStep::Root {
+                    name: t.clone(),
+                    path: b.ty_path.clone().unwrap_or_else(|| t.clone()),
+                }]),
+                _ => None,
+            }
+        }
+        "field_expression" => {
+            let value = expr.child_by_field_name("value")?;
+            let field = text(expr.child_by_field_name("field")?, src).to_owned();
+            let mut steps = receiver_chain_steps(
+                value, src, parents, scoped, file_base, same_file, use_map, own_crate, mod_decls,
+            )?;
+            steps.push(ChainStep::Field { field, index: None });
+            (steps.len() <= MAX_CHAIN).then_some(steps)
+        }
+        "call_expression" => {
+            let mut func = expr.child_by_field_name("function")?;
+            while func.kind() == "generic_function" {
+                func = func.child_by_field_name("function")?;
+            }
+            if func.kind() != "field_expression" {
+                return None;
+            }
+            let recv = func.child_by_field_name("value")?;
+            let method = text(func.child_by_field_name("field")?, src).to_owned();
+            let mut steps = receiver_chain_steps(
+                recv, src, parents, scoped, file_base, same_file, use_map, own_crate, mod_decls,
+            )?;
+            steps.push(ChainStep::MethodReturn { method, unwrapped: false });
+            (steps.len() <= MAX_CHAIN).then_some(steps)
+        }
+        "try_expression" => {
+            let inner = expr
+                .child_by_field_name("value")
+                .or_else(|| children_of(expr).into_iter().find(|c| c.is_named()))?;
+            let mut steps = receiver_chain_steps(
+                inner, src, parents, scoped, file_base, same_file, use_map, own_crate, mod_decls,
+            )?;
+            if steps.last_mut().is_some_and(|last| last.marcar_unwrapped()) {
+                Some(steps)
+            } else {
+                None
+            }
+        }
+        "struct_expression" => {
+            let segs = constructed_segments(expr, src)?;
+            let tsegs = struct_type_segs(&segs)?;
+            let tname = tsegs.last()?.clone();
+            if !project_type(&tname, Some(&tsegs), same_file, use_map, own_crate) {
+                return None;
+            }
+            let caller = caller_mods(expr, src, parents, file_base);
+            let path =
+                qualified_type_segs(&tsegs, &caller, own_crate, use_map, mod_decls, same_file)
+                    .map(|p| p.join("::"))
+                    .unwrap_or_else(|| tname.clone());
+            Some(vec![ChainStep::Root { name: tname, path }])
+        }
+        _ => None,
+    }
+}
+
+/// T-RUST-19BD: la cadena diferida de `let x = <valor>` cuando el valor
+/// lo dice solo a medias desde este archivo: `Pila::new()` o
+/// `crear()` (el retorno vive en otro archivo), `p.otra()` (el método
+/// también), un literal de struct o un campo de otro tipo. El tipo
+/// externo (`Vec::new`) no se difiere: queda como hoy, sin arista.
+#[allow(clippy::too_many_arguments)]
+fn initializer_chain<'a>(
+    value: Node<'a>,
+    src: &str,
+    fn_node: Node<'a>,
+    parents: &HashMap<usize, Node<'a>>,
+    generics: &BTreeSet<String>,
+    same_file: &BTreeSet<String>,
+    use_map: &BTreeMap<String, Vec<String>>,
+    own_crate: Option<&str>,
+    mod_decls: &BTreeSet<String>,
+    file_base: &[String],
+    bound_here: &BTreeSet<String>,
+    scoped: &[ScopedBinding],
+) -> Option<Vec<ChainStep>> {
+    let caller = caller_mods(fn_node, src, parents, file_base);
+    let mut unwrapped = false;
+    let mut v = value;
+    loop {
+        match v.kind() {
+            "try_expression" => {
+                unwrapped = true;
+                v = v
+                    .child_by_field_name("value")
+                    .or_else(|| children_of(v).into_iter().find(|c| c.is_named()))?;
+            }
+            "parenthesized_expression" => {
+                v = children_of(v).into_iter().find(|c| c.is_named())?;
+            }
+            _ => break,
+        }
+    }
+    let mut steps = match v.kind() {
+        "call_expression" => {
+            let mut func = v.child_by_field_name("function")?;
+            while func.kind() == "generic_function" {
+                func = func.child_by_field_name("function")?;
+            }
+            match func.kind() {
+                "scoped_identifier" => {
+                    let segs = path_segments(func, src)?;
+                    if segs.len() < 2 {
+                        return None;
+                    }
+                    let fname = segs.last()?.clone();
+                    let mut owner_segs = segs[..segs.len() - 1].to_vec();
+                    if owner_segs.last().map(String::as_str) == Some("Self") {
+                        owner_segs = enclosing_impl_segs(func, src, parents)?;
+                    }
+                    let tname = owner_segs.last()?.clone();
+                    if !starts_upper(&tname) || generics.contains(&tname) {
+                        return None;
+                    }
+                    if !project_type(&tname, Some(&owner_segs), same_file, use_map, own_crate) {
+                        return None;
+                    }
+                    let owner_path = qualified_type_segs(
+                        &owner_segs,
+                        &caller,
+                        own_crate,
+                        use_map,
+                        mod_decls,
+                        same_file,
+                    )
+                    .map(|p| p.join("::"))
+                    .unwrap_or_else(|| tname.clone());
+                    vec![ChainStep::AssocReturn {
+                        owner: tname,
+                        owner_path,
+                        method: fname,
+                        unwrapped,
+                    }]
+                }
+                "identifier" => {
+                    let fname = text(func, src).to_owned();
+                    if bound_here.contains(&fname) || starts_upper(&fname) {
+                        return None;
+                    }
+                    let module = qualified_type_segs(
+                        std::slice::from_ref(&fname),
+                        &caller,
+                        own_crate,
+                        use_map,
+                        mod_decls,
+                        same_file,
+                    )
+                    .map(|p| p[..p.len().saturating_sub(1)].join("::"))
+                    .unwrap_or_default();
+                    vec![ChainStep::FreeReturn { name: fname, module, unwrapped }]
+                }
+                "field_expression" => {
+                    let recv = func.child_by_field_name("value")?;
+                    let method = text(func.child_by_field_name("field")?, src).to_owned();
+                    let mut s = receiver_chain_steps(
+                        recv,
+                        src,
+                        parents,
+                        scoped,
+                        file_base,
+                        same_file,
+                        use_map,
+                        own_crate,
+                        mod_decls,
+                    )?;
+                    s.push(ChainStep::MethodReturn { method, unwrapped });
+                    s
+                }
+                _ => return None,
+            }
+        }
+        _ => {
+            let mut s = receiver_chain_steps(
+                value, src, parents, scoped, file_base, same_file, use_map, own_crate, mod_decls,
+            )?;
+            if unwrapped
+                && !s.last_mut().is_some_and(|last| last.marcar_unwrapped())
+            {
+                return None;
+            }
+            s
+        }
+    };
+    if steps.len() > MAX_CHAIN {
+        return None;
+    }
+    // El `?` ya quedó marcado en el paso de retorno; un try sobre otra
+    // forma no tipa (lo cubre el armado de la cadena).
+    let _ = &mut steps;
+    Some(steps)
+}
+
+/// T-RUST-19BD: la cadena diferida de un sitio `expr.m()` que ningún
+/// camino de 19CO/19EB/19DK resolvió: un local ligado por un `let` con
+/// cadena (el sombreado manda por posición) o un receptor compuesto
+/// (campo, método o literal). Devuelve el nombre del local (`""` si el
+/// receptor no es un nombre solo) y los pasos.
+#[allow(clippy::too_many_arguments)]
+fn deferred_for_call<'a>(
+    call: Node<'a>,
+    src: &str,
+    ft: &FnTypes,
+    parents: &HashMap<usize, Node<'a>>,
+    file_base: &[String],
+    same_file: &BTreeSet<String>,
+    use_map: &BTreeMap<String, Vec<String>>,
+    own_crate: Option<&str>,
+    mod_decls: &BTreeSet<String>,
+) -> Option<(String, Vec<ChainStep>)> {
+    let func = call.child_by_field_name("function")?;
+    if func.kind() != "field_expression" {
+        return None;
+    }
+    let recv = func.child_by_field_name("value")?;
+    let base = transparent_base(recv, src)?;
+    if base.kind() == "identifier" {
+        let name = text(base, src).to_owned();
+        if name == "self" {
+            return None;
+        }
+        let b = best_binding(&ft.scoped, &name, call.start_byte())?;
+        return match &b.ty {
+            Some(BindTy::Chain(steps)) => Some((name, steps.clone())),
+            _ => None,
+        };
+    }
+    let steps = receiver_chain_steps(
+        recv, src, parents, &ft.scoped, file_base, same_file, use_map, own_crate, mod_decls,
+    )?;
+    Some((String::new(), steps))
 }
 
 /// T-RUST-19CO: tipo de cada local/parámetro de una función, solo cuando es
@@ -2012,6 +2497,9 @@ fn local_type_env<'a>(
     mod_decls: &BTreeSet<String>,
 ) -> FnTypes {
     let generics: BTreeSet<String> = generic_bounds(fn_node, src).into_keys().collect();
+    // T-RUST-19BD: el módulo de la función, para calificar los tipos que
+    // escriben sus parámetros y `let` (el `use` decide entre homónimos).
+    let caller_fn = caller_mods(fn_node, src, parents, file_base);
     // Cada nombre ligado deja un evento en orden de walk: `Some(tipo)` si esa
     // ligadura lo sabe, `None` si no (o si es una reasignación/sombra). Solo
     // sobrevive el nombre con UN evento y de tipo conocido.
@@ -2078,6 +2566,7 @@ fn local_type_env<'a>(
                 lo,
                 hi,
                 ty: b.ty.clone(),
+                ty_path: b.ty_path.clone(),
             });
         }
         let mut names = BTreeSet::new();
@@ -2090,6 +2579,7 @@ fn local_type_env<'a>(
                     lo,
                     hi,
                     ty: None,
+                    ty_path: None,
                 });
             }
         }
@@ -2107,16 +2597,26 @@ fn local_type_env<'a>(
                 continue;
             };
             if pat.kind() == "identifier" {
-                let t = typed_name_of(ty, src, &generics, same_file, use_map, own_crate);
+                let t = typed_name_and_path(
+                    ty,
+                    src,
+                    &generics,
+                    same_file,
+                    use_map,
+                    own_crate,
+                    &caller_fn,
+                    mod_decls,
+                );
                 let nm = text(pat, src).to_owned();
                 scoped.push(ScopedBinding {
                     name: nm.clone(),
                     pos: pat.start_byte(),
                     lo: fn_node.start_byte(),
                     hi: fn_node.end_byte(),
-                    ty: t.clone().map(BindTy::Typed),
+                    ty: t.as_ref().map(|(n, _)| BindTy::Typed(n.clone())),
+                    ty_path: t.as_ref().map(|(_, p)| p.clone()),
                 });
-                bind(&mut events, nm, t);
+                bind(&mut events, nm, t.map(|(n, _)| n));
             } else {
                 push_scoped(
                     &mut scoped,
@@ -2138,7 +2638,10 @@ fn local_type_env<'a>(
             }
         }
     }
-    let mut stack: Vec<Node> = children_of(fn_node);
+    // En el orden en que se escribe: la cadena de un `let` sale de las
+    // ligaduras anteriores, y al revés tomaba el tipo ya sombreado
+    // (`let p = otra(); let x = p.m();` con un parámetro `p`).
+    let mut stack: Vec<Node> = children_of(fn_node).into_iter().rev().collect();
     while let Some(n) = stack.pop() {
         match n.kind() {
             "function_item" | "function_signature_item" => continue,
@@ -2227,28 +2730,80 @@ fn local_type_env<'a>(
                     );
                     bind_pattern(&mut events, pat);
                     // El valor también se recorre: puede traer un `match`.
-                    stack.extend(children_of(n));
+                    stack.extend(children_of(n).into_iter().rev());
                     continue;
                 }
-                let ty = if let Some(ty) = n.child_by_field_name("type") {
-                    typed_name_of(ty, src, &generics, same_file, use_map, own_crate)
-                } else if let Some(v) = n.child_by_field_name("value") {
-                    initializer_type(
-                        v, src, fn_node, parents, &generics, same_file, use_map, own_crate,
-                        free_returns, method_returns, &bound_here,
-                    )
-                } else {
-                    None
-                };
+                // T-RUST-19BD: primero lo que el archivo ya sabe (19CO);
+                // si el inicializador nombra un tipo de otro archivo, la
+                // ligadura viaja diferida y el grafo la completa. El
+                // evento del mapa histórico sigue `None` en ese caso: el
+                // sombreado múltiple no gana el mapa, gana la posición.
+                let (bind_ty, ty_path, event_ty): (Option<BindTy>, Option<String>, Option<String>) =
+                    if let Some(ty) = n.child_by_field_name("type") {
+                        match typed_name_and_path(
+                            ty,
+                            src,
+                            &generics,
+                            same_file,
+                            use_map,
+                            own_crate,
+                            &caller_fn,
+                            mod_decls,
+                        ) {
+                            Some((tn, tp)) => {
+                                (Some(BindTy::Typed(tn.clone())), Some(tp), Some(tn))
+                            }
+                            None => (None, None, None),
+                        }
+                    } else if let Some(v) = n.child_by_field_name("value") {
+                        match initializer_type(
+                            v, src, fn_node, parents, &generics, same_file, use_map, own_crate,
+                            free_returns, method_returns, &bound_here,
+                        ) {
+                            Some(t) => {
+                                let tp = qualified_type_segs(
+                                    std::slice::from_ref(&t),
+                                    &caller_fn,
+                                    own_crate,
+                                    use_map,
+                                    mod_decls,
+                                    same_file,
+                                )
+                                .map(|p| p.join("::"))
+                                .unwrap_or_else(|| t.clone());
+                                (Some(BindTy::Typed(t.clone())), Some(tp), Some(t))
+                            }
+                            None => match initializer_chain(
+                                v,
+                                src,
+                                fn_node,
+                                parents,
+                                &generics,
+                                same_file,
+                                use_map,
+                                own_crate,
+                                mod_decls,
+                                file_base,
+                                &bound_here,
+                                &scoped,
+                            ) {
+                                Some(steps) => (Some(BindTy::Chain(steps)), None, None),
+                                None => (None, None, None),
+                            },
+                        }
+                    } else {
+                        (None, None, None)
+                    };
                 let nm = text(pat, src).to_owned();
                 scoped.push(ScopedBinding {
                     name: nm.clone(),
                     pos: pat.start_byte(),
                     lo: n.end_byte(),
                     hi: block_end(n),
-                    ty: ty.clone().map(BindTy::Typed),
+                    ty: bind_ty,
+                    ty_path,
                 });
-                bind(&mut events, nm, ty);
+                bind(&mut events, nm, event_ty);
             }
             "let_condition" => {
                 if let Some(pat) = n.child_by_field_name("pattern") {
@@ -2334,6 +2889,7 @@ fn local_type_env<'a>(
                             lo: n.start_byte(),
                             hi: block_end(n),
                             ty: None,
+                            ty_path: None,
                         });
                         bind(&mut events, text(left, src).to_owned(), None);
                     }
@@ -2341,7 +2897,7 @@ fn local_type_env<'a>(
             }
             _ => {}
         }
-        stack.extend(children_of(n));
+        stack.extend(children_of(n).into_iter().rev());
     }
     let env = events
         .into_iter()
@@ -4097,6 +4653,133 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
             None => free_returns.entry(fname).or_default().push(rk),
         }
     }
+    // T-RUST-19BD: el retorno declarado que este archivo exporta para
+    // que el grafo complete las cadenas diferidas de otros archivos.
+    // Solo tipos simples del proyecto (el mismo criterio de 19CO) y
+    // nunca desde una declaración de trait: allí `Self` no es el tipo
+    // del impl y el método no tiene dueño concreto.
+    let mut fn_returns: Vec<FnReturn> = Vec::new();
+    for &n in &function_nodes {
+        let Some(nm) = n.child_by_field_name("name") else {
+            continue;
+        };
+        let fname = text(nm, src).to_owned();
+        let owner_segs = enclosing_impl_segs(n, src, &parents);
+        let owner = owner_segs.as_ref().and_then(|s| s.last().cloned());
+        let Some(rk) = return_kind(n, src, owner.as_deref()) else {
+            continue;
+        };
+        // ¿Dentro de un `trait_item`? Entonces no hay impl que la posea.
+        {
+            let mut cur = n;
+            let mut en_trait = false;
+            while let Some(p) = parent_in(cur, &parents) {
+                if p.kind() == "trait_item" {
+                    en_trait = true;
+                    break;
+                }
+                if p.kind() == "impl_item" {
+                    break;
+                }
+                cur = p;
+            }
+            if en_trait {
+                continue;
+            }
+        }
+        let Some((segs, ret_node, wrapped)) = return_type_segs(n, src) else {
+            continue;
+        };
+        let wrapped = wrapped || matches!(rk, ReturnKind::Wrapped(_));
+        let generics_fn = generic_bounds(n, src);
+        let caller = caller_mods(n, src, &parents, &file_base);
+        let es_self = segs.last().map(String::as_str) == Some("Self");
+        let (type_name, type_path) = if es_self {
+            let (Some(oname), Some(osegs)) = (owner.clone(), owner_segs.clone()) else {
+                continue;
+            };
+            if !project_type(&oname, Some(&osegs), &same_file, &use_map, own_crate.as_deref()) {
+                continue;
+            }
+            let p = resolve_site(n, Some(osegs.clone()));
+            let p = if !p.is_empty() {
+                p
+            } else {
+                qualified_type_segs(
+                    &osegs,
+                    &caller,
+                    own_crate.as_deref(),
+                    &use_map,
+                    &mod_decls,
+                    &same_file,
+                )
+                .map(|q| q.join("::"))
+                .unwrap_or_else(|| oname.clone())
+            };
+            (oname, p)
+        } else {
+            let Some(tname) = segs.last().cloned() else {
+                continue;
+            };
+            if tname == "_" || generics_fn.contains_key(&tname) {
+                continue;
+            }
+            if !project_type(
+                &tname,
+                Some(&segs),
+                &same_file,
+                &use_map,
+                own_crate.as_deref(),
+            ) {
+                continue;
+            }
+            let p = resolve_site(ret_node, Some(segs.clone()));
+            let p = if !p.is_empty() {
+                p
+            } else {
+                qualified_type_segs(
+                    &segs,
+                    &caller,
+                    own_crate.as_deref(),
+                    &use_map,
+                    &mod_decls,
+                    &same_file,
+                )
+                .map(|q| q.join("::"))
+                .unwrap_or_else(|| tname.clone())
+            };
+            (tname, p)
+        };
+        let owner_path = match &owner_segs {
+            Some(osegs) => {
+                let p = resolve_site(n, Some(osegs.clone()));
+                if !p.is_empty() {
+                    p
+                } else {
+                    qualified_type_segs(
+                        osegs,
+                        &caller,
+                        own_crate.as_deref(),
+                        &use_map,
+                        &mod_decls,
+                        &same_file,
+                    )
+                    .map(|q| q.join("::"))
+                    .unwrap_or_else(|| owner.clone().unwrap_or_default())
+                }
+            }
+            None => String::new(),
+        };
+        fn_returns.push(FnReturn {
+            line: line_of(n),
+            name: fname,
+            owner: owner.unwrap_or_default(),
+            owner_path,
+            type_name,
+            type_path,
+            wrapped,
+        });
+    }
     let mut fn_types: HashMap<usize, FnTypes> = HashMap::new();
     for &n in &function_nodes {
         let env = local_type_env(
@@ -4191,6 +4874,10 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
     // declara en otro archivo; el grafo los resuelve contra
     // `decl_fields` de todo el crate.
     let mut pattern_receivers: Vec<PatternReceiver> = Vec::new();
+    // T-RUST-19BD: métodos cuyo receptor se deriva de un tipo declarado
+    // en otro archivo; el grafo completa la cadena contra los retornos
+    // y campos declarados de todo el crate.
+    let mut deferred_receivers: Vec<DeferredReceiver> = Vec::new();
     // `local_bindings` por función, calculado en el primer sitio que lo pide
     // y reusado por el resto de los sitios de esa misma función.
     let mut local_bindings_memo: HashMap<usize, LocalBindings> = HashMap::new();
@@ -4270,6 +4957,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                                 });
                                             }
                                         }
+                                        ScopedLookup::Chain => {}
                                         ScopedLookup::NotPattern | ScopedLookup::Untyped => {}
                                     }
                                 }
@@ -4295,6 +4983,35 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                 let mut full = tr;
                                 full.push(name.clone());
                                 segs = Some(full);
+                            }
+                        }
+                        // T-RUST-19BD: lo que queda es un tipo declarado
+                        // en otro archivo —un `let` con constructor o
+                        // retorno importado, un campo de otro archivo, un
+                        // método que devuelve otro tipo—: el sitio viaja
+                        // sin ruta y con la cadena diferida para el grafo.
+                        if segs.is_none() {
+                            if let Some(fnode) = enclosing_fn(n, &parents) {
+                                if let Some(ft) = fn_types.get(&fnode.id()) {
+                                    if let Some((receiver, steps)) = deferred_for_call(
+                                        n,
+                                        src,
+                                        ft,
+                                        &parents,
+                                        &file_base,
+                                        &same_file,
+                                        &use_map,
+                                        own_crate.as_deref(),
+                                        &mod_decls,
+                                    ) {
+                                        deferred_receivers.push(DeferredReceiver {
+                                            line: line_of(n),
+                                            method: name.clone(),
+                                            receiver,
+                                            steps: steps.iter().map(|s| s.en_hecho()).collect(),
+                                        });
+                                    }
+                                }
                             }
                         }
                         // T-RUST-04Q3 (a): an associated call
@@ -4892,6 +5609,9 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         // T-RUST-19EB: campos declarados y receptores de patrón diferidos.
         decl_fields,
         pattern_receivers,
+        // T-RUST-19BD: receptores diferidos y retornos declarados.
+        deferred_receivers,
+        fn_returns,
     })
 }
 

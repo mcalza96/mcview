@@ -92,6 +92,7 @@ args = ["--mcp"]
 | What happens, in what order | `mcview --sequence <target> --all` |
 | How do my repositories join | `mcview --seams` |
 | What is unused here | `mcview --status DEAD_CANDIDATE` |
+| Where structural debt piles up | `mcview --debt` |
 | Explain it to someone who will not read the code | `mcview --blueprint` |
 
 Every command also answers over MCP where a JSON result fits — MCP (14 tools), started
@@ -137,15 +138,17 @@ approved with green CI), and an `isRecord` helper copied with two behaviours
 ([JetBrains/thinkrail#1685](https://github.com/JetBrains/thinkrail/issues/1685),
 confirmed by a maintainer). Copies that drifted — not vulnerabilities.
 
-| command | this workspace | openship (1.38M lines) |
-|---|---|---|
-| `--orient` | 0.29 s · 0.16 s CPU | 0.95 s · 1.15 s CPU |
-| `--sequence --all` | 0.10 s · 0.07 s CPU | 1.05 s · 1.04 s CPU |
-| `--status` | 0.36 s · 0.08 s CPU | 0.56 s · 0.69 s CPU |
-| cold analysis (first run) | 5.82 s · 9.95 s CPU | 34.47 s · 51.53 s CPU |
+| command | this workspace | ripgrep (58.5k lines) | openship (1.38M lines) |
+|---|---|---|---|
+| `--orient` | 0.11 s · 0.13 s CPU | 0.35 s · 0.34 s CPU | 1.53 s · 1.79 s CPU |
+| `--sequence --all` | 0.05 s · 0.04 s CPU | 0.16 s · 0.15 s CPU | 1.27 s · 1.25 s CPU |
+| `--status` | 0.06 s · 0.06 s CPU | 0.05 s · 0.05 s CPU | 0.64 s · 0.72 s CPU |
+| `--json` (after adding a function) | 0.76 s · 0.90 s CPU | 1.23 s · 1.25 s CPU | 15.75 s · 17.48 s CPU |
+| cold analysis (first run) | 3.01 s · 5.18 s CPU | 1.86 s · 2.73 s CPU | 35.51 s · 58.19 s CPU |
 
-Measured 2026-12-23 on an 18-core Linux machine under load (load average ~9), so wall-clock runs high;
-CPU time is the steadier figure.
+Measured 2026-12-23 on an 18-core Linux machine (Intel Core Ultra 5 125H, 15.3 GB of RAM) in use
+(load average 10.52 at start), 2 Rayon threads, median of 3 runs per row. CPU time is the steadier
+figure.
 
 Full figures, dates and how to regenerate them: [docs/measurements.md](docs/measurements.md).
 

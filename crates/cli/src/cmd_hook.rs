@@ -1984,9 +1984,8 @@ mod tests {
 
     /// A scratch project with a config and an index, so `respond` reaches the
     /// session guide; removed by the caller.
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("mcview-19bp-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn scratch(name: &str) -> crate::tmp_test::Dir {
+        let dir = crate::tmp_test::fixture(name);
         std::fs::create_dir_all(dir.join(".mcview").join("cache")).unwrap();
         std::fs::write(dir.join("mcview.toml"), "").unwrap();
         dir
@@ -2036,7 +2035,7 @@ mod tests {
 
     #[test]
     fn same_text_ignores_crlf_but_not_content() {
-        let d = std::env::temp_dir().join(format!("mcview-crlf-{}", std::process::id()));
+        let d = crate::tmp_test::fixture("crlf");
         std::fs::create_dir_all(&d).unwrap();
         let (a, b, c) = (d.join("a"), d.join("b"), d.join("c"));
         std::fs::write(&a, "x\ny\n").unwrap();

@@ -7,7 +7,7 @@ use common::*;
 
 use serde_json::Value;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 const TOML_MINI: &str = "[project]\nname = \"mini\"\nroot = \".\"\n\n\
@@ -33,7 +33,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
-fn proyecto_rust(name: &str, main_rs: &str) -> PathBuf {
+fn proyecto_rust(name: &str, main_rs: &str) -> Dir {
     let dir = fixture(name);
     write(
         &dir,
@@ -50,7 +50,7 @@ fn proyecto_rust(name: &str, main_rs: &str) -> PathBuf {
     dir
 }
 
-fn proyecto_con_copias(name: &str) -> PathBuf {
+fn proyecto_con_copias(name: &str) -> Dir {
     let dir = fixture(name);
     write(&dir, "mcview.toml", TOML_MINI);
     write(&dir, "app/a.py", COPIA_A);

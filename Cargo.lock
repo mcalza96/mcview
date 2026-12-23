@@ -184,6 +184,7 @@ version = "0.5.0"
 dependencies = [
  "mcview-extract",
  "mcview-facts",
+ "mcview-golden",
  "mcview-graph",
  "mcview-index",
  "mcview-views",
@@ -201,6 +202,7 @@ version = "0.5.0"
 dependencies = [
  "flate2",
  "mcview-facts",
+ "mcview-golden",
  "rayon",
  "serde_json",
  "sha2",
@@ -248,6 +250,7 @@ version = "0.5.0"
 dependencies = [
  "mcview-extract",
  "mcview-facts",
+ "mcview-golden",
  "mcview-graph",
  "mcview-views",
  "rayon",
@@ -570,6 +573,7 @@ version = "0.5.0"
 dependencies = [
  "mcview-extract",
  "mcview-facts",
+ "mcview-golden",
  "mcview-graph",
  "mcview-index",
  "mcview-views",

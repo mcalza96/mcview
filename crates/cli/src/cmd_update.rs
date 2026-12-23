@@ -913,8 +913,7 @@ mod tests {
 
     #[test]
     fn procedencia_exige_prefijo_del_instalador() {
-        let base = std::env::temp_dir().join(format!("mcview-update-prov-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = crate::tmp_test::fixture("update-prov");
         let bin = base.join("bin");
         let estado = base.join("share").join("mcview-rust");
         std::fs::create_dir_all(&estado).unwrap();

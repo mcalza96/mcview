@@ -8,9 +8,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 mod common;
-use common::{fixture, json, mcp, run, write};
+use common::{fixture, Dir, json, mcp, run, write};
 
-fn proyecto_base() -> std::path::PathBuf {
+fn proyecto_base() -> Dir {
     let dir = fixture("calls19be");
     write(
         &dir,

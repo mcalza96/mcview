@@ -14,19 +14,11 @@ mod common;
 use common::*;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-fn repo_fresco(prefijo: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "mcview-19q-{prefijo}-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+fn repo_fresco(prefijo: &str) -> Dir {
+    let dir = common::fixture(prefijo);
     git(&dir, &["init", "-q"], &[]);
     git(&dir, &["config", "user.email", "t@t"], &[]);
     git(&dir, &["config", "user.name", "t"], &[]);
@@ -331,12 +323,7 @@ fn shallow_explica_sin_fallar() {
     .unwrap();
     commit(&base, "una sin uso");
     let src = format!("file://{}", base.display());
-    let dir = std::env::temp_dir().join(format!(
-        "mcview-19q-shallow-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = fixture("19q-shallow-clon");
     let out = Command::new("git")
         .args(["clone", "--depth", "1", "-q", &src, &dir.to_string_lossy()])
         .output()

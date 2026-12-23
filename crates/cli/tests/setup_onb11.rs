@@ -104,7 +104,8 @@ fn agente_falso(raíz_bin: &Path, nombre: &str) {
 /// Raíz temporal con HOME y proyecto git mínimo ya configurado (para que
 /// el plan no tenga otro paso pendiente más que skill/MCP/hooks).
 fn escenario(nombre: &str) -> (Dir, PathBuf, PathBuf) {
-    let raíz = fixture(&format!("setup-onb11-{nombre}"));
+    let guarda = fixture(&format!("setup-onb11-{nombre}"));
+    let raíz = guarda.path().to_path_buf();
     let home = raíz.join("home");
     let proyecto = raíz.join("proyecto");
     fs::create_dir_all(&home).unwrap();
@@ -120,7 +121,7 @@ fn escenario(nombre: &str) -> (Dir, PathBuf, PathBuf) {
         "mcview.toml",
         "[project]\nname = \"shop\"\nroot = \".\"\n\n[roots]\ndirs = [\"app/\"]\n",
     );
-    (Dir(raíz.clone()), raíz, proyecto)
+    (guarda, raíz, proyecto)
 }
 
 fn json_de(s: &str) -> serde_json::Value {

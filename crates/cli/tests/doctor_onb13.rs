@@ -72,12 +72,13 @@ fn json_de(s: &str) -> serde_json::Value {
 /// Raíz temporal con HOME y proyecto; el proyecto es una raíz git mínima
 /// (carpeta `.git`), sin `mcview.toml` salvo que el caso lo escriba.
 fn escenario(nombre: &str) -> (Dir, PathBuf, PathBuf) {
-    let raiz = fixture(&format!("doctor-onb13-{nombre}"));
+    let guarda = fixture(&format!("doctor-onb13-{nombre}"));
+    let raiz = guarda.0.clone();
     let home = raiz.join("home");
     let proyecto = raiz.join("proyecto");
     fs::create_dir_all(&home).unwrap();
     fs::create_dir_all(proyecto.join(".git")).unwrap();
-    (Dir(raiz.clone()), raiz, proyecto)
+    (guarda, raiz, proyecto)
 }
 
 fn revision(v: &serde_json::Value, area: &str) -> Option<serde_json::Value> {
@@ -307,7 +308,6 @@ fn fuera_de_proyecto_omite_el_proyecto_y_revisa_la_maquina() {
     fs::create_dir_all(&cwd).unwrap();
     let binfake = raiz.join("bin");
     agente_falso(&binfake, "mcview");
-    let _guarda = Dir(raiz.clone());
 
     let (code, out, err) =
         ejecutar(&raiz, &cwd, &["doctor", "--json"], &[binfake]);
@@ -344,5 +344,4 @@ fn la_ayuda_nombra_doctor() {
     let (code, out, err) = run(&dir, &["--help"]);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("mcview doctor"), "la ayuda nombra el comando: {out}");
-    let _guarda = Dir(dir);
 }

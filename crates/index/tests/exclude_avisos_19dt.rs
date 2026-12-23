@@ -3,37 +3,10 @@
 //! entrada que no calza y el aviso no cambia los hechos.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 mod common;
-use common::hechos_y_avisos;
-
-struct TempRoot(PathBuf);
-
-impl TempRoot {
-    fn new(tag: &str) -> TempRoot {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let path = std::env::temp_dir().join(format!(
-            "mcview-index-exclude-{tag}-{}-{nanos}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&path).expect("temp root");
-        TempRoot(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use common::{fixture, hechos_y_avisos};
 
 fn write(root: &Path, rel: &str, body: &str) {
     let path = root.join(rel);
@@ -72,7 +45,7 @@ fn proyecto_formas(root: &Path) {
 
 #[test]
 fn poda_las_tres_formas_y_avisa_una_vez_sin_tocar_los_hechos() {
-    let root = TempRoot::new("formas");
+    let root = fixture("formas");
     proyecto_formas(root.path());
     let config = root.path().join("mcview.toml");
     std::fs::write(

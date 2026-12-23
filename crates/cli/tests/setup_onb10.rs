@@ -55,7 +55,8 @@ fn bin_real() -> PathBuf {
 /// Raíz temporal con HOME y proyecto git mínimo con una entrada Python
 /// real (para que al aplicar el proyecto haya raíces de dónde derivar).
 fn escenario(nombre: &str) -> (Dir, PathBuf, PathBuf) {
-    let raiz = fixture(&format!("setup-onb10-{nombre}"));
+    let guarda = fixture(&format!("setup-onb10-{nombre}"));
+    let raiz = guarda.path().to_path_buf();
     let home = raiz.join("home");
     let proyecto = raiz.join("proyecto");
     fs::create_dir_all(&home).unwrap();
@@ -66,7 +67,7 @@ fn escenario(nombre: &str) -> (Dir, PathBuf, PathBuf) {
         "app/main.py",
         "def create_app():\n    return 1\n\nif __name__ == \"__main__\":\n    create_app()\n",
     );
-    (Dir(raiz.clone()), raiz, proyecto)
+    (guarda, raiz, proyecto)
 }
 
 fn json_de(s: &str) -> serde_json::Value {

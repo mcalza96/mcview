@@ -10,8 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 fn project(name: &str) -> Dir {
-    let d = std::env::temp_dir().join(format!("mcview-hookc-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+    let d = fixture(name);
     std::fs::create_dir_all(d.join("app")).unwrap();
     std::fs::write(d.join("app/util.py"), "def f(rows):\n    return [r for r in rows]\n").unwrap();
     std::fs::write(d.join("app/main.py"), "from app.util import f\n\ndef run(x):\n    return f(x)\n")
@@ -26,7 +25,7 @@ fn project(name: &str) -> Dir {
             .unwrap();
         assert!(st.success());
     }
-    Dir(d)
+    d
 }
 
 fn hook(dir: &Path, ev: Value, env: &[(&str, &str)]) -> String {

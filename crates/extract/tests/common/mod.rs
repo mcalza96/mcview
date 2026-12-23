@@ -7,6 +7,15 @@ use mcview_extract::extract_typescript;
 use serde_json::Value;
 use std::path::PathBuf;
 
+/// La guarda vive una sola vez en `mcview_golden::tmp_test` (T-RUST-19ES
+/// rework ronda 2); acá solo se reexporta y se fija el prefijo de carpeta
+/// de esta crate.
+pub use mcview_golden::tmp_test::Dir;
+
+pub fn fixture(name: &str) -> Dir {
+    mcview_golden::tmp_test::fixture(&format!("extract-{name}"))
+}
+
 pub fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -29,3 +38,5 @@ pub fn pasos(v: &Value, funcion: &str) -> Vec<Value> {
     assert!(fila.is_some(), "sin función {funcion} en {v}");
     fila.unwrap()["steps"].as_array().unwrap().clone()
 }
+
+

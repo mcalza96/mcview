@@ -32,7 +32,7 @@ const LIB: &str = "pub mod a;\npub mod b;\npub mod c;\npub mod d;\npub mod e;\n"
 /// Base commiteada: A usa B, B usa C (su único uso) y D usa E
 /// (sin tocar en los cambios que siguen).
 fn proyecto(name: &str) -> Dir {
-    let dir = Dir(fixture(name));
+    let dir = fixture(name);
     write(&dir.0, "mcview.toml", TOML);
     write(&dir.0, "src/lib.rs", LIB);
     write(
@@ -138,7 +138,7 @@ fn since_por_defecto_esconde_lo_no_tocado_y_all_muestra_todo() {
 /// (`7 → 8`), no `added`.
 #[test]
 fn since_modificada_no_agregada_con_umbral() {
-    let dir = Dir(fixture("dia-since-umbral"));
+    let dir = fixture("dia-since-umbral");
     write(&dir.0, "mcview.toml", TOML);
     write(&dir.0, "src/lib.rs", LIB);
     let mut a_base = String::from("use crate::b::la_b;\n");

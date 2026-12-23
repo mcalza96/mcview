@@ -34,20 +34,13 @@ fn mcview(dir: &Path, args: &[&str]) {
 
 /// Main checkout with an index, and a linked worktree without one.
 struct Repo {
-    base: PathBuf,
+    _base: Dir,
     main: PathBuf,
     wt: PathBuf,
 }
 
-impl Drop for Repo {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.base);
-    }
-}
-
 fn repo(name: &str) -> Repo {
-    let base = std::env::temp_dir().join(format!("mcview-hookwt-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&base);
+    let base = fixture(name);
     let main = base.join("main");
     std::fs::create_dir_all(main.join("app")).unwrap();
     std::fs::write(
@@ -69,7 +62,7 @@ fn repo(name: &str) -> Repo {
     let wt = base.join("wt");
     git(&main, &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "wt"]);
     assert!(!wt.join(".mcview").exists());
-    Repo { base, main, wt }
+    Repo { _base: base, main, wt }
 }
 
 fn hook(event: &Value) -> String {
@@ -245,8 +238,7 @@ fn d_worktree_with_its_own_index_uses_it() {
 
 #[test]
 fn e_outside_git_without_index_is_silent() {
-    let base = std::env::temp_dir().join(format!("mcview-hookwt-e-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&base);
+    let base = fixture("hookwt-e");
     std::fs::create_dir_all(base.join("app")).unwrap();
     std::fs::write(base.join("app/util.py"), "def f():\n    return 1\n").unwrap();
     mcview(&base, &["--init"]);

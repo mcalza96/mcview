@@ -5,34 +5,10 @@
 use mcview_facts::{Config, DEFAULT_IGNORED};
 use mcview_index::Index;
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-struct TempRoot(PathBuf);
-
-impl TempRoot {
-    fn new(tag: &str) -> TempRoot {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let path = std::env::temp_dir().join(format!(
-            "mcview-exclude-dirs-{tag}-{}-{nanos}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&path).expect("temp root");
-        TempRoot(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+mod common;
+use common::fixture;
 
 fn write(root: &Path, rel: &str, body: &str) {
     let path = root.join(rel);
@@ -76,7 +52,7 @@ fn proyecto_formas(root: &Path) {
 
 #[test]
 fn nombre_simple_excluye_en_la_raiz_y_anidado() {
-    let root = TempRoot::new("simple");
+    let root = fixture("simple");
     proyecto_formas(root.path());
     let got = indexed(root.path(), &["basura"]);
     assert_eq!(
@@ -94,7 +70,7 @@ fn nombre_simple_excluye_en_la_raiz_y_anidado() {
 
 #[test]
 fn nombre_con_barra_final_excluye_en_la_raiz_y_anidado() {
-    let root = TempRoot::new("barra");
+    let root = fixture("barra");
     proyecto_formas(root.path());
     let got = indexed(root.path(), &["target/"]);
     assert_eq!(
@@ -111,7 +87,7 @@ fn nombre_con_barra_final_excluye_en_la_raiz_y_anidado() {
 
 #[test]
 fn ruta_excluye_solo_esa_carpeta() {
-    let root = TempRoot::new("ruta");
+    let root = fixture("ruta");
     proyecto_formas(root.path());
     let got = indexed(root.path(), &["crates/views/tests/golden/"]);
     assert_eq!(
@@ -129,7 +105,7 @@ fn ruta_excluye_solo_esa_carpeta() {
 
 #[test]
 fn ruta_con_punto_y_barra_invertida_se_normaliza() {
-    let root = TempRoot::new("normaliza");
+    let root = fixture("normaliza");
     proyecto_formas(root.path());
     let got = indexed(root.path(), &[".\\crates/views/tests/golden\\"]);
     assert_eq!(
@@ -149,7 +125,7 @@ fn ruta_con_punto_y_barra_invertida_se_normaliza() {
 /// `re.search`).
 #[test]
 fn patterns_saca_los_archivos_que_calzan() {
-    let root = TempRoot::new("patterns");
+    let root = fixture("patterns");
     proyecto_formas(root.path());
     let cfg = Config {
         excluded_patterns: vec!["rc/a".to_owned()],
@@ -166,7 +142,7 @@ fn patterns_saca_los_archivos_que_calzan() {
 /// `--reindex` también obedece `[exclude].dirs`.
 #[test]
 fn reindex_obedece_las_mismas_reglas() {
-    let root = TempRoot::new("reindex");
+    let root = fixture("reindex");
     write(root.path(), "src/a.py", "def alfa():\n    return 1\n");
     write(
         root.path(),
@@ -196,7 +172,7 @@ fn reindex_cuenta_los_archivos_de_todos_los_lenguajes() {
         ("go", "a.go", "package a\n\nfunc A() int { return 1 }\n"),
         ("typescript", "src/a.ts", "export function a() { return 1 }\n"),
     ] {
-        let root = TempRoot::new(&format!("reindex-{language}"));
+        let root = fixture(&format!("reindex-{language}"));
         write(root.path(), file, body);
         write(root.path(), "notas.txt", "nada\n");
         let toml = root.path().join("mcview.toml");

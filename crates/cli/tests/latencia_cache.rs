@@ -8,7 +8,7 @@
 
 use serde_json::Value;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 mod common;
@@ -42,7 +42,7 @@ def other():\n    return shared([1], 0)\n";
 
 const CANDIDATE: &str = "def shared(items, limit):\n    acc = 0\n    for it in items:\n        if it > limit:\n            acc += it\n    return acc\n";
 
-fn project(name: &str) -> PathBuf {
+fn project(name: &str) -> Dir {
     let dir = fixture(name);
     git(&dir, &["init", "-q"]);
     git(&dir, &["config", "user.email", "dev@example.com"]);

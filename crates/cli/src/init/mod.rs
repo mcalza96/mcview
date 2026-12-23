@@ -1047,9 +1047,7 @@ def inside_string(): pass
     /// hacen los detectores de lenguaje (aquí, `detect_py`).
     #[test]
     fn generados_igual_que_el_indice_en_python() {
-        let dir = std::env::temp_dir().join(format!("mcview-opt11-py-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::tmp_test::fixture("opt11-py");
         let w = |rel: &str, texto: &str| {
             let p = dir.join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -1068,9 +1066,7 @@ def inside_string(): pass
     /// y las rutas conocidas del detector de generados.
     #[test]
     fn generados_igual_que_el_indice_en_typescript() {
-        let dir = std::env::temp_dir().join(format!("mcview-opt11-ts-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::tmp_test::fixture("opt11-ts");
         let w = |rel: &str, texto: &str| {
             let p = dir.join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -1098,10 +1094,8 @@ mod tests_19aq {
     use super::{aviso_desfasada, detect};
     use super::render::render;
 
-    fn mktree(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("mcview-19aq-init-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn mktree(name: &str) -> crate::tmp_test::Dir {
+        let dir = crate::tmp_test::fixture(name);
         dir
     }
 

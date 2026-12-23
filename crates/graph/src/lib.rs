@@ -20,6 +20,9 @@ mod intern;
 mod reexports;
 mod resolve_index;
 
+#[cfg(test)]
+mod tmp_test;
+
 use delta::{BuildOut, RootAccum};
 use edge_store::{materialize_edges, EdgeStore};
 use intern::SymId;
@@ -5851,11 +5854,7 @@ mod tests {
         // declarado en el `[dependencies]` del llamante no crea arista —
         // ni débil (`_rs_crate_ok` en `rs.py`). Al declararlo, la arista
         // aparece y es débil (nombre pelado sin `use` ni ruta: ambiguo).
-        let root = std::env::temp_dir().join(format!(
-            "mcview-graph-07f-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = crate::tmp_test::fixture("graph-07f");
         for (dir, name) in [("aa", "aa"), ("bb", "bb")] {
             let d = root.join("crates").join(dir);
             std::fs::create_dir_all(&d).expect("tempdir crates");
@@ -5875,7 +5874,7 @@ mod tests {
         map.insert("crates/bb/src/lib.rs".to_string(), fb);
         let mut cfg = test_config();
         cfg.language = "rust".to_string();
-        cfg.root = root.clone();
+        cfg.root = root.to_path_buf();
         let caller = "crates/aa/src/lib.rs:1:caller";
         let target = "crates/bb/src/lib.rs:1:target_bb";
 

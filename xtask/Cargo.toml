@@ -9,6 +9,8 @@ name = "xtask"
 path = "src/main.rs"
 
 [dependencies]
+# T-RUST-19ES rework ronda 2: `TempDir` es la guarda única de mcview-golden.
+mcview-golden = { path = "../crates/golden" }
 mcview-extract = { path = "../crates/extract" }
 mcview-facts = { path = "../crates/facts" }
 mcview-graph = { path = "../crates/graph" }

@@ -7,6 +7,15 @@ use mcview_facts::{Config, RefSite, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+/// La guarda vive una sola vez en `mcview_golden::tmp_test` (T-RUST-19ES
+/// rework ronda 2); acá solo se reexporta y se fija el prefijo de carpeta
+/// de esta crate.
+pub use mcview_golden::tmp_test::Dir;
+
+pub fn fixture(name: &str) -> Dir {
+    mcview_golden::tmp_test::fixture(&format!("graph-{name}"))
+}
+
 pub fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -162,3 +171,5 @@ pub fn config(surfaces: Vec<(&str, Vec<String>)>) -> Config {
         ..Default::default()
     }
 }
+
+

@@ -41,7 +41,7 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 fn repo(nombre: &str) -> Dir {
-    let dir = Dir(fixture(nombre));
+    let dir = fixture(nombre);
     git(&dir.0, &["init", "-q"]);
     git(&dir.0, &["config", "user.email", "dev@example.com"]);
     git(&dir.0, &["config", "user.name", "dev"]);

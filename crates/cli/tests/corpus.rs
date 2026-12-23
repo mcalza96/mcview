@@ -62,9 +62,7 @@ fn ejemplo_sintetico_da_precision_y_recall_exactos() {
 
 #[test]
 fn repo_inaccesible_da_error_claro_sin_metricas() {
-    let dir = std::env::temp_dir().join(format!("mcview-corpus-roto-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = fixture("corpus-roto");
     let man = dir.join("roto.toml");
     fs::write(
         &man,

@@ -7,7 +7,7 @@ use common::*;
 #[test]
 fn el_censo_se_lee_de_las_carpetas_documentadas() {
     for carpeta in [".mcview", ".salud"] {
-        let d = Dir(fixture(&format!("censo-{}", &carpeta[1..])));
+        let d = fixture(&format!("censo-{}", &carpeta[1..]));
         write(&d.0, "mcview.toml", "[project]\nroot = \".\"\nlanguage = \"python\"\n");
         write(&d.0, "src/a.py", "def ayuda():\n    return 1\n");
         let muertas = |d: &Dir| json(&d.0, &[])["levels"]["DEAD_CANDIDATE"].clone();

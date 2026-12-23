@@ -18,8 +18,7 @@ fn run_ok(dir: &Path, args: &[&str]) {
 }
 
 fn project(name: &str) -> Dir {
-    let d = std::env::temp_dir().join(format!("mcview-hookrd-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+    let d = fixture(name);
     std::fs::create_dir_all(d.join("app")).unwrap();
     std::fs::write(
         d.join("app/util.py"),
@@ -33,7 +32,7 @@ fn project(name: &str) -> Dir {
     .unwrap();
     run_ok(&d, &["--init"]);
     run_ok(&d, &["--reindex"]);
-    Dir(d)
+    d
 }
 
 fn hook_env(dir: &Path, ev: &Value, env: &[(&str, &str)]) -> String {

@@ -14,7 +14,7 @@ fn sin_lo_propio(mut v: Value) -> Value {
 }
 
 fn proyecto(nombre: &str) -> Dir {
-    let d = Dir(fixture(nombre));
+    let d = fixture(nombre);
     write(&d.0, "mcview.toml", "[project]\nname = \"par\"\nroot = \".\"\nlanguage = \"python\"\n");
     let cuerpo = "(a, b):\n    x = a + b\n    y = x * 2\n    z = y - a\n    return z\n";
     for (archivo, nombre) in [("a", "uno"), ("b", "dos"), ("generated/c", "tres")] {

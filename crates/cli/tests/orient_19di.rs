@@ -12,8 +12,7 @@ use std::process::{Command, Stdio};
 const B: &str = "use crate::a::Ejecutor;\n\npub struct Produccion;\n\nimpl Ejecutor for Produccion {\n    fn correr(&self) {}\n}\n\nimpl Produccion {\n    pub fn ejecutar(&self) {\n        self.correr();\n    }\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    pub struct Falso;\n\n    impl Ejecutor for Falso {\n        fn correr(&self) {}\n    }\n}\n";
 
 fn workspace(name: &str) -> Dir {
-    let d = std::env::temp_dir().join(format!("mcview-19di-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+    let d = fixture(name);
     let files = [
         ("Cargo.toml", "[package]\nname = \"fx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
         ("src/lib.rs", "pub mod a;\npub mod b;\npub mod c;\n"),
@@ -51,7 +50,7 @@ fn workspace(name: &str) -> Dir {
     git(&["init", "-q"]);
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "base"]);
-    Dir(d)
+    d
 }
 
 fn editar(w: &Dir, viejo: &str, nuevo: &str) {

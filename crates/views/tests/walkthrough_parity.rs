@@ -20,6 +20,9 @@ use mcview_views::{
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+mod common;
+use common::fixture;
+
 fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -85,7 +88,8 @@ fn load_rejects_a_missing_file_and_a_broken_toml() {
         err.contains("no_existe.toml"),
         "the error names the path: {err}"
     );
-    let roto = std::env::temp_dir().join("mcview-walkthrough-roto.toml");
+    let guarda = fixture("walkthrough-roto");
+    let roto = guarda.path().join("mcview-walkthrough-roto.toml");
     std::fs::write(&roto, "title = [esto no es toml\n").unwrap();
     let err = walkthrough_load(roto.to_str().unwrap()).unwrap_err();
     assert!(err.contains("cannot parse"), "a TOML failure: {err}");
@@ -366,15 +370,12 @@ fn draw_is_deterministic() {
 
 // --- to_png -------------------------------------------------------
 
-fn tmp(name: &str) -> PathBuf {
-    std::env::temp_dir().join(name)
-}
-
 #[test]
 fn to_png_without_a_converter_writes_nothing() {
     let o = oracle();
     let svg = walkthrough_draw(&valid_spec(), &o.value().cuts, &o.value().caveats);
-    let destino = tmp("mcview-walkthrough-sin-conversor.png");
+    let guarda = fixture("walkthrough");
+    let destino = guarda.path().join("mcview-walkthrough-sin-conversor.png");
     let _ = std::fs::remove_file(&destino);
     let _ = std::fs::remove_file(destino.with_extension("png.svg"));
     // The None branch, forced: this machine HAS rsvg-convert, so the
@@ -399,7 +400,8 @@ fn to_png_writes_a_file_through_the_real_converter() {
     );
     let o = oracle();
     let svg = walkthrough_draw(&valid_spec(), &o.value().cuts, &o.value().caveats);
-    let destino = tmp("mcview-walkthrough.png");
+    let guarda = fixture("walkthrough");
+    let destino = guarda.path().join("mcview-walkthrough.png");
     let _ = std::fs::remove_file(&destino);
     let hecho = walkthrough_to_png(&svg, destino.to_str().unwrap());
     assert_eq!(hecho, Some(destino.to_str().unwrap().to_owned()));

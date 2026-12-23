@@ -12,19 +12,14 @@
 //! una clave" (el último drop pisa al otro); con el fix, verde.
 
 use mcview_extract::cache::{cache_dir, cache_key, DiskCache};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+mod common;
+use common::{fixture, Dir};
 use std::process::Command;
 
-fn temp_root(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "mcview-cache-twoinst-{}-{tag}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    ));
-    std::fs::create_dir_all(&dir).expect("temp root");
+fn temp_root(tag: &str) -> Dir {
+    let dir = fixture(tag);
     dir
 }
 

@@ -133,9 +133,8 @@ fn medir_uno(nombre: &str, r: &toml::Value, cache: &Path, bin: &str) -> Result<V
             "repo '{nombre}' en caché trae {cabeza}, el manifiesto fija {commit}; re-prepara con `regresion --preparar`"
         ));
     }
-    let tmp = util::dir_temporal(&format!("regresion-{nombre}"))?;
-    let res = medir_uno_en(nombre, r, &dir_cache, bin, &tmp, &mut aserciones);
-    let _ = std::fs::remove_dir_all(&tmp);
+    let tmp = util::TempDir::new(&format!("regresion-{nombre}"))?;
+    let res = medir_uno_en(nombre, r, &dir_cache, bin, tmp.path(), &mut aserciones);
     res?;
     Ok(aserciones)
 }
@@ -541,9 +540,8 @@ mod tests {
 
     #[test]
     fn sin_repos_falla_claro() {
-        let dir = std::env::temp_dir().join(format!("regresion-vacio-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let guarda = util::TempDir::new("regresion-vacio").unwrap();
+        let dir = guarda.path();
         std::fs::write(dir.join("vacio.toml"), "# sin repos\n").unwrap();
         let codigo = run(&["--manifiesto".to_owned(), dir.join("vacio.toml").to_string_lossy().into_owned()]);
         let _ = std::fs::remove_dir_all(&dir);
@@ -552,9 +550,8 @@ mod tests {
 
     #[test]
     fn repo_sin_cache_se_informa_no_falla_raro() {
-        let dir = std::env::temp_dir().join(format!("regresion-falta-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let guarda = util::TempDir::new("regresion-falta").unwrap();
+        let dir = guarda.path();
         std::fs::write(
             dir.join("m.toml"),
             "[[repos]]\nnombre = \"x\"\nrepo = \"https://example.invalid/x\"\ncommit = \"abc\"\n",

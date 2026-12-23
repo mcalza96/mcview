@@ -1996,21 +1996,14 @@ mod tests {
     /// T-RUST-19DT: el recorrido de `--exists` poda con la misma regla.
     #[test]
     fn exists_index_prunes_exclude_dirs() {
-        let root = std::env::temp_dir().join(format!(
-            "mcview-derived-exclude-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
+        let root = crate::tmp_test::fixture("derived-exclude");
         std::fs::create_dir_all(root.join("src")).expect("src");
         std::fs::create_dir_all(root.join("target/debug")).expect("target");
         std::fs::write(root.join("src/a.py"), "def alfa():\n    return 1\n").expect("a");
         std::fs::write(root.join("target/debug/gen.py"), "def basura():\n    return 0\n")
             .expect("gen");
         let mut cfg = mcview_facts::Config {
-            root: root.clone(),
+            root: root.to_path_buf(),
             language: "python".to_owned(),
             ..mcview_facts::Config::default()
         };
@@ -2215,8 +2208,7 @@ mod tests {
     #[test]
     fn memo_is_not_stored_when_the_source_moved_after_it_was_read() {
         use super::{exists_memo_key, meta_rows, store_exists_memo};
-        let root = std::env::temp_dir().join(format!("mcview-memo-movido-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = crate::tmp_test::fixture("memo-movido");
         std::fs::create_dir_all(&root).unwrap();
         let src = root.join("a.rs");
         let memo = root.join("a.ent");
@@ -2241,8 +2233,7 @@ mod tests {
     #[test]
     fn exists_memo_gc_removes_gone_sources_and_unreadable_memos() {
         use super::{exists_memo_gc, exists_memo_path, write_exists_memo};
-        let root = std::env::temp_dir().join(format!("mcview-memo-gc-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = crate::tmp_test::fixture("memo-gc");
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("src/vivo.rs"), "fn a() {}\n").unwrap();
         let vivo = exists_memo_path(&root, "src/vivo.rs");

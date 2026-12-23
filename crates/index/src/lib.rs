@@ -42,6 +42,8 @@ pub mod derived;
 mod seams;
 #[cfg(test)]
 mod test_env;
+#[cfg(test)]
+mod tmp_test;
 pub mod timings;
 
 use collect::Collected;
@@ -1749,15 +1751,8 @@ mod tests {
         assert!(body.contains("INDEX_CODE_HASH"), "facts_hash must mix the code hash");
     }
 
-    fn temp_root(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "mcview-index-test-{}-{tag}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
+    fn temp_root(tag: &str) -> crate::tmp_test::Dir {
+        let dir = crate::tmp_test::fixture(tag);
         std::fs::create_dir_all(dir.join("src")).expect("temp root");
         dir
     }

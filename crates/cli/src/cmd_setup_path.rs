@@ -1100,15 +1100,8 @@ mod tests {
         );
     }
 
-    fn temporal(nombre: &str) -> PathBuf {
-        let base = std::env::temp_dir().join(format!(
-            "mcview-setup-path-{}-{}",
-            nombre,
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
-        base
+    fn temporal(nombre: &str) -> crate::tmp_test::Dir {
+        crate::tmp_test::fixture(&format!("setup-path-{nombre}"))
     }
 
     #[test]

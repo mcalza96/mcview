@@ -24,6 +24,9 @@
 //! (j) lo que el CHANGELOG trae en `[Unreleased]` y la documentación de
 //! instalación cita sin la marca `(since X.Y.Z)` ⇒ falla.
 
+mod common;
+use common::fixture;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -131,10 +134,7 @@ fn herramientas_reales() -> BTreeSet<String> {
     NOMBRES
         .get_or_init(|| {
             let bin = PathBuf::from(env!("CARGO_BIN_EXE_mcview"));
-            let cuna = std::env::temp_dir()
-                .join(format!("mcview-skill19aj-mcp-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&cuna);
-            fs::create_dir_all(&cuna).expect("cuna temporal");
+            let cuna = fixture("skill19aj-mcp");
             let mut hijo = Command::new(&bin)
                 .arg("--mcp")
                 .current_dir(&cuna)
@@ -365,9 +365,7 @@ fn skills_inexistentes(texto: &str) -> Vec<String> {
 /// archivo Python (sin código no escribe nada, T-ONB-03).
 fn texto_init_generado() -> String {
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_mcview"));
-    let cuna = std::env::temp_dir().join(format!("mcview-skill19aj-init-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cuna);
-    fs::create_dir_all(&cuna).expect("cuna temporal");
+    let cuna = fixture("skill19aj-init");
     fs::write(cuna.join("app.py"), "def main():\n    return 1\n").expect("código de la cuna");
     let salida = Command::new(&bin)
         .arg("--init")
@@ -714,14 +712,11 @@ fn corta_es_real(sub: &str, corta: &str) -> bool {
         return *v;
     }
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_mcview"));
-    let cuna = std::env::temp_dir().join(format!(
-        "mcview-onb06-probe-{}-{}-{}",
-        std::process::id(),
+    let cuna = fixture(&format!(
+        "onb06-probe-{}-{}",
         if sub.is_empty() { "main" } else { sub },
         corta.trim_start_matches('-')
     ));
-    let _ = fs::remove_dir_all(&cuna);
-    fs::create_dir_all(&cuna).expect("cuna temporal para sondear opciones cortas");
     let mut cmd = Command::new(&bin);
     if !sub.is_empty() {
         cmd.arg(sub);

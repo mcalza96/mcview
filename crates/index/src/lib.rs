@@ -61,7 +61,7 @@ use std::sync::OnceLock;
 /// Index-cache format version. Bump whenever the derived blob's meaning
 /// changes (graph conversion, PageRank inputs): older entries are
 /// invisible by construction (the version is in the key).
-pub const INDEX_CACHE_VERSION: &str = "4";
+pub const INDEX_CACHE_VERSION: &str = "3";
 
 /// T-RUST-19CK: sha256 over the sources of `crates/index`, `crates/graph`,
 /// `crates/views` and `crates/facts` (computed by `build.rs`). It is part
@@ -2055,9 +2055,9 @@ mod tests {
     }
 
     #[test]
-    fn old_index_blob_is_discarded_and_v4_written() {
+    fn old_index_blob_is_discarded_and_v3_written() {
         // Candado (b): un pack con `index-v2-*` se lee sin error, el viejo
-        // se descarta y queda `index-v4-*` (T-RUST-19EP retorno).
+        // se descarta y queda `index-v3-*`.
         // El candado de entorno: otro test puede tener NO_CACHE puesto.
         let _env = crate::test_env::lock();
         let root = temp_root("old-blob");
@@ -2080,7 +2080,7 @@ mod tests {
             .cloned()
             .collect();
         assert_eq!(blobs.len(), 1, "queda un solo blob: {blobs:?}");
-        assert!(blobs[0].starts_with("index-v4-"), "el blob es v4: {blobs:?}");
+        assert!(blobs[0].starts_with("index-v3-"), "el blob es v3: {blobs:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

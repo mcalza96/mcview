@@ -1,0 +1,23 @@
+name: Crash or other bug
+description: mcview fails, hangs, or does not install
+labels: [bug]
+body:
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and system
+      placeholder: mcview 0.4.0, Windows 11
+    validations:
+      required: true

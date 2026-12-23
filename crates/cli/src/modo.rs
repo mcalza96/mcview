@@ -34,6 +34,7 @@ pub(crate) enum Modo {
     Route,
     Latency,
     Atlas,
+    Diagram,
     Map,
     Status,
     Resumen,
@@ -74,6 +75,7 @@ pub(crate) fn modo(a: &Args) -> Modo {
         (a.route.is_some(), Route),
         (a.latency.is_some(), Latency),
         (a.atlas, Atlas),
+        (a.diagram, Diagram),
         (a.map, Map),
         (a.status.is_some(), Status),
     ]
@@ -150,6 +152,8 @@ const MODIFICADORES: &[(&str, &str, Lee)] = &[
     ("--symbols", "--check-dead without --json-stdin", |a, m| m == CheckDead && !a.json_stdin),
     ("--json-stdin", "--check-dead", |_, m| m == CheckDead),
     ("--git", "--check-dead", |_, m| m == CheckDead),
+    ("--archify", "--diagram", |_, m| m == Diagram),
+    ("--min-refs", "--diagram", |_, m| m == Diagram),
 ];
 
 fn lee_config(_: &Args, m: Modo) -> bool {

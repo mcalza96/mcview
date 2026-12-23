@@ -16,6 +16,7 @@ pub mod blueprint;
 pub mod canvas;
 pub mod decisions;
 pub mod communities;
+pub mod diagram;
 pub mod config;
 pub mod consumption;
 pub mod diff;
@@ -59,6 +60,10 @@ pub use decisions::{
     DecisionsModel, DecisionsOutcome, WeaveInput, MINIMO_ROTULO as DECISIONS_MINIMO_ROTULO,
 };
 pub use config::ProjectConfig;
+pub use diagram::{
+    build as diagram_build, Diagram, DiagramEdge, DiagramNode, EdgeKind, OmitReason,
+    OmittedEdge, DEFAULT_MAX_OUTGOING, MAX_EVIDENCE,
+};
 pub use consumption::{classify, no_consumer, readers_by_symbol, NoConsumerFinding};
 pub use diff::{
     best_twins, compare, compare_with_fan_in, new_edges_section, verdict, DiffConcentration,

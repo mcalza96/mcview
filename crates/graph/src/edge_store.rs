@@ -6,12 +6,29 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 /// Mutaciones por inserción en el bucle caliente: hash O(1) en vez de árbol.
 /// El orden no se pierde: `materialize_edges` vuelca a los BTreeMap
 /// públicos, donde el contenido (y no el orden de inserción) es la salida.
+/// Un sitio de llamada registrado en el punto de decisión
+/// (T-RUST-19BE): línea, nombre escrito, `resolution` (etiqueta en
+/// inglés), tipo de receptor si se supo, si la arista elegida es firme
+/// y los destinos elegidos/extra como ids internados.
+#[derive(Debug, Clone)]
+pub(crate) struct CallSiteRow {
+    pub line: i64,
+    pub name: String,
+    pub resolution: String,
+    pub receiver_type: Option<String>,
+    pub strong: bool,
+    pub chosen: Vec<SymId>,
+    pub extra: Vec<SymId>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct EdgeStore {
     pub edges: HashMap<SymId, HashSet<SymId>>,
     pub strong_edges: HashMap<SymId, HashSet<SymId>>,
     pub weights: HashMap<(SymId, SymId), f64>,
     pub call_order: HashMap<SymId, Vec<(i64, SymId)>>,
+    /// T-RUST-19BE: sitios por símbolo dueño, en orden de aparición.
+    pub call_sites: HashMap<SymId, Vec<CallSiteRow>>,
     // El archivo también es un id internado: la clave String se arma una
     // sola vez al materializar, no en cada sitio.
     pub module_refs: HashMap<SymId, HashSet<SymId>>,
@@ -40,6 +57,7 @@ pub(crate) fn materialize_edges(
     out_call: &mut BTreeMap<String, Vec<(i64, String)>>,
     out_mod: &mut BTreeMap<String, BTreeSet<String>>,
     out_smod: &mut BTreeMap<String, BTreeSet<String>>,
+    out_sites: &mut BTreeMap<String, Vec<crate::CallSite>>,
 ) {
     let s = |id: SymId| intern.resolve(id).to_owned();
     volcar(es.edges, intern, out_edges);
@@ -55,4 +73,20 @@ pub(crate) fn materialize_edges(
     }
     volcar(es.module_refs, intern, out_mod);
     volcar(es.strong_module_refs, intern, out_smod);
+    for (o, rows) in es.call_sites {
+        out_sites.insert(
+            s(o),
+            rows.into_iter()
+                .map(|r| crate::CallSite {
+                    line: r.line,
+                    name: r.name,
+                    resolution: r.resolution,
+                    receiver_type: r.receiver_type,
+                    strong: r.strong,
+                    targets: r.chosen.iter().map(|&d| s(d)).collect(),
+                    weak_targets: r.extra.iter().map(|&d| s(d)).collect(),
+                })
+                .collect(),
+        );
+    }
 }

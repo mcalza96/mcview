@@ -88,6 +88,7 @@
       },
       {
         "fuerza": 0.25,
+        "is_call": true,
         "lexico": false,
         "line": 5,
         "name": "greet",
@@ -95,6 +96,7 @@
       },
       {
         "fuerza": 1.0,
+        "is_call": true,
         "lexico": true,
         "line": 6,
         "name": "helper",
@@ -144,6 +146,7 @@
       },
       {
         "fuerza": 1.0,
+        "is_call": true,
         "lexico": true,
         "line": 9,
         "name": "helper",

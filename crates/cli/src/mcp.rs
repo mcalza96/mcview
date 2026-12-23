@@ -602,6 +602,27 @@ fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
     Ok(v)
 }
 
+/// `mcview_calls` (T-RUST-19BE): the `--calls` listing for one function —
+/// where each call goes and how the graph resolved it (`resolution`),
+/// with the receiver type when known. Same report as `--calls --json`.
+fn tool_calls(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
+    let target = arg_string(args, "target")?;
+    // Load the call-sites entry on demand, before the snapshot clone;
+    // other tools snapshot the main graph without it (19BE rework).
+    let _ = server.index.call_sites();
+    let (vgraph, _rank, _pcfg) = server.snapshot();
+    match mcview_views::calls::calls_for(&vgraph, &target) {
+        Ok(r) => Ok(serde_json::to_value(&r).unwrap_or(Value::Null)),
+        Err(e) => Err(CallErr::Tool(obj(vec![
+            ("error", Value::String(e)),
+            (
+                "caveat",
+                Value::String(mcview_views::calls::CAVEAT.to_owned()),
+            ),
+        ]))),
+    }
+}
+
 /// T-RUST-17A: `mcview_duplicates` — TODOS los duplicados del proyecto
 /// (o los que tocan `target`), sin preview ni tope 4+4: el mismo cálculo y
 /// JSON que `--duplicates`.
@@ -1109,6 +1130,7 @@ fn call(srv: &mut Server, name_v: &Value, args_v: &Value) -> Result<Value, CallE
         "mcview_primitives" => tool_primitives(project),
         "mcview_duplicates" => tool_duplicates(project, args),
         "mcview_latency" => tool_latency(project, args),
+        "mcview_calls" => tool_calls(project, args),
         _ => Ok(obj(vec![(
             "error",
             Value::String(format!("unknown tool: {}", py_display(name_v))),

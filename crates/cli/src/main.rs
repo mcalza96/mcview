@@ -15,6 +15,7 @@ mod modo;
 mod procedencia;
 mod cmd_atlas;
 mod cmd_blueprint;
+mod cmd_calls;
 mod cmd_common;
 mod cmd_debt;
 mod cmd_diagram;
@@ -64,6 +65,8 @@ struct Args {
     pub(crate) orient: Option<String>,
     pub(crate) no_twins: bool,
     pub(crate) sequence: Option<String>,
+    /// `--calls FUNC` (T-RUST-19BE): per-call-site resolution listing.
+    pub(crate) calls: Option<String>,
     pub(crate) depth: i64,
     pub(crate) to: Option<String>,
     pub(crate) todas: bool,
@@ -168,6 +171,7 @@ Orienting yourself:
   mcview --orient TARGET [--no-twins] [--flow [--cross] [--html|--mermaid [sequence|map]]] [--procedencia]   card of an area: who uses it, what it depends on, how to enter
   mcview --sequence TARGET [--depth N] [--all [--weak] [--full]] [--runtime] [--html|--mermaid [sequence|map]]   what an entry reaches, step by step
   mcview --sequence TARGET --to TARGET [--decisions [--no-collapse]]   everything leading to the destination, and nothing else
+  mcview --calls FUNC [--json]          where each call of a function goes, and how it was resolved
   mcview --status STATUS [--limit N] [--procedencia]   symbols in one liveness grade
   mcview --exists FILE [--lang ID]    does this already exist, by name or by shape?
   mcview --route NAME [--html]        what a message crosses between two workspace points
@@ -241,7 +245,7 @@ const KNOWN: &[&str] = &[
     "--inflation", "--locks", "--propose", "--no-collapse", "--decisions",
     "--walkthrough", "--png", "--route", "--latency", "--workshop", "--from",
     "--atlas", "--diagram", "--archify", "--min-refs", "--services", "--no-consumer", "--primitives", "--bridges",
-    "--reach", "--cross", "--check-dead", "--procedencia", "--root", "--symbols",
+    "--reach", "--cross", "--calls", "--check-dead", "--procedencia", "--root", "--symbols",
     "--json-stdin", "--git", "--help", "hook", "skill", "setup", "doctor", "update",
 ];
 
@@ -327,6 +331,7 @@ fn parse_args() -> Args {
             "--orient" => a.orient = Some(next_value("--orient")),
             "--no-twins" => a.no_twins = true,
             "--sequence" => a.sequence = Some(next_value("--sequence")),
+            "--calls" => a.calls = Some(next_value("--calls")),
             "--depth" => {
                 let v = next_value("--depth");
                 a.depth = v
@@ -730,6 +735,10 @@ fn run_modes(ctx: &mut Ctx, modo: Modo) {
         }
         Modo::Sequence => {
             let code = cmd_sequence::run(ctx);
+            finish(ctx, code);
+        }
+        Modo::Calls => {
+            let code = cmd_calls::run(ctx);
             finish(ctx, code);
         }
         Modo::Route => cmd_route::run(ctx),

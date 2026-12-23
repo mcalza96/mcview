@@ -54,6 +54,9 @@ jumps to any node — it models someone who can start browsing on any page. A pr
 **product roots**, which is what turns generic centrality into "how much this is used when the
 system runs".
 
+Only product files carry mass: a file in the declared `test` area, or a `[roots] dirs` entry left
+out of `product_dirs`, is not in the map, and `--orient` does not count it as a production user.
+
 Two details that matter:
 
 - **Dangling nodes** (no outgoing edges) return their mass through `p`, back to the roots — not

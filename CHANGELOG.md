@@ -16,6 +16,12 @@ When you upgrade:
 
 ### Added
 
+- `--orient <file>::<symbol>` (since 0.7.0) now starts with the symbol
+  itself: its file and line, its liveness state and who uses it — firm
+  uses first (same-file ones apart), ambiguous ones counted apart, the
+  full list in `--json` under `symbol_targets`. The MCP `mcview_orient`
+  tool carries the same section. The rest of the brief still describes
+  the file, and now says so.
 - The opencode plugin now adds the session-start guide to every request of
   a session (asked once per session, on opencode 2.6.4 and later): the same
   orientation-before-writing guidance Claude Code gets at `SessionStart`.

@@ -40,6 +40,7 @@ fn brief_demo() -> OrientBrief {
         public_functions: vec![],
         candidates: vec![],
         excluded: vec![],
+        symbol_targets: vec![],
     }
 }
 

@@ -25,8 +25,8 @@
 
 use crate::children_of;
 use mcview_facts::{
-    AwaitStep, DecoratorEntry, FileFacts, FunctionWaits, ImportBinding, LocaleScope, Reexport,
-    RefSite, SkeletonEntry, SuspenseBoundary, SymbolFact,
+    AwaitStep, ConstMember, ConstTable, ConstUse, DecoratorEntry, FileFacts, FunctionWaits,
+    ImportBinding, LocaleScope, Reexport, RefSite, SkeletonEntry, SuspenseBoundary, SymbolFact,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
@@ -1498,6 +1498,455 @@ fn directiva(raiz: Node, src: &str) -> String {
     out
 }
 
+/// T-RUST-19EY: nodos que solo viven en posición de tipo. Un nombre ahí
+/// dentro (un `typeof TABLE` de tipo, una anotación) nunca es un uso en
+/// ejecución ni un miembro nombrado por el valor de una tabla.
+fn es_solo_tipo(kind: &str) -> bool {
+    matches!(
+        kind,
+        "type_annotation"
+            | "type_query"
+            | "type_arguments"
+            | "generic_type"
+            | "nested_type_identifier"
+            | "type_identifier"
+            | "predefined_type"
+            | "union_type"
+            | "intersection_type"
+            | "parenthesized_type"
+            | "tuple_type"
+            | "object_type"
+            | "function_type"
+            | "literal_type"
+            | "template_literal_type"
+            | "import_type"
+            | "conditional_type"
+            | "mapped_type"
+            | "keyof_expression"
+            | "infer_type"
+            | "indexed_access_type"
+    )
+}
+
+/// T-RUST-19EY: nodos que ligan nombres para el resto de su cuerpo (el
+/// mismo criterio que `opens_other_scope`, más las firmas y métodos).
+fn es_funcion_paseo(kind: &str) -> bool {
+    matches!(
+        kind,
+        "arrow_function"
+            | "function_expression"
+            | "generator_function"
+            | "function_declaration"
+            | "generator_function_declaration"
+            | "function_signature"
+            | "method_definition"
+            | "function"
+    )
+}
+
+/// Tope del paseo recursivo de 19EY: pasado de aquí no se baja (sin
+/// miembros ni usos en ese rincón), nunca se desborda la pila.
+const PROFUNDIDAD_MAX_PASEO: u32 = 400;
+
+fn linea_de(n: Node) -> u32 {
+    (n.start_position().row + 1) as u32
+}
+
+/// Contexto del paseo de 19EY: en modo miembros recoge los nombres que
+/// el valor de una tabla nombra; en modo usos, los usos en ejecución de
+/// nombres plausibles de constante (`candidatos`).
+struct PaseoCtx<'a> {
+    /// Local de namespace importado → especificador crudo.
+    ns: &'a BTreeMap<String, String>,
+    candidatos: &'a BTreeSet<String>,
+    /// Ids de los valores de las tablas de nivel de módulo: en modo usos
+    /// no se bajan (esos nombres ya son miembros de su tabla, no usos).
+    saltar: &'a BTreeSet<usize>,
+    augmentacion: &'a [(usize, usize)],
+    miembros: bool,
+}
+
+/// Paseo léxico de valores (19EY) con ligadura por función: al entrar a
+/// una función se suman sus ligados (`ts_bound`, el mismo criterio plano
+/// de `locales`) y su propio nombre, así un parámetro o local homónimo
+/// tapa al nombre exterior. Las posiciones de tipo se podan por campo
+/// `type` y por clase de nodo; sin campo no se baja a la derecha de un
+/// par ni a la propiedad de un miembro (salvo el acceso por namespace,
+/// que se anota con su especificador).
+#[allow(clippy::too_many_arguments)]
+fn paseo_valor(
+    n: Node,
+    src: &str,
+    bound: &BTreeSet<String>,
+    prof: u32,
+    ctx: &PaseoCtx,
+    members: &mut Vec<ConstMember>,
+    uses: &mut Vec<ConstUse>,
+) {
+    if prof > PROFUNDIDAD_MAX_PASEO {
+        return;
+    }
+    let kind = n.kind();
+    if es_solo_tipo(kind) || kind == "import_statement" {
+        return;
+    }
+    if !ctx.augmentacion.is_empty() && bajo_augmentacion(n, ctx.augmentacion) {
+        return;
+    }
+    if !ctx.miembros && ctx.saltar.contains(&n.id()) {
+        return;
+    }
+    let propios: Option<BTreeSet<String>> =
+        if es_funcion_paseo(kind) || matches!(kind, "class_declaration" | "abstract_class_declaration") {
+            let mut ligan: BTreeSet<String> = bound.iter().cloned().collect();
+            ligan.extend(ts_bound(n, src));
+            if let Some(nm) = declared_name(n, src) {
+                if !nm.is_empty() {
+                    ligan.insert(nm);
+                }
+            }
+            Some(ligan)
+        } else {
+            None
+        };
+    let eff: &BTreeSet<String> = propios.as_ref().unwrap_or(bound);
+    let anota_ns = |nombre: String, linea: u32, spec: &str,
+                    members: &mut Vec<ConstMember>,
+                    uses: &mut Vec<ConstUse>| {
+        if ctx.miembros {
+            let m = ConstMember {
+                name: nombre,
+                line: linea,
+                spec: spec.to_owned(),
+            };
+            if !members.contains(&m) {
+                members.push(m);
+            }
+        } else {
+            let u = ConstUse {
+                line: linea,
+                name: nombre,
+                spec: spec.to_owned(),
+            };
+            if !uses.contains(&u) {
+                uses.push(u);
+            }
+        }
+    };
+    match kind {
+        "identifier" | "shorthand_property_identifier" => {
+            let nombre = text(n, src);
+            if eff.contains(nombre) {
+                return;
+            }
+            if ctx.miembros {
+                let m = ConstMember {
+                    name: nombre.to_owned(),
+                    line: linea_de(n),
+                    spec: String::new(),
+                };
+                if !members.contains(&m) {
+                    members.push(m);
+                }
+            } else if ctx.candidatos.contains(nombre) {
+                let u = ConstUse {
+                    line: linea_de(n),
+                    name: nombre.to_owned(),
+                    spec: String::new(),
+                };
+                if !uses.contains(&u) {
+                    uses.push(u);
+                }
+            }
+        }
+        "member_expression" => {
+            if let Some(o) = n.child_by_field_name("object") {
+                if o.kind() == "identifier" {
+                    let base = text(o, src);
+                    if !eff.contains(base) {
+                        if let Some(spec) = ctx.ns.get(base).cloned() {
+                            if let Some(p) = n.child_by_field_name("property") {
+                                anota_ns(
+                                    text(p, src).to_owned(),
+                                    linea_de(p),
+                                    &spec,
+                                    members,
+                                    uses,
+                                );
+                            }
+                            return;
+                        }
+                    }
+                }
+                paseo_valor(o, src, eff, prof + 1, ctx, members, uses);
+            }
+        }
+        "subscript_expression" => {
+            let obj = n.child_by_field_name("object");
+            let indice = n.child_by_field_name("index");
+            if let (Some(o), Some(i)) = (obj, indice) {
+                if o.kind() == "identifier" {
+                    let base = text(o, src);
+                    if !eff.contains(base) {
+                        if let Some(spec) = ctx.ns.get(base).cloned() {
+                            if let Some(v) = string_value(i, src) {
+                                if !v.is_empty() {
+                                    anota_ns(v, linea_de(i), &spec, members, uses);
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+                paseo_valor(o, src, eff, prof + 1, ctx, members, uses);
+                paseo_valor(i, src, eff, prof + 1, ctx, members, uses);
+            }
+        }
+        "variable_declarator" => {
+            if let Some(v) = n.child_by_field_name("value") {
+                paseo_valor(v, src, eff, prof + 1, ctx, members, uses);
+            }
+        }
+        "export_statement" => {
+            // La declaración exportada sí se pasea; la cláusula y el
+            // nombre pelado de un `export default X` no son usos.
+            for h in children_of(n) {
+                if !h.is_named() || h.kind() == "export_clause" || h.kind() == "identifier" {
+                    continue;
+                }
+                paseo_valor(h, src, eff, prof + 1, ctx, members, uses);
+            }
+        }
+        "pair" => {
+            if let Some(v) = n.child_by_field_name("value") {
+                paseo_valor(v, src, eff, prof + 1, ctx, members, uses);
+            }
+        }
+        _ => {
+            let total = n.child_count();
+            for i in 0..total {
+                let Some(h) = n.child(i) else { continue };
+                if !h.is_named() || h.kind() == "comment" {
+                    continue;
+                }
+                let campo = n.field_name_for_child(i as u32);
+                if campo == Some("type") {
+                    continue;
+                }
+                if campo == Some("name")
+                    && matches!(
+                        kind,
+                        "function_declaration"
+                            | "generator_function_declaration"
+                            | "function_expression"
+                            | "generator_function"
+                            | "function_signature"
+                            | "method_definition"
+                            | "class_declaration"
+                            | "abstract_class_declaration"
+                    )
+                {
+                    continue;
+                }
+                paseo_valor(h, src, eff, prof + 1, ctx, members, uses);
+            }
+        }
+    }
+}
+
+/// T-RUST-19EY: locales de namespace importado (`* as ns from "…"`) →
+/// especificador crudo. El `import type` de namespace no trae valores.
+fn espacios_de_import(nodes: &[Node], src: &str) -> BTreeMap<String, String> {
+    let mut out: BTreeMap<String, String> = BTreeMap::new();
+    for &n in nodes {
+        if n.kind() != "import_statement" || es_import_tipo(n) {
+            continue;
+        }
+        let Some(spec) = n
+            .child_by_field_name("source")
+            .and_then(|s| string_value(s, src))
+        else {
+            continue;
+        };
+        let Some(clause) = clausula_import(n) else {
+            continue;
+        };
+        for h in children_of(clause) {
+            if h.kind() != "namespace_import" {
+                continue;
+            }
+            for h2 in children_of(h) {
+                if h2.kind() == "identifier" {
+                    out.entry(text(h2, src).to_owned())
+                        .or_insert_with(|| spec.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+fn empuja_export(tablas: &mut [ConstTable], local: &str, exportado: &str) {
+    for t in tablas.iter_mut() {
+        if t.name == local && !t.exports.iter().any(|e| e == exportado) {
+            t.exports.push(exportado.to_owned());
+        }
+    }
+}
+
+/// T-RUST-19EY: las constantes de nivel de módulo que no son funciones
+/// (hijas directas del programa o de un `export`), con los nombres que
+/// su valor nombra. Devuelve también los ids de esos valores para que
+/// el paseo de usos no los cuente como usos de otra constante. Un
+/// `let`/`var` o una constante dentro de una función quedan fuera.
+fn tablas_constantes(
+    raiz: Node,
+    src: &str,
+    ns: &BTreeMap<String, String>,
+    augmentacion: &[(usize, usize)],
+) -> (Vec<ConstTable>, BTreeSet<usize>) {
+    let mut tablas: Vec<ConstTable> = Vec::new();
+    let mut saltar: BTreeSet<usize> = BTreeSet::new();
+    for hijo in children_of(raiz) {
+        let decl = if hijo.kind() == "export_statement" {
+            children_of(hijo)
+                .into_iter()
+                .find(|h| h.is_named() && h.kind() == "lexical_declaration")
+        } else if hijo.kind() == "lexical_declaration" {
+            Some(hijo)
+        } else {
+            None
+        };
+        let Some(lex) = decl else { continue };
+        let es_const = children_of(lex)
+            .iter()
+            .any(|c| !c.is_named() && c.kind() == "const");
+        if !es_const {
+            continue;
+        }
+        for d in children_of(lex) {
+            if d.kind() != "variable_declarator" {
+                continue;
+            }
+            if !augmentacion.is_empty() && bajo_augmentacion(d, augmentacion) {
+                continue;
+            }
+            let Some(nombre_nodo) = d.child_by_field_name("name") else {
+                continue;
+            };
+            if nombre_nodo.kind() != "identifier" {
+                continue;
+            }
+            let nombre = text(nombre_nodo, src).to_owned();
+            if nombre.is_empty() || tablas.iter().any(|t| t.name == nombre) {
+                continue;
+            }
+            let Some(valor) = d.child_by_field_name("value") else {
+                continue;
+            };
+            if is_functional(d, src) {
+                continue;
+            }
+            let mut members: Vec<ConstMember> = Vec::new();
+            let mut usos_vacios: Vec<ConstUse> = Vec::new();
+            let ctx = PaseoCtx {
+                ns,
+                candidatos: &BTreeSet::new(),
+                saltar: &BTreeSet::new(),
+                augmentacion,
+                miembros: true,
+            };
+            paseo_valor(
+                valor,
+                src,
+                &BTreeSet::new(),
+                0,
+                &ctx,
+                &mut members,
+                &mut usos_vacios,
+            );
+            saltar.insert(valor.id());
+            tablas.push(ConstTable {
+                name: nombre,
+                line: linea_de(d),
+                members,
+                exports: Vec::new(),
+            });
+        }
+    }
+    // Nombres exportados locales de cada tabla (`export const T`,
+    // `export { T }`, `export { T as X }`): el grafo vuelve de ahí a la
+    // declaración. El alias `default` vive en `default_exports`.
+    for hijo in children_of(raiz) {
+        if hijo.kind() != "export_statement" || hijo.child_by_field_name("source").is_some() {
+            continue;
+        }
+        for h in children_of(hijo) {
+            if h.is_named() && h.kind() == "lexical_declaration" {
+                for d in children_of(h) {
+                    if d.kind() == "variable_declarator" {
+                        if let Some(nm) = declared_name(d, src) {
+                            empuja_export(&mut tablas, &nm, &nm);
+                        }
+                    }
+                }
+            } else if h.kind() == "export_clause" {
+                for esp in children_of(h) {
+                    if esp.kind() != "export_specifier" {
+                        continue;
+                    }
+                    let Some(local) = esp
+                        .child_by_field_name("name")
+                        .map(|x| text(x, src).to_owned())
+                    else {
+                        continue;
+                    };
+                    let exp = esp
+                        .child_by_field_name("alias")
+                        .map(|x| text(x, src).to_owned())
+                        .unwrap_or_else(|| local.clone());
+                    if exp != "default" {
+                        empuja_export(&mut tablas, &local, &exp);
+                    }
+                }
+            }
+        }
+    }
+    (tablas, saltar)
+}
+
+/// T-RUST-19EY: usos en ejecución de nombres plausibles de constante en
+/// el archivo (tablas propias e importados por nombre), con el alcance
+/// del paseo léxico. El grafo descarta los que no resuelven a una tabla.
+fn usos_constantes(
+    raiz: Node,
+    src: &str,
+    ns: &BTreeMap<String, String>,
+    candidatos: &BTreeSet<String>,
+    saltar: &BTreeSet<usize>,
+    augmentacion: &[(usize, usize)],
+) -> Vec<ConstUse> {
+    let mut uses: Vec<ConstUse> = Vec::new();
+    let mut members: Vec<ConstMember> = Vec::new();
+    let ctx = PaseoCtx {
+        ns,
+        candidatos,
+        saltar,
+        augmentacion,
+        miembros: false,
+    };
+    paseo_valor(
+        raiz,
+        src,
+        &BTreeSet::new(),
+        0,
+        &ctx,
+        &mut members,
+        &mut uses,
+    );
+    uses
+}
+
 /// Extract one TypeScript/TSX source text into [`FileFacts`].
 ///
 /// The TSX grammar parses every extension, mirroring
@@ -1980,6 +2429,24 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     let esperas = esperas_por_funcion(&symbols, &por_nodo, src);
     let bordes = limites_suspense(&candidatos_suspense, src);
     let directriz = directiva(root, src);
+    // T-RUST-19EY: tablas de constantes de nivel de módulo y sus usos en
+    // ejecución. Los candidatos a uso son las tablas propias y los
+    // nombres importados (el grafo confirma cuál resuelve a una tabla).
+    let espacios_ns = espacios_de_import(&nodes, src);
+    let (const_tables, valores_tabla) = tablas_constantes(root, src, &espacios_ns, &augmentacion);
+    let candidatos: BTreeSet<String> = const_tables
+        .iter()
+        .map(|t| t.name.clone())
+        .chain(valor_importado.keys().cloned())
+        .collect();
+    let const_uses = usos_constantes(
+        root,
+        src,
+        &espacios_ns,
+        &candidatos,
+        &valores_tabla,
+        &augmentacion,
+    );
     Some(FileFacts {
         symbols,
         locales,
@@ -2010,6 +2477,8 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         deferred_receivers: Vec::new(),
         fn_returns: Vec::new(),
         type_aliases: Vec::new(),
+        const_tables,
+        const_uses,
     })
 }
 
@@ -2036,6 +2505,8 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
     let mut reexps: Vec<Reexport> = Vec::new();
     let mut esperas: Vec<FunctionWaits> = Vec::new();
     let mut bordes: Vec<SuspenseBoundary> = Vec::new();
+    let mut const_tables: Vec<ConstTable> = Vec::new();
+    let mut const_uses: Vec<ConstUse> = Vec::new();
     for (code, base) in astro_chunks(src) {
         if code.trim().is_empty() {
             continue;
@@ -2083,6 +2554,21 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
             r.line += base;
             r
         }));
+        // T-RUST-19EY: las tablas y usos de las islas, con sus líneas
+        // corridas a coordenadas del archivo, como el resto de hechos.
+        const_tables.extend(std::mem::take(&mut facts.const_tables).into_iter().map(
+            |mut t| {
+                t.line += base;
+                for m in &mut t.members {
+                    m.line += base;
+                }
+                t
+            },
+        ));
+        const_uses.extend(std::mem::take(&mut facts.const_uses).into_iter().map(|mut u| {
+            u.line += base;
+            u
+        }));
     }
     // Same invariants as one TypeScript extraction: symbols tightest-first
     // (stable), locales by `(line, name)`, ref sites in file order (chunks
@@ -2124,6 +2610,8 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         deferred_receivers: Vec::new(),
         fn_returns: Vec::new(),
         type_aliases: Vec::new(),
+        const_tables,
+        const_uses,
     })
 }
 

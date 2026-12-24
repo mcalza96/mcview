@@ -187,6 +187,20 @@
         "module": "",
         "name": "run"
       }
+    ],
+    "const_uses": [
+      {
+        "line": 4,
+        "name": "Greeter"
+      },
+      {
+        "line": 6,
+        "name": "helper"
+      },
+      {
+        "line": 9,
+        "name": "helper"
+      }
     ]
   },
   "src/util.ts": {

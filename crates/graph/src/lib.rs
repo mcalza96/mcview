@@ -292,6 +292,19 @@ pub struct CallSite {
     pub weak_targets: Vec<String>,
 }
 
+/// One indirect use through a module-level constant (T-RUST-19EY): who
+/// uses the constant (a symbol, or module level when `origin` is empty),
+/// at `line` in `file`, through the constant named `via` as written
+/// there. The target symbol is the `via_uses` key, never stored again.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ViaUse {
+    pub origin: String,
+    pub symbol: String,
+    pub file: String,
+    pub line: u32,
+    pub via: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Graph {
     pub symbols: BTreeMap<String, Symbol>,
@@ -319,6 +332,19 @@ pub struct Graph {
     pub roots_by_reason: BTreeMap<String, BTreeSet<String>>,
     pub module_refs: BTreeMap<String, BTreeSet<String>>,
     pub strong_module_refs: BTreeMap<String, BTreeSet<String>>,
+    /// T-RUST-19EY: usos indirectos por constante de nivel de módulo,
+    /// por símbolo destino. Es información de la ficha (`--orient`), NO
+    /// una arista: no entra a `edges`/`strong_edges`/`weights`/
+    /// `call_order` ni a `module_refs`, así que estados, masa y calor
+    /// no se mueven. `origin` es el símbolo que usa la constante
+    /// (`""` = uso a nivel de módulo en `file`); `via` es el nombre de
+    /// la constante tal como lo escribió el usuario.
+    pub via_uses: BTreeMap<String, Vec<ViaUse>>,
+    /// T-RUST-19EY: archivo → símbolo destino → línea real donde una
+    /// tabla de ese archivo nombra al símbolo. Solo alimenta la línea
+    /// del uso de módulo en la ficha (antes siempre 0); el par ya
+    /// existía en `module_refs` para otra mención.
+    pub const_member_lines: BTreeMap<String, BTreeMap<String, u32>>,
     /// Pares `(i, j)` que un literal emparejó entre repos (los seams del
     /// weave): `markov::transitions` los deja fuera por defecto. En un
     /// proyecto simple está vacío, igual que `applied_seams` en Python.
@@ -1432,6 +1458,14 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     }
     drop(alias_by_file);
     root_acc.merge_into(&mut g);
+    // T-RUST-19EY: los usos indirectos por constante se resuelven aquí,
+    // con el índice aún vivo (dueños, locales y cadena de reexports) y
+    // antes de materializar: no emiten aristas, solo llenan
+    // `via_uses`/`const_member_lines` para la ficha.
+    if cfg.language == "typescript" {
+        let mut ts_via = ts_ctx.as_mut();
+        enlazar_constantes_19ey(&mut g, &idx, facts_by_file, &mut ts_via);
+    }
     let intern = idx.into_intern();
     materialize_edges(
         edge_build,
@@ -1533,6 +1567,20 @@ fn recortar_test(g: &mut Graph, cfg: &Config) {
             ds.retain(|t| !test.contains(t));
         }
     }
+    // T-RUST-19EY: los usos indirectos siguen la misma poda (no son
+    // aristas, pero la ficha no debe listar lo que el grafo podó).
+    g.via_uses.retain(|target, filas| {
+        if test.contains(target) {
+            filas.retain(|f| !cfg.is_product(&f.file));
+        }
+        !filas.is_empty()
+    });
+    g.const_member_lines.retain(|arch, ds| {
+        if cfg.is_product(arch) {
+            ds.retain(|t, _| !test.contains(t));
+        }
+        !ds.is_empty()
+    });
     g.weights
         .retain(|(o, t), _| !(producto(o) && test.contains(t)));
 }
@@ -4384,6 +4432,328 @@ fn es_archivo_convenio(rel: &str) -> bool {
             | "opengraph-image"
             | "twitter-image"
     )
+}
+
+/// T-RUST-19EY: a qué declaración de constante llega un nombre
+/// exportado, siguiendo la cadena de reexports (alias, `default`,
+/// `export *`) hasta el archivo que la declara. El buscado puede ser el
+/// nombre local de la tabla o cualquiera de sus nombres exportados.
+/// Con tope y sin revisitar pares (un ciclo termina en `None`).
+#[allow(clippy::too_many_arguments)]
+fn const_destino_19ey(
+    g: &Graph,
+    tablas: &BTreeMap<String, BTreeMap<String, &mcview_facts::ConstTable>>,
+    ts: &mut Option<&mut TsCtx>,
+    archivo: &str,
+    buscado: &str,
+    prof: usize,
+    vistos: &mut BTreeSet<(String, String)>,
+) -> Option<(String, String)> {
+    if prof > TOPE_REEXPORT {
+        return None;
+    }
+    if !vistos.insert((archivo.to_owned(), buscado.to_owned())) {
+        return None;
+    }
+    if let Some(mapa) = tablas.get(archivo) {
+        if let Some(t) = mapa.get(buscado) {
+            return Some((archivo.to_owned(), t.name.clone()));
+        }
+        for t in mapa.values() {
+            if t.exports.iter().any(|e| e == buscado) {
+                return Some((archivo.to_owned(), t.name.clone()));
+            }
+        }
+    }
+    if buscado == "default" {
+        if let Some(nombres) = g.default_exports.get(archivo) {
+            if let Some(mapa) = tablas.get(archivo) {
+                for nm in nombres {
+                    if let Some(t) = mapa.get(nm) {
+                        return Some((archivo.to_owned(), t.name.clone()));
+                    }
+                }
+            }
+        }
+    }
+    if buscado == "*" {
+        return None;
+    }
+    let reexps = g.reexports.get(archivo).cloned().unwrap_or_default();
+    for (exp, orig, spec) in reexps {
+        let nuevo = if exp == "*" {
+            buscado.to_owned()
+        } else if exp == buscado {
+            orig.clone()
+        } else {
+            continue;
+        };
+        if nuevo == "*" {
+            continue;
+        }
+        let Some(sig) = resolver_spec_ts(archivo, &spec, g, ts) else {
+            continue;
+        };
+        if let Some(hit) = const_destino_19ey(g, tablas, ts, &sig, &nuevo, prof + 1, vistos) {
+            return Some(hit);
+        }
+    }
+    None
+}
+
+/// T-RUST-19EY: lo que nombra un miembro de una tabla en su archivo
+/// definidor: otra constante (cadena) o símbolos directos.
+enum MiembroResuelto {
+    Constante(String, String),
+    Simbolos(Vec<String>),
+}
+
+/// T-RUST-19EY: resuelve un miembro tal como está escrito en `archivo`
+/// (definidor de la tabla): namespace por especificador, nombre pelado
+/// contra tabla local o importada, y por último símbolo del mismo
+/// archivo (con caída global solo fuera de módulos ES, como `refer`).
+#[allow(clippy::too_many_arguments)]
+fn resolver_miembro_19ey(
+    g: &Graph,
+    idx: &ResolveIndex,
+    tablas: &BTreeMap<String, BTreeMap<String, &mcview_facts::ConstTable>>,
+    imports: &BTreeMap<String, BTreeMap<String, (String, String)>>,
+    ts: &mut Option<&mut TsCtx>,
+    archivo: &str,
+    miembro: &mcview_facts::ConstMember,
+) -> MiembroResuelto {
+    let por_nombre_global = |nombre: &str| -> Vec<String> {
+        g.by_name
+            .get(nombre)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|sid| g.top_level.contains(sid))
+            .collect()
+    };
+    if !miembro.spec.is_empty() {
+        let Some(sig) = resolver_spec_ts(archivo, &miembro.spec, g, ts) else {
+            return MiembroResuelto::Simbolos(por_nombre_global(&miembro.name));
+        };
+        if let Some(dest) =
+            const_destino_19ey(g, tablas, ts, &sig, &miembro.name, 0, &mut BTreeSet::new())
+        {
+            return MiembroResuelto::Constante(dest.0, dest.1);
+        }
+        return MiembroResuelto::Simbolos(destinos_por_cadena(
+            g, idx, ts, &sig, &miembro.name,
+        ));
+    }
+    if tablas
+        .get(archivo)
+        .is_some_and(|m| m.contains_key(&miembro.name))
+    {
+        return MiembroResuelto::Constante(archivo.to_owned(), miembro.name.clone());
+    }
+    if let Some((importado, spec)) = imports
+        .get(archivo)
+        .and_then(|m| m.get(&miembro.name))
+        .cloned()
+    {
+        if let Some(sig) = resolver_spec_ts(archivo, &spec, g, ts) {
+            if let Some(dest) =
+                const_destino_19ey(g, tablas, ts, &sig, &importado, 0, &mut BTreeSet::new())
+            {
+                return MiembroResuelto::Constante(dest.0, dest.1);
+            }
+            return MiembroResuelto::Simbolos(destinos_por_cadena(
+                g, idx, ts, &sig, &importado,
+            ));
+        }
+        return MiembroResuelto::Simbolos(por_nombre_global(&miembro.name));
+    }
+    let directos = directos_por_nombre(g, archivo, &miembro.name);
+    if !directos.is_empty() || g.es_modules.contains(archivo) {
+        return MiembroResuelto::Simbolos(directos);
+    }
+    MiembroResuelto::Simbolos(por_nombre_global(&miembro.name))
+}
+
+/// T-RUST-19EY: símbolos que una constante alcanza, siguiendo la cadena
+/// de constantes que nombran sus miembros (`A = {f}`, `B = {a: A}`).
+/// `vistos` corta los ciclos entre constantes.
+#[allow(clippy::too_many_arguments)]
+fn expandir_constante_19ey(
+    g: &Graph,
+    idx: &ResolveIndex,
+    tablas: &BTreeMap<String, BTreeMap<String, &mcview_facts::ConstTable>>,
+    imports: &BTreeMap<String, BTreeMap<String, (String, String)>>,
+    ts: &mut Option<&mut TsCtx>,
+    archivo: &str,
+    nombre: &str,
+    vistos: &mut BTreeSet<(String, String)>,
+    destino: &mut BTreeSet<String>,
+) {
+    if !vistos.insert((archivo.to_owned(), nombre.to_owned())) {
+        return;
+    }
+    let Some(tabla) = tablas
+        .get(archivo)
+        .and_then(|m| m.get(nombre))
+        .copied()
+    else {
+        return;
+    };
+    for miembro in &tabla.members {
+        match resolver_miembro_19ey(g, idx, tablas, imports, ts, archivo, miembro) {
+            MiembroResuelto::Constante(f, n) => {
+                expandir_constante_19ey(g, idx, tablas, imports, ts, &f, &n, vistos, destino)
+            }
+            MiembroResuelto::Simbolos(ids) => destino.extend(ids),
+        }
+    }
+}
+
+/// T-RUST-19EY: la pasada de constantes. Por cada uso en ejecución de
+/// un nombre plausible (`const_uses` de los hechos) resuelve la
+/// constante —propia, importada o por namespace— y expande su cadena
+/// hasta los símbolos que nombra, anotando un `ViaUse` por destino. En
+/// paralelo deja la línea real de cada miembro directo por
+/// (archivo, destino). Sin aristas ni raíces: la ficha no se mueve de
+/// sitio en el grafo, solo gana el campo `via`.
+fn enlazar_constantes_19ey(
+    g: &mut Graph,
+    idx: &ResolveIndex,
+    facts_by_file: &BTreeMap<String, FileFacts>,
+    ts: &mut Option<&mut TsCtx>,
+) {
+    let mut tablas: BTreeMap<String, BTreeMap<String, &mcview_facts::ConstTable>> =
+        BTreeMap::new();
+    let mut imports: BTreeMap<String, BTreeMap<String, (String, String)>> = BTreeMap::new();
+    for (rel, facts) in facts_by_file {
+        if !facts.const_tables.is_empty() {
+            let mapa = tablas.entry(rel.clone()).or_default();
+            for t in &facts.const_tables {
+                mapa.entry(t.name.clone()).or_insert(t);
+            }
+        }
+        if !facts.imports.is_empty() {
+            imports.insert(
+                rel.clone(),
+                facts
+                    .imports
+                    .iter()
+                    .map(|(k, b)| (k.clone(), (b.imported.clone(), b.spec.clone())))
+                    .collect(),
+            );
+        }
+    }
+    if tablas.is_empty() {
+        return;
+    }
+    // Línea real de cada miembro directo, por archivo definidor.
+    let mut member_lines: BTreeMap<String, BTreeMap<String, u32>> = BTreeMap::new();
+    for (rel, mapa) in &tablas {
+        for tabla in mapa.values() {
+            for miembro in &tabla.members {
+                if let MiembroResuelto::Simbolos(ids) =
+                    resolver_miembro_19ey(g, idx, &tablas, &imports, ts, rel, miembro)
+                {
+                    for sid in ids {
+                        let entrada = member_lines.entry(rel.to_owned()).or_default();
+                        let cur = entrada.entry(sid).or_insert(miembro.line);
+                        if miembro.line < *cur {
+                            *cur = miembro.line;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    g.const_member_lines = member_lines;
+    // Usos: identidad de la constante según el import o el namespace
+    // del archivo que la usa; el dueño sale del índice (sus locales
+    // tapan al nombre, como en cualquier sitio léxico).
+    let mut via_uses: BTreeMap<String, Vec<ViaUse>> = BTreeMap::new();
+    for (rel, facts) in facts_by_file {
+        for uso in &facts.const_uses {
+            let owner = idx.owner(rel, uso.line as i64);
+            if uso.spec.is_empty() {
+                if let Some(o) = owner {
+                    if idx
+                        .locales(o)
+                        .is_some_and(|ligados| ligados.contains(&uso.name))
+                    {
+                        continue;
+                    }
+                }
+            }
+            let destino_const = if !uso.spec.is_empty() {
+                resolver_spec_ts(rel, &uso.spec, g, ts).and_then(|sig| {
+                    const_destino_19ey(
+                        g,
+                        &tablas,
+                        ts,
+                        &sig,
+                        &uso.name,
+                        0,
+                        &mut BTreeSet::new(),
+                    )
+                })
+            } else if tablas.get(rel).is_some_and(|m| m.contains_key(&uso.name)) {
+                Some((rel.clone(), uso.name.clone()))
+            } else if let Some((importado, spec)) =
+                imports.get(rel).and_then(|m| m.get(&uso.name)).cloned()
+            {
+                resolver_spec_ts(rel, &spec, g, ts).and_then(|sig| {
+                    const_destino_19ey(
+                        g,
+                        &tablas,
+                        ts,
+                        &sig,
+                        &importado,
+                        0,
+                        &mut BTreeSet::new(),
+                    )
+                })
+            } else {
+                None
+            };
+            let Some((dfile, dname)) = destino_const else {
+                continue;
+            };
+            let mut targets: BTreeSet<String> = BTreeSet::new();
+            let mut vistos: BTreeSet<(String, String)> = BTreeSet::new();
+            expandir_constante_19ey(
+                g,
+                idx,
+                &tablas,
+                &imports,
+                ts,
+                &dfile,
+                &dname,
+                &mut vistos,
+                &mut targets,
+            );
+            let (origin, symbol) = match owner {
+                Some(o) => (idx.sym_key(o).to_owned(), idx.name(o).to_owned()),
+                None => (String::new(), String::new()),
+            };
+            for sid in targets {
+                let fila = ViaUse {
+                    origin: origin.clone(),
+                    symbol: symbol.clone(),
+                    file: rel.clone(),
+                    line: uso.line,
+                    via: uso.name.clone(),
+                };
+                let lista = via_uses.entry(sid).or_default();
+                if !lista.contains(&fila) {
+                    lista.push(fila);
+                }
+            }
+        }
+    }
+    for lista in via_uses.values_mut() {
+        lista.sort();
+        lista.dedup();
+    }
+    g.via_uses = via_uses;
 }
 
 /// Sigue la cadena de reexports desde `primero` buscando `importado`

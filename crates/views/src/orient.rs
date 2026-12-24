@@ -1454,8 +1454,9 @@ pub fn public_functions(graph: &Graph, files: &BTreeSet<String>) -> Vec<PublicFu
 /// One use of a symbol target (T-RUST-19EV): who references it. `line` is
 /// the call site when the graph kept one inside the caller, else the
 /// caller's definition line; a module-level reference (`module_ref`) has
-/// no calling symbol, carries `line: 0` and is listed only when no symbol
-/// of that file is. `product` is the same cut
+/// no calling symbol, carries `line: 0` unless a constant table of that
+/// file names the target (T-RUST-19EY: then the real naming line), and
+/// is listed only when no symbol of that file is. `product` is the same cut
 /// [`es_producto`] applies to firm users (a module reference asks
 /// [`origen_es_producto`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1471,6 +1472,15 @@ pub struct SymbolUse {
     /// Omitted from JSON when false: an ordinary symbol-to-symbol use.
     #[serde(default, skip_serializing_if = "es_falso")]
     pub module_ref: bool,
+    /// T-RUST-19EY (since 0.7.0): the module-level constant this use
+    /// reaches the target through, as written by the user (`"TABLE"`),
+    /// for an indirect use of a function named in that constant's
+    /// value. Empty (and omitted from JSON) for a direct use. A `via`
+    /// use is brief information only: it is listed in `uses` but never
+    /// counts in `firm_users`/`firm_users_production`, and it does not
+    /// change liveness, mass or any edge.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub via: String,
 }
 
 /// The brief of ONE symbol target (T-RUST-19EV): the symbol itself, its
@@ -1593,6 +1603,11 @@ fn symbol_state(levels: &BTreeMap<String, Vec<String>>, id: &str) -> String {
 /// from another symbol (recursion excluded) and strong module references
 /// — so the distinct files here count the brief's `firm_users`, with the
 /// same product cut; same-file uses ride along flagged `same_file`.
+/// T-RUST-19EY: indirect uses through a module-level constant ride
+/// along in `uses` flagged with `via`; they are exempt from the count
+/// above (distinct files are tallied over direct uses only) and a
+/// strong module reference now carries the real line where a constant
+/// of that file names the target, when the graph recorded one.
 /// Ambiguous uses are the weak leftovers: `edges`/`module_refs` entries
 /// with no firm counterpart. Ordering is external files first, then
 /// same-file, each by file, line and symbol.
@@ -1616,6 +1631,7 @@ where
                 .then_with(|| a.file.cmp(&b.file))
                 .then_with(|| a.line.cmp(&b.line))
                 .then_with(|| a.symbol.cmp(&b.symbol))
+                .then_with(|| a.via.cmp(&b.via))
         });
     };
     // A file's module-level reference is usually the import of a use the
@@ -1648,6 +1664,7 @@ where
                     product: es_producto(cfg, o, test_sym),
                     same_file: o.file == s.file,
                     module_ref: false,
+                    via: String::new(),
                 });
             }
             for (origin, destinations) in &graph.strong_module_refs {
@@ -1657,13 +1674,68 @@ where
                 uses.push(SymbolUse {
                     symbol: String::new(),
                     file: origin.clone(),
-                    line: 0,
+                    // T-RUST-19EY: la línea real donde una tabla del
+                    // archivo nombra al símbolo, si la hay (antes 0).
+                    line: graph
+                        .const_member_lines
+                        .get(origin)
+                        .and_then(|m| m.get(id))
+                        .copied()
+                        .unwrap_or(0),
                     product: origen_es_producto(graph, &index, cfg, origin, &singleton, test_sym),
                     same_file: *origin == s.file,
                     module_ref: true,
+                    via: String::new(),
                 });
             }
             sin_imports(&mut uses);
+            // T-RUST-19EY: usos indirectos por constante de nivel de
+            // módulo, en la lista firme con su `via`. No pasan por
+            // `sin_imports` (no son la referencia de módulo que una
+            // llamada ya nombra) ni cuentan en `firm_users` (abajo):
+            // son información de la ficha, no evidencia nueva. Quien
+            // ya usa al símbolo directo en la misma línea no se repite.
+            if let Some(filas) = graph.via_uses.get(id) {
+                let directos: BTreeSet<(String, String, u32)> = uses
+                    .iter()
+                    .filter(|u| u.via.is_empty())
+                    .map(|u| (u.symbol.clone(), u.file.clone(), u.line))
+                    .collect();
+                let mut vistos_via: BTreeSet<(String, String, u32, String)> = BTreeSet::new();
+                for vu in filas {
+                    if !vu.origin.is_empty() && vu.origin == *id {
+                        continue;
+                    }
+                    let clave_directa = (vu.symbol.clone(), vu.file.clone(), vu.line);
+                    if directos.contains(&clave_directa) {
+                        continue;
+                    }
+                    if !vistos_via.insert((
+                        vu.symbol.clone(),
+                        vu.file.clone(),
+                        vu.line,
+                        vu.via.clone(),
+                    )) {
+                        continue;
+                    }
+                    let product = if !vu.origin.is_empty() {
+                        idx.get(vu.origin.as_str())
+                            .map(|o| es_producto(cfg, o, test_sym))
+                            .unwrap_or(false)
+                    } else {
+                        cfg.is_product(&vu.file)
+                    };
+                    uses.push(SymbolUse {
+                        symbol: vu.symbol.clone(),
+                        file: vu.file.clone(),
+                        line: vu.line,
+                        product,
+                        same_file: vu.file == s.file,
+                        module_ref: vu.origin.is_empty(),
+                        via: vu.via.clone(),
+                    });
+                }
+            }
             ordena(&mut uses);
             let mut ambiguous: Vec<SymbolUse> = Vec::new();
             for (origin, destinations) in &graph.edges {
@@ -1687,6 +1759,7 @@ where
                     product: es_producto(cfg, o, test_sym),
                     same_file: o.file == s.file,
                     module_ref: false,
+                    via: String::new(),
                 });
             }
             for (origin, destinations) in &graph.module_refs {
@@ -1703,18 +1776,31 @@ where
                 ambiguous.push(SymbolUse {
                     symbol: String::new(),
                     file: origin.clone(),
-                    line: 0,
+                    line: graph
+                        .const_member_lines
+                        .get(origin)
+                        .and_then(|m| m.get(id))
+                        .copied()
+                        .unwrap_or(0),
                     product: cfg.is_product(origin),
                     same_file: *origin == s.file,
                     module_ref: true,
+                    via: String::new(),
                 });
             }
             sin_imports(&mut ambiguous);
             ordena(&mut ambiguous);
-            let firm_files: BTreeSet<&str> = uses.iter().map(|u| u.file.as_str()).collect();
+            // T-RUST-19EY: los usos con `via` se listan pero no suman:
+            // `firm_users` sigue contando solo la evidencia firme
+            // directa (aristas y referencias de módulo), como siempre.
+            let firm_files: BTreeSet<&str> = uses
+                .iter()
+                .filter(|u| u.via.is_empty())
+                .map(|u| u.file.as_str())
+                .collect();
             let firm_prod: BTreeSet<&str> = uses
                 .iter()
-                .filter(|u| u.product)
+                .filter(|u| u.product && u.via.is_empty())
                 .map(|u| u.file.as_str())
                 .collect();
             Some(SymbolTarget {

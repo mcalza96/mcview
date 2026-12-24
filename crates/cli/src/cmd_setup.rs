@@ -50,6 +50,7 @@ use crate::cmd_skill::{
     copia_intacta, destino_en, destino_legado_codex, hay_copia, home_dir, instalar, version,
     version_en, EntornoAgentes, Resultado, AGENTES,
 };
+use mcview_facts::sin_comentarios_jsonc;
 use mcview_views::display_message;
 use serde_json::{json, Value};
 use std::io::{IsTerminal, Write};
@@ -439,65 +440,6 @@ fn bloque_para_pegar(id: &str, exe: &Path) -> String {
         .unwrap_or_default(),
         _ => format!("grok mcp add mcview -- \"{exe_s}\" --mcp"),
     }
-}
-
-/// Quita comentarios (`//` y `/* */` fuera de strings) y comas finales de un
-/// JSONC, para poder leer la config de opencode sin tocarla. Es el mismo
-/// criterio que `scripts/revisar_mcp.sh`.
-fn sin_comentarios_jsonc(texto: &str) -> String {
-    let chars: Vec<char> = texto.chars().collect();
-    let mut out: Vec<char> = Vec::with_capacity(chars.len());
-    let mut i = 0;
-    let mut en_str = false;
-    while i < chars.len() {
-        let c = chars[i];
-        if en_str {
-            out.push(c);
-            if c == '\\' && i + 1 < chars.len() {
-                out.push(chars[i + 1]);
-                i += 2;
-                continue;
-            }
-            if c == '"' {
-                en_str = false;
-            }
-            i += 1;
-            continue;
-        }
-        if c == '"' {
-            en_str = true;
-            out.push(c);
-            i += 1;
-        } else if c == '/' && chars.get(i + 1) == Some(&'/') {
-            while i < chars.len() && chars[i] != '\n' {
-                i += 1;
-            }
-        } else if c == '/' && chars.get(i + 1) == Some(&'*') {
-            i += 2;
-            while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
-                i += 1;
-            }
-            i = (i + 2).min(chars.len());
-        } else {
-            out.push(c);
-            i += 1;
-        }
-    }
-    // Comas finales: , antes de } o ].
-    let mut limpia: Vec<char> = Vec::with_capacity(out.len());
-    for (idx, c) in out.iter().enumerate() {
-        if *c == ',' {
-            let mut j = idx + 1;
-            while j < out.len() && out[j].is_whitespace() {
-                j += 1;
-            }
-            if j < out.len() && (out[j] == '}' || out[j] == ']') {
-                continue;
-            }
-        }
-        limpia.push(*c);
-    }
-    limpia.into_iter().collect()
 }
 
 /// El directorio de config de opencode (`$XDG_CONFIG_HOME/opencode`, defecto

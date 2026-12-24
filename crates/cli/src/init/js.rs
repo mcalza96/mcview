@@ -1,5 +1,5 @@
 use std::collections::{BTreeSet};
-use std::path::{Path};
+use std::path::{Path, PathBuf};
 use mcview_extract::typescript::{
     ASTRO_ROUTE_DECORATOR, ASTRO_VERBS, REACT_ROUTER_ROOT_DECORATOR, REACT_ROUTER_ROOT_EXPORTS,
 };
@@ -965,12 +965,50 @@ fn tsconfig_str_field(src: &str, key: &str) -> Option<String> {
     None
 }
 
+/// `(outDir, rootDir, extends)` de un tsconfig ya leído (T-RUST-19FE):
+/// estructurado vía el JSONC compartido de `mcview_facts` (comentarios,
+/// comas finales y BOM como TypeScript; `extends` como string o lista).
+/// Si ni así parsea, el barrido literal de siempre, para no perder los
+/// archivos que antes se leían por esa vía.
+fn tsconfig_campos(src: &str) -> (Option<String>, Option<String>, Vec<String>) {
+    let v = serde_json::from_str::<serde_json::Value>(src).ok().or_else(|| {
+        serde_json::from_str::<serde_json::Value>(&mcview_facts::sin_comentarios_jsonc(src)).ok()
+    });
+    if let Some(v) = v {
+        let co = v.get("compilerOptions");
+        let campo = |clave: &str| {
+            co.and_then(|c| c.get(clave))
+                .and_then(|x| x.as_str())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_owned())
+        };
+        let extends = match v.get("extends") {
+            Some(serde_json::Value::String(s)) => vec![s.clone()],
+            Some(serde_json::Value::Array(a)) => a
+                .iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_owned()))
+                .collect(),
+            _ => Vec::new(),
+        };
+        return (campo("outDir"), campo("rootDir"), extends);
+    }
+    let clean = strip_ts_comments(src);
+    let extends = tsconfig_str_field(&clean, "extends").into_iter().collect();
+    (
+        tsconfig_str_field(&clean, "outDir"),
+        tsconfig_str_field(&clean, "rootDir"),
+        extends,
+    )
+}
+
 /// `(outDir, rootDir)` efectivos del paquete (T-RUST-19N): su
 /// `tsconfig.json` más la cadena de `extends` (solo rutas relativas:
 /// `./base.json`, `../base`, `../base/tsconfig.json`; un `extends` de
 /// paquete npm no se resuelve: `node_modules` no se commitea). El hijo
-/// manda y lo que no define lo hereda del padre. Sin tsconfig:
-/// `(None, None)` y el que resuelve cae al `src/` paralelo.
+/// manda y lo que no define lo hereda del padre; con `extends` como
+/// lista (TS 5), tras el propio archivo manda el último de la lista que
+/// defina cada campo (T-RUST-19FE). Sin tsconfig: `(None, None)` y el
+/// que resuelve cae al `src/` paralelo.
 fn tsconfig_dirs(root: &Path, pkg_dir: &str) -> (Option<String>, Option<String>) {
     fn norm_opt(s: Option<String>) -> Option<String> {
         s.and_then(|v| {
@@ -986,40 +1024,47 @@ fn tsconfig_dirs(root: &Path, pkg_dir: &str) -> (Option<String>, Option<String>)
             }
         })
     }
-    fn rec(path: &Path, depth: u8) -> (Option<String>, Option<String>) {
-        if depth > 4 {
+    fn rec(
+        path: &Path,
+        depth: u8,
+        vistos: &mut BTreeSet<PathBuf>,
+    ) -> (Option<String>, Option<String>) {
+        if depth > 4 || !vistos.insert(path.to_path_buf()) {
             return (None, None);
         }
         let Ok(src) = std::fs::read_to_string(path) else {
             return (None, None);
         };
-        let clean = strip_ts_comments(&src);
-        let (out, rootd, extends) = (
-            tsconfig_str_field(&clean, "outDir"),
-            tsconfig_str_field(&clean, "rootDir"),
-            tsconfig_str_field(&clean, "extends"),
-        );
-        let (p_out, p_root) = match extends {
-            Some(e) if e.starts_with('.') => {
-                let dir = path.parent().unwrap_or(Path::new("."));
-                let base = dir.join(&e);
-                let cands = [
-                    base.clone(),
-                    base.with_extension("json"),
-                    base.join("tsconfig.json"),
-                ];
-                let mut acc = (None, None);
-                for c in cands {
-                    if c.is_file() {
-                        acc = rec(&c, depth + 1);
-                        break;
-                    }
-                }
-                acc
+        let (out, rootd, extends) = tsconfig_campos(&src);
+        let (mut acc_out, mut acc_root) = (None, None);
+        for e in extends.iter().rev() {
+            if !e.starts_with('.') {
+                continue;
             }
-            _ => (None, None),
-        };
-        (out.or(p_out), rootd.or(p_root))
+            let dir = path.parent().unwrap_or(Path::new("."));
+            let base = dir.join(e);
+            let cands = [
+                base.clone(),
+                base.with_extension("json"),
+                base.join("tsconfig.json"),
+            ];
+            for c in cands {
+                if c.is_file() {
+                    let (p_out, p_root) = rec(&c, depth + 1, vistos);
+                    if acc_out.is_none() {
+                        acc_out = p_out;
+                    }
+                    if acc_root.is_none() {
+                        acc_root = p_root;
+                    }
+                    break;
+                }
+            }
+            if acc_out.is_some() && acc_root.is_some() {
+                break;
+            }
+        }
+        (out.or(acc_out), rootd.or(acc_root))
     }
     let base = if pkg_dir.is_empty() {
         root.to_path_buf()
@@ -1030,7 +1075,8 @@ fn tsconfig_dirs(root: &Path, pkg_dir: &str) -> (Option<String>, Option<String>)
     if !start.is_file() {
         return (None, None);
     }
-    let (out, rootd) = rec(&start, 0);
+    let mut vistos: BTreeSet<PathBuf> = BTreeSet::new();
+    let (out, rootd) = rec(&start, 0, &mut vistos);
     (norm_opt(out), norm_opt(rootd))
 }
 
@@ -2174,6 +2220,25 @@ mod tests_19n {
         let out = detect(&dir);
         assert!(has(&out.entrypoints, "src/index.ts"), "entrypoints: {:?}", out.entrypoints);
         assert!(why_of(&out.entrypoints, "src/index.ts").contains("outDir/rootDir"), "vía extends: {:?}", out.entrypoints);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T-RUST-19FE: el tsconfig comentado con `extends` como lista se lee
+    /// por la misma vía JSONC: el último de la lista que define manda
+    /// (`outDir` de `b`), y lo que no define (`rootDir`) viene del primero.
+    #[test]
+    fn tsconfig_comentado_con_extends_lista_da_outdir_y_rootdir() {
+        let dir = mktree("extends-lista-comentado");
+        w(
+            &dir,
+            "tsconfig.json",
+            "{\n  // la base manda tras este archivo\n  \"extends\": [\"./a.json\", /* la última gana */ \"./b.json\"],\n  \"compilerOptions\": { \"strict\": true, },\n}\n",
+        );
+        w(&dir, "a.json", r#"{"compilerOptions":{"rootDir":"src"}}"#);
+        w(&dir, "b.json", r#"{"compilerOptions":{"outDir":"build2"}}"#);
+        let (out_dir, root_dir) = tsconfig_dirs(&dir, "");
+        assert_eq!(out_dir.as_deref(), Some("build2"), "outDir del último de la lista");
+        assert_eq!(root_dir.as_deref(), Some("src"), "rootDir heredado del primero");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -10,6 +10,10 @@
 //!
 //! - Proyecto: el índice `<raíz>/.mcview` que construye la primera
 //!   respuesta. `mcview.toml` no se toca.
+//! - `AGENTS.md`: solo el bloque entre marcas en la raíz (T-ONB-17); si
+//!   el archivo quedó vacío porque solo tenía el bloque, se borra (un
+//!   enlace se conserva y su destino queda vacío). Marcas rotas o un
+//!   enlace hacia fuera del proyecto no se tocan y se nombran.
 //! - `PATH`: solo el bloque entre marcas, en cualquiera de los
 //!   perfiles que `setup` puede elegir (la terminal pudo cambiar
 //!   desde entonces); una línea `PATH` escrita a mano, fuera del
@@ -36,6 +40,7 @@ use crate::cmd_setup::{
     nombre_agente, texto_resultado, McpEstado, Paso, PasoResultado, Plan, Proyecto,
     SalidaAplicar,
 };
+use crate::cmd_setup_agents_md::{EstadoAgentsMd, PlanAgentsMd};
 use crate::cmd_setup_hooks::{detectar_quitar_hooks, quitar_hooks, EstadoQuitarHooks};
 use crate::cmd_setup_path::{perfiles_candidatos, quitar_de_perfil, sin_bloque, CambioQuitar};
 use crate::cmd_skill::{hay_copia, home_dir, quitar, version, EntornoAgentes};
@@ -147,6 +152,9 @@ struct AgenteQuitar {
 struct PlanQuitar {
     project: Option<Proyecto>,
     indice: Indice,
+    /// El `AGENTS.md` de la raíz y su bloque (T-ONB-17), tal como se
+    /// leyó en la detección compartida de `setup`.
+    agents_md: PlanAgentsMd,
     perfiles: Vec<PerfilQuitar>,
     agents: Vec<AgenteQuitar>,
     mcview_path: Option<PathBuf>,
@@ -320,7 +328,14 @@ fn detectar_quitar(
         })
         .collect();
 
+    let agents_md = base.agents_md_plan.clone();
     let hay_algo = matches!(indice, Indice::Borrar(_) | Indice::Intocable(_))
+        || matches!(
+            agents_md.estado,
+            EstadoAgentsMd::YaEsta
+                | EstadoAgentsMd::Actualizable
+                | EstadoAgentsMd::Malo(_)
+        )
         || !perfiles.is_empty()
         || agents.iter().any(|a| {
             !a.skill_dests.is_empty()
@@ -381,6 +396,31 @@ fn detectar_quitar(
             action,
             done,
         });
+    }
+    // AGENTS.md (T-ONB-17): sin bloque no hay paso; con marcas rotas o
+    // un enlace fuera del proyecto, el paso dice que no se toca.
+    if let Some(ruta) = agents_md.ruta.as_ref() {
+        let ruta_txt = ruta.display();
+        let paso_agents = match &agents_md.estado {
+            EstadoAgentsMd::YaEsta | EstadoAgentsMd::Actualizable => Some((
+                format!("remove the mcview block from {ruta_txt}"),
+                false,
+            )),
+            EstadoAgentsMd::Malo(msg) => Some((
+                format!(
+                    "the mcview block in {ruta_txt} ({msg}) will not be touched"
+                ),
+                true,
+            )),
+            _ => None,
+        };
+        if let Some((action, done)) = paso_agents {
+            steps.push(Paso {
+                area: "AGENTS.md".to_owned(),
+                action,
+                done,
+            });
+        }
     }
     for p in &perfiles {
         let perfil_txt = p.perfil.display();
@@ -515,6 +555,7 @@ fn detectar_quitar(
             languages: p.languages.clone(),
         }),
         indice,
+        agents_md,
         perfiles,
         agents,
         mcview_path: base.mcview_path.clone(),
@@ -573,6 +614,24 @@ fn texto_plan_quitar(plan: &PlanQuitar, nota: &str) -> String {
             paso.area,
             display_message(&paso.action)
         ));
+    }
+    if matches!(
+        plan.agents_md.estado,
+        EstadoAgentsMd::YaEsta | EstadoAgentsMd::Actualizable
+    ) {
+        let ruta_txt = plan
+            .agents_md
+            .ruta
+            .as_ref()
+            .map(|r| r.display().to_string())
+            .unwrap_or_else(|| "AGENTS.md".to_owned());
+        s.push_str(&format!(
+            "\n  AGENTS.md block in {}\n",
+            display_message(&ruta_txt)
+        ));
+        for linea in crate::cmd_setup_agents_md::bloque_para_mostrar().lines() {
+            s.push_str(&format!("    {linea}\n"));
+        }
     }
     for w in &plan.warnings {
         s.push_str(&format!("\n  warning: {}", display_message(w)));
@@ -636,11 +695,35 @@ fn json_plan_quitar(plan: &PlanQuitar, dry_run: bool, yes: bool, terminal: bool)
             })
         })
         .collect();
+    let agents_md = json!({
+        "path": plan
+            .agents_md
+            .ruta
+            .as_ref()
+            .map(|r| r.display().to_string()),
+        "state": match &plan.agents_md.estado {
+            EstadoAgentsMd::Ausente => "absent",
+            EstadoAgentsMd::SinBloque => "no-block",
+            EstadoAgentsMd::YaEsta => "present",
+            EstadoAgentsMd::Actualizable => "outdated",
+            EstadoAgentsMd::Malo(_) => "blocked",
+            EstadoAgentsMd::SinProyecto => "no-project",
+        },
+        "block": if matches!(
+            plan.agents_md.estado,
+            EstadoAgentsMd::YaEsta | EstadoAgentsMd::Actualizable
+        ) {
+            Value::String(crate::cmd_setup_agents_md::bloque_para_mostrar())
+        } else {
+            Value::Null
+        },
+    });
     json!({
         "version": version(),
         "remove": true,
         "project": project,
         "agents": agents,
+        "agents_md": agents_md,
         "path": {
             "exe": plan.exe.display().to_string(),
             "exe_dir": plan.exe_dir.display().to_string(),
@@ -802,6 +885,54 @@ fn aplicar_quitar(plan: &PlanQuitar) -> SalidaAplicar {
         }
     }
 
+    // AGENTS.md (T-ONB-17): solo el bloque entre marcas en la raíz; un
+    // bloque de otra versión se quita igual (las marcas son nuestras).
+    if let Some(ruta) = plan.agents_md.ruta.as_ref() {
+        let ruta_txt = ruta.display();
+        match &plan.agents_md.estado {
+            EstadoAgentsMd::YaEsta | EstadoAgentsMd::Actualizable => {
+                match crate::cmd_setup_agents_md::quitar(ruta) {
+                    Ok(CambioQuitar::Quitado { borrado: true }) => paso(
+                        "AGENTS.md",
+                        "ok",
+                        format!(
+                            "removed the mcview block from {ruta_txt} and \
+                             deleted the file, which only held that block"
+                        ),
+                    ),
+                    Ok(CambioQuitar::Quitado { borrado: false }) => paso(
+                        "AGENTS.md",
+                        "ok",
+                        format!("removed the mcview block from {ruta_txt}"),
+                    ),
+                    Ok(CambioQuitar::SinBloque) => paso(
+                        "AGENTS.md",
+                        "already",
+                        format!("no mcview block in {ruta_txt}"),
+                    ),
+                    Err(e) => paso(
+                        "AGENTS.md",
+                        "failed",
+                        format!(
+                            "{e}. To remove it by hand, delete the lines \
+                             between the mcview markers in {ruta_txt}."
+                        ),
+                    ),
+                }
+            }
+            EstadoAgentsMd::Malo(msg) => paso(
+                "AGENTS.md",
+                "failed",
+                format!(
+                    "{ruta_txt}: {msg}; it was not touched. To remove it \
+                     by hand, delete the lines between the mcview markers \
+                     in {ruta_txt}."
+                ),
+            ),
+            _ => {}
+        }
+    }
+
     // PATH: solo el bloque entre marcas, en cada perfil que lo tenga.
     for p in &plan.perfiles {
         match &p.estado {
@@ -932,7 +1063,7 @@ fn aplicar_quitar(plan: &PlanQuitar) -> SalidaAplicar {
 }
 
 pub(crate) fn run(yes: bool, dry_run: bool, json: bool) -> i32 {
-    let base = detectar_actual(true, true, false);
+    let base = detectar_actual(true, true, false, false);
     let home = home_dir();
     let entorno = EntornoAgentes::desde_entorno();
     let zdotdir = std::env::var_os("ZDOTDIR").map(PathBuf::from);

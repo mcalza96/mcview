@@ -542,7 +542,23 @@ pub(crate) fn perfiles_candidatos(
 /// usuario (hay copia previa), queda aunque quede vacío. Un bloque
 /// malo o un error de lectura no tocan el archivo.
 pub(crate) fn quitar_de_perfil(perfil: &Path) -> Result<CambioQuitar, String> {
-    let texto = match std::fs::read_to_string(perfil) {
+    // El perfil que creó el usuario (hay copia previa suya) queda
+    // aunque quede vacío; el que creó `setup` se borra.
+    quitar_bloque_de(perfil, sin_bloque, !ruta_backup(perfil).exists())
+}
+
+/// Quita el bloque que `sin` reconoce en el archivo `ruta` (el de
+/// `AGENTS.md` en `cmd_setup_agents_md` comparte este esqueleto): sin
+/// archivo o sin bloque no se escribe nada; con las marcas rotas no se
+/// toca; si el texto queda vacío y `borrar_si_vacio`, el archivo se
+/// borra —salvo que sea un enlace, que se conserva y su destino queda
+/// vacío—; si no, queda el texto sin el bloque.
+pub(crate) fn quitar_bloque_de(
+    ruta: &Path,
+    sin: fn(&str) -> Result<Option<String>, String>,
+    borrar_si_vacio: bool,
+) -> Result<CambioQuitar, String> {
+    let texto = match std::fs::read_to_string(ruta) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Ok(CambioQuitar::SinBloque)
@@ -550,31 +566,31 @@ pub(crate) fn quitar_de_perfil(perfil: &Path) -> Result<CambioQuitar, String> {
         Err(e) => {
             return Err(format!(
                 "could not read {}: {e}; it was not touched",
-                perfil.display()
+                ruta.display()
             ))
         }
     };
-    let nuevo = match sin_bloque(&texto) {
+    let nuevo = match sin(&texto) {
         Ok(None) => return Ok(CambioQuitar::SinBloque),
         Ok(Some(n)) => n,
         Err(e) => {
             return Err(format!(
                 "{}: {e}; it was not touched",
-                perfil.display()
+                ruta.display()
             ))
         }
     };
-    let es_enlace = std::fs::symlink_metadata(perfil)
+    let es_enlace = std::fs::symlink_metadata(ruta)
         .map(|m| m.file_type().is_symlink())
         .unwrap_or(false);
-    if nuevo.is_empty() && !ruta_backup(perfil).exists() && !es_enlace {
-        std::fs::remove_file(perfil).map_err(|e| {
-            format!("could not remove {}: {e}", perfil.display())
+    if nuevo.is_empty() && borrar_si_vacio && !es_enlace {
+        std::fs::remove_file(ruta).map_err(|e| {
+            format!("could not remove {}: {e}", ruta.display())
         })?;
         return Ok(CambioQuitar::Quitado { borrado: true });
     }
-    std::fs::write(perfil, &nuevo)
-        .map_err(|e| format!("could not write {}: {e}", perfil.display()))?;
+    std::fs::write(ruta, &nuevo)
+        .map_err(|e| format!("could not write {}: {e}", ruta.display()))?;
     Ok(CambioQuitar::Quitado { borrado: false })
 }
 

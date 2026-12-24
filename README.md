@@ -42,6 +42,7 @@ the installer and `mcview update` pick the right one.
 
 On Windows (PowerShell): `irm https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.ps1 | iex`, then the same `mcview setup`.
 If your terminal does not find `mcview` yet, run the full path that the installer prints at the end.
+`mcview setup --agents-md` (since 0.7.0) also adds a short mcview block to your project's `AGENTS.md`, so an agent that never opens the skill still learns to orient with mcview first.
 Options, manual download, building from source and first-run setup in full:
 [docs/install.md](docs/install.md).
 

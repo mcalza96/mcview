@@ -58,14 +58,22 @@ skill in each agent it finds, registers the MCP server with each agent's
 own CLI using this binary's full path, and adds this binary's folder to
 your shell profile; `mcview setup --no-path` (since 0.5.0) skips that
 last step. The `--hooks` option of `mcview setup` (since 0.5.0) also
-installs the Claude Code and Codex hooks. `mcview doctor` (since 0.5.0)
+installs the Claude Code and Codex hooks. The `--agents-md` option
+(since 0.7.0) also adds a short mcview block between markers
+(`<!-- mcview:start -->` / `<!-- mcview:end -->`) to the project's
+`AGENTS.md`, creating it if needed, so an agent that never opens the
+skill still learns to orient with mcview first; the plan shows the file
+and the full block before applying, and without the option `AGENTS.md`
+is not touched. `mcview doctor` (since 0.5.0)
 only reads and says what is missing, one line per check, with the command
 that fixes it, the MCP registration of Claude Code, Codex and opencode
 included (since 0.6.0).
 
 To undo it, run `mcview setup --remove` (since 0.5.0) in the project: it
 shows the plan, asks once and removes the skill copies, the MCP
-registrations, the hooks, the `PATH` block and the project's index. It
+registrations, the hooks, the `PATH` block, the `AGENTS.md` block
+(since 0.7.0; the file is deleted if it only held the block) and the
+project's index. It
 edits the current files, so your later changes stay; it leaves and names
 whatever you modified by hand, and keeps `mcview.toml` and your runtime
 censuses. Then `scripts/uninstall.sh`, or `scripts/uninstall.ps1` on

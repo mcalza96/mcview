@@ -27,6 +27,10 @@
 //!   (`$SHELL`), con copia previa del perfil; `--no-path` lo salta y si el
 //!   directorio ya está en el perfil no se agrega nada. Si el `mcview` del
 //!   `PATH` es otro binario, se avisa y se registra este.
+//! - El bloque de `AGENTS.md` solo entra con `--agents-md`
+//!   (T-ONB-17, en `cmd_setup_agents_md`): entre marcas en la raíz del
+//!   proyecto, con el plan mostrando el archivo y el texto completo;
+//!   sin la opción no se toca y el plan dice que existe.
 //! - Los hooks solo entran con `--hooks` (actúan en cada sesión): se
 //!   fusionan en la configuración de cada agente detectado, con copia
 //!   previa y sin tocar las ajenas; un archivo ilegible no se toca y se
@@ -40,6 +44,7 @@
 //!   dice que no hay nada que hacer.
 
 use crate::cmd_common::json_for_display;
+use crate::cmd_setup_agents_md::{EstadoAgentsMd, PlanAgentsMd};
 use crate::cmd_setup_path::{asegurar_en_perfil, EstadoPath, PathPlan};
 use crate::cmd_skill::{
     copia_intacta, destino_en, destino_legado_codex, hay_copia, home_dir, instalar, version,
@@ -51,7 +56,7 @@ use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const AYUDA: &str = "usage: mcview setup [--yes] [--dry-run] [--json] [--hooks] [--no-path] [--remove]\n\
+const AYUDA: &str = "usage: mcview setup [--yes] [--dry-run] [--json] [--hooks] [--no-path] [--remove] [--agents-md]\n\
      detect the project, the installed agents and whether mcview is on PATH,\n\
      show the plan and apply it after one confirmation (Apply? [Y/n]);\n\
      --yes applies without asking; --dry-run shows the plan and exits 0;\n\
@@ -60,10 +65,14 @@ const AYUDA: &str = "usage: mcview setup [--yes] [--dry-run] [--json] [--hooks] 
      with a backup (Codex hooks must be approved with /hooks); without it,\n\
      hooks are not included;\n\
      --no-path skips adding this binary's directory to your shell profile;\n\
+     --agents-md also adds (or updates) the mcview block between markers in\n\
+     the project's AGENTS.md, creating it if needed; without it, AGENTS.md\n\
+     is not touched;\n\
      --remove removes only what setup added (the skill copies, the mcview MCP\n\
-     server, the mcview hook entries, the PATH block and the .mcview index),\n\
-     keeping mcview.toml, the backups and your own changes; it cannot be\n\
-     combined with --hooks or --no-path.\n\
+     server, the mcview hook entries, the PATH block, the AGENTS.md block and\n\
+     the .mcview index), keeping mcview.toml, the backups and your own\n\
+     changes; it cannot be combined with --hooks or --no-path, nor with\n\
+     --agents-md.\n\
      without a terminal and without --yes it shows the plan and exits 2.";
 
 /// El nombre para mostrar de cada agente (el id es el del ejecutable).
@@ -160,6 +169,12 @@ pub(crate) struct Plan {
     /// Se pidieron los hooks (`--hooks`): sin esto no entran y no cuentan
     /// para «nada que hacer».
     pub(crate) hooks: bool,
+    /// Se pidió el bloque de `AGENTS.md` (`--agents-md`, T-ONB-17): sin
+    /// esto no entra y no cuenta para «nada que hacer».
+    pub(crate) agents_md: bool,
+    /// El estado del `AGENTS.md` de la raíz (se lee siempre, también
+    /// para que `--remove` sepa qué hay que quitar).
+    pub(crate) agents_md_plan: PlanAgentsMd,
     pub(crate) mcview_on_path: bool,
     pub(crate) mcview_path: Option<PathBuf>,
     /// El paso `PATH` en Linux/macOS (T-ONB-10): perfil de la terminal en
@@ -785,6 +800,7 @@ fn detectar(
     con_hooks: bool,
     shell_env: Option<&str>,
     no_path: bool,
+    con_agents_md: bool,
 ) -> Plan {
     let candidata = raiz_candidata(cwd);
     let en_home = match (&candidata, home) {
@@ -971,6 +987,54 @@ fn detectar(
             area: "project".to_owned(),
             action,
             done: p.configured,
+        });
+    }
+    // AGENTS.md (T-ONB-17): el estado se lee siempre; el paso entra
+    // solo con --agents-md, y sin la opción el plan nombra la opción
+    // sin tocar el archivo (como el paso de hooks sin --hooks).
+    let agents_md_plan = crate::cmd_setup_agents_md::plan_agents_md(
+        project.as_ref().map(|p| p.root.as_path()),
+    );
+    {
+        let ruta_txt = agents_md_plan
+            .ruta
+            .as_ref()
+            .map(|r| r.display().to_string())
+            .unwrap_or_else(|| "AGENTS.md".to_owned());
+        let (action, done) = if !con_agents_md {
+            ("not included (add it with --agents-md)".to_owned(), false)
+        } else {
+            match &agents_md_plan.estado {
+                EstadoAgentsMd::Ausente => {
+                    (format!("create {ruta_txt} with the mcview block"), false)
+                }
+                EstadoAgentsMd::SinBloque => {
+                    (format!("add the mcview block to {ruta_txt}"), false)
+                }
+                EstadoAgentsMd::Actualizable => (
+                    format!("update the mcview block in {ruta_txt}"),
+                    false,
+                ),
+                EstadoAgentsMd::YaEsta => (
+                    format!("mcview block already present in {ruta_txt}"),
+                    true,
+                ),
+                EstadoAgentsMd::Malo(msg) => (
+                    format!(
+                        "the mcview block in {ruta_txt} ({msg}) will not be touched"
+                    ),
+                    false,
+                ),
+                EstadoAgentsMd::SinProyecto => (
+                    "could not add the mcview block: not in a project".to_owned(),
+                    false,
+                ),
+            }
+        };
+        steps.push(Paso {
+            area: "AGENTS.md".to_owned(),
+            action,
+            done,
         });
     }
     // PATH (T-ONB-10): el perfil de la terminal en uso y si el directorio
@@ -1189,6 +1253,8 @@ fn detectar(
         hogar: en_home,
         agents,
         hooks: con_hooks,
+        agents_md: con_agents_md,
+        agents_md_plan,
         mcview_on_path,
         mcview_path,
         path_plan,
@@ -1205,10 +1271,17 @@ fn detectar(
 /// `doctor` (T-ONB-13) para no detectar dos veces lo mismo de dos maneras.
 /// Solo lee: ningún directorio se crea ni se modifica. Con `consultar_mcp`
 /// además pregunta a la CLI de cada agente por su registro MCP; `doctor` no
-/// lo pide porque promete no ejecutar a nadie. `con_hooks` y `no_path` son
-/// el `--hooks` y el `--no-path` de `setup`: con el segundo el perfil de la
-/// terminal se mira igual, pero el paso queda omitido en el plan.
-pub(crate) fn detectar_actual(consultar_mcp: bool, con_hooks: bool, no_path: bool) -> Plan {
+/// lo pide porque promete no ejecutar a nadie. `con_hooks`, `no_path` y
+/// `con_agents_md` son el `--hooks`, el `--no-path` y el `--agents-md` de
+/// `setup`: con el segundo el perfil de la terminal se mira igual, pero
+/// el paso queda omitido en el plan; el `AGENTS.md` se mira siempre
+/// (solo lectura) para que el paso y `--remove` sepan su estado.
+pub(crate) fn detectar_actual(
+    consultar_mcp: bool,
+    con_hooks: bool,
+    no_path: bool,
+    con_agents_md: bool,
+) -> Plan {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let home = home_dir();
     let entorno = EntornoAgentes::desde_entorno();
@@ -1230,6 +1303,7 @@ pub(crate) fn detectar_actual(consultar_mcp: bool, con_hooks: bool, no_path: boo
         con_hooks,
         shell_env.as_deref(),
         no_path,
+        con_agents_md,
     )
 }
 
@@ -1280,6 +1354,23 @@ fn texto_plan(plan: &Plan, nota: &str) -> String {
             display_message(&paso.action)
         ));
     }
+    if plan.agents_md {
+        // El archivo y el texto completo antes de confirmar (T-ONB-17):
+        // el bloque es constante de mcview, se muestra tal cual.
+        let ruta_txt = plan
+            .agents_md_plan
+            .ruta
+            .as_ref()
+            .map(|r| r.display().to_string())
+            .unwrap_or_else(|| "AGENTS.md".to_owned());
+        s.push_str(&format!(
+            "\n  AGENTS.md block for {}\n",
+            display_message(&ruta_txt)
+        ));
+        for linea in crate::cmd_setup_agents_md::bloque_para_mostrar().lines() {
+            s.push_str(&format!("    {linea}\n"));
+        }
+    }
     for w in &plan.warnings {
         s.push_str(&format!("\n  warning: {}", display_message(w)));
     }
@@ -1327,12 +1418,38 @@ fn json_plan(plan: &Plan, dry_run: bool, yes: bool, terminal: bool) -> Value {
             })
         })
         .collect();
+    let agents_md = json!({
+        "requested": plan.agents_md,
+        "path": plan
+            .agents_md_plan
+            .ruta
+            .as_ref()
+            .map(|r| r.display().to_string()),
+        "state": match &plan.agents_md_plan.estado {
+            EstadoAgentsMd::Ausente => "absent",
+            EstadoAgentsMd::SinBloque => "no-block",
+            EstadoAgentsMd::YaEsta => "present",
+            EstadoAgentsMd::Actualizable => "outdated",
+            EstadoAgentsMd::Malo(_) => "blocked",
+            EstadoAgentsMd::SinProyecto => "no-project",
+        },
+        "detail": match &plan.agents_md_plan.estado {
+            EstadoAgentsMd::Malo(msg) => Some(msg.clone()),
+            _ => None,
+        },
+        "block": if plan.agents_md {
+            Value::String(crate::cmd_setup_agents_md::bloque_para_mostrar())
+        } else {
+            Value::Null
+        },
+    });
     json!({
         "version": version(),
         "project": project,
         "project_is_home": plan.hogar.as_ref().map(|h| h.display().to_string()),
         "agents": agents,
         "hooks": plan.hooks,
+        "agents_md": agents_md,
         "path": {
             "mcview_on_path": plan.mcview_on_path,
             "mcview_at": plan.mcview_path.as_ref().map(|r| r.display().to_string()),
@@ -1498,6 +1615,78 @@ fn aplicar(plan: &Plan) -> SalidaAplicar {
                     );
                 }
                 Err(e) => paso("project", "failed", e),
+            }
+        }
+    }
+
+    // AGENTS.md (T-ONB-17): el bloque entre marcas en la raíz, solo con
+    // --agents-md; la lógica de archivo vive en `cmd_setup_agents_md`.
+    if plan.agents_md {
+        use crate::cmd_setup_path::Cambio;
+        let ruta_txt = plan
+            .agents_md_plan
+            .ruta
+            .as_ref()
+            .map(|r| r.display().to_string())
+            .unwrap_or_default();
+        match &plan.agents_md_plan.estado {
+            EstadoAgentsMd::YaEsta => paso(
+                "AGENTS.md",
+                "already",
+                format!("mcview block already present in {ruta_txt}"),
+            ),
+            EstadoAgentsMd::Malo(msg) => paso(
+                "AGENTS.md",
+                "failed",
+                format!("{ruta_txt}: {msg}; it was not touched"),
+            ),
+            EstadoAgentsMd::SinProyecto => paso(
+                "AGENTS.md",
+                "failed",
+                "AGENTS.md: not in a project; nothing was written".to_owned(),
+            ),
+            EstadoAgentsMd::Ausente
+            | EstadoAgentsMd::SinBloque
+            | EstadoAgentsMd::Actualizable => {
+                match plan.agents_md_plan.ruta.as_deref() {
+                    // Sin ruta no hay estado de estos tres: solo puede
+                    // pasar si el plan se armó a mano (tests).
+                    None => paso(
+                        "AGENTS.md",
+                        "failed",
+                        "AGENTS.md: not in a project; nothing was written".to_owned(),
+                    ),
+                    Some(ruta) => match crate::cmd_setup_agents_md::asegurar(ruta) {
+                        Ok(Cambio::YaEstaba) => paso(
+                            "AGENTS.md",
+                            "already",
+                            format!("mcview block already present in {ruta_txt}"),
+                        ),
+                        Ok(Cambio::Agregado)
+                            if matches!(
+                                plan.agents_md_plan.estado,
+                                EstadoAgentsMd::Ausente
+                            ) =>
+                        {
+                            paso(
+                                "AGENTS.md",
+                                "ok",
+                                format!("created {ruta_txt} with the mcview block"),
+                            )
+                        }
+                        Ok(Cambio::Agregado) => paso(
+                            "AGENTS.md",
+                            "ok",
+                            format!("mcview block added to {ruta_txt}"),
+                        ),
+                        Ok(Cambio::Actualizado) => paso(
+                            "AGENTS.md",
+                            "ok",
+                            format!("mcview block updated in {ruta_txt}"),
+                        ),
+                        Err(e) => paso("AGENTS.md", "failed", e),
+                    },
+                }
             }
         }
     }
@@ -1860,11 +2049,17 @@ fn claude_cubre_a_grok(agents: &[AgenteDet]) -> bool {
 /// `PATH` cubierto (`mcview` en el entorno, su directorio ya en el perfil
 /// de la terminal, omitido con `--no-path` o no aplicable en esta
 /// plataforma), y en cada agente detectado la skill intacta y al día y el
-/// MCP ya registrado con este binario. Con `--hooks`,
+/// MCP ya registrado con este binario. Con `--agents-md`, el bloque de
+/// `AGENTS.md` también cuenta (debe estar ya tal cual). Con `--hooks`,
 /// los hooks de cada agente detectado también cuentan; los de Grok, además,
 /// cuando los cubre Claude Code (su archivo no se escribe).
 fn nada_que_hacer(plan: &Plan) -> bool {
     if plan.project.as_ref().is_some_and(|p| !p.configured) {
+        return false;
+    }
+    if plan.agents_md
+        && !matches!(plan.agents_md_plan.estado, EstadoAgentsMd::YaEsta)
+    {
         return false;
     }
     if !plan.mcview_on_path && !plan.path_plan.estado.cubierto() {
@@ -1978,6 +2173,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
     let mut hooks = false;
     let mut no_path = false;
     let mut remove = false;
+    let mut agents_md = false;
     for a in args {
         match a.as_str() {
             "--yes" => yes = true,
@@ -1986,6 +2182,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
             "--hooks" => hooks = true,
             "--no-path" => no_path = true,
             "--remove" => remove = true,
+            "--agents-md" => agents_md = true,
             "-h" | "--help" => {
                 println!("{AYUDA}");
                 return 0;
@@ -1995,19 +2192,21 @@ pub(crate) fn run(args: &[String]) -> i32 {
     }
 
     // `--remove` (T-ONB-12): deshacer solo lo que `setup` puso, con el
-    // mismo plan/pregunta/salidas; no se combina con `--hooks` ni con
-    // `--no-path` (quitar no filtra por lo que se pidió al instalar).
+    // mismo plan/pregunta/salidas; no se combina con `--hooks`, con
+    // `--no-path` ni con `--agents-md` (T-ONB-17: quitar no filtra por
+    // lo que se pidió al instalar, igual que con los otros dos).
     if remove {
-        if hooks || no_path {
+        if hooks || no_path || agents_md {
             return json_error(
-                "--remove cannot be combined with --hooks or --no-path",
+                "--remove cannot be combined with --hooks or --no-path, \
+                 nor with --agents-md",
                 json,
             );
         }
         return crate::cmd_setup_remove::run(yes, dry_run, json);
     }
 
-    let plan = detectar_actual(true, hooks, no_path);
+    let plan = detectar_actual(true, hooks, no_path, agents_md);
     let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
 
     match decidir(terminal, dry_run, yes, json) {

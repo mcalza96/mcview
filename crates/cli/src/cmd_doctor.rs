@@ -284,7 +284,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
 
     // doctor no pide hooks: su revisión no los cubre (T-ONB-13); la
     // detección compartida solo los mira cuando `setup` pasa --hooks.
-    let mut plan = detectar_actual(false, false, false);
+    let mut plan = detectar_actual(false, false, false, false);
     let entorno = EntornoAgentes::desde_entorno();
     let home = home_dir();
     let raiz = plan.project.as_ref().map(|p| p.root.clone());
@@ -324,6 +324,11 @@ mod tests {
             hogar: None,
             agents: Vec::new(),
             hooks: false,
+            agents_md: false,
+            agents_md_plan: crate::cmd_setup_agents_md::PlanAgentsMd {
+                ruta: None,
+                estado: crate::cmd_setup_agents_md::EstadoAgentsMd::SinProyecto,
+            },
             mcview_on_path: true,
             mcview_path: Some(PathBuf::from("/bin/mcview")),
             // T-ONB-10 plumbing: `doctor` no usa el perfil, solo el

@@ -363,6 +363,11 @@ pub struct Graph {
     /// archivo → nombres que exporta por nombre (fila TypeScript,
     /// T-RUST-19C): con `default_exports`, lo exportado del módulo.
     pub named_exports: BTreeMap<String, Vec<String>>,
+    /// T-RUST-19FF (punto 3): archivo → (nombre exportado → nombre
+    /// local) de `export { a as b }` en el archivo que define `a`
+    /// (since 0.7.0). Un import de `b` resuelve así a `a`, también a
+    /// través de archivos que reexportan.
+    pub export_aliases: BTreeMap<String, BTreeMap<String, String>>,
     /// (archivo, nombre) ambientales (T-RUST-19C): `declare global` /
     /// `declare module`, visibles desde cualquier módulo.
     pub ambient: BTreeSet<(String, String)>,
@@ -1242,6 +1247,10 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         if !facts.named_exports.is_empty() {
             g.named_exports
                 .insert(rel.clone(), facts.named_exports.clone());
+        }
+        if !facts.export_aliases.is_empty() {
+            g.export_aliases
+                .insert(rel.clone(), facts.export_aliases.clone());
         }
         if !facts.reexports.is_empty() {
             g.reexports.insert(
@@ -5128,7 +5137,20 @@ fn destinos_por_cadena(
             // `export * from` nunca reexporta default: no se sigue.
             continue;
         }
-        // Nombrado.
+        // Nombrado. T-RUST-19FF (punto 3): `export { a as b }` en el
+        // propio archivo — el importado `b` nombra al símbolo local `a`.
+        if let Some(local) = g
+            .export_aliases
+            .get(&arch)
+            .and_then(|m| m.get(&buscado))
+            .cloned()
+        {
+            let directos = directos_por_nombre(g, &arch, &local);
+            if !directos.is_empty() {
+                destinos.extend(directos);
+                continue;
+            }
+        }
         let directos = directos_por_nombre(g, &arch, &buscado);
         if !directos.is_empty() {
             destinos.extend(directos);

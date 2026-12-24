@@ -16,6 +16,22 @@ When you upgrade:
 
 ### Added
 
+- TypeScript and Python (since 0.7.0): one function with overload
+  signatures (`export function f(...): ...;` in TypeScript, `@overload`
+  in Python — bare, dotted or imported under another name) is a single
+  symbol, at the implementation's line; with signatures only (`.d.ts`,
+  `declare`, `.pyi` stubs, ambient blocks) it is one symbol at the first
+  signature. Same-named functions in other scopes, classes or Python
+  `if`/`else` branches are not overloads and stay separate.
+- TypeScript and JavaScript (since 0.7.0): a module-level `const` whose
+  value is a call to a plain name that receives a function written
+  inline as a direct argument is a function, whatever the wrapper is
+  called; the fixed wrapper list keeps covering dotted callees and
+  identifier arguments. A method call on a value (`lista.map(fn)`) and
+  a function nested inside an argument object do not count.
+- TypeScript and JavaScript (since 0.7.0): `import { b }` from a file
+  with `export { a as b }` is a firm use of `a` — also for
+  `export { a as default }` and through files that re-export `b`.
 - TypeScript and JavaScript (since 0.7.0): a name imported from a package
   that is certainly external — a Node.js builtin (`node:fs`, `fs`, `path`,
   subpaths included) or a package declared in a `package.json` of the

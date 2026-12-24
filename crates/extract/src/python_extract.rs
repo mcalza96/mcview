@@ -258,24 +258,172 @@ fn visit_locales(
     node: &PyNode,
     heredados: &BTreeSet<String>,
     locales: &mut BTreeMap<(u32, String), BTreeSet<String>>,
+    suprimidas: &BTreeSet<usize>,
 ) {
     for child in &node.children {
         if let Kind::Function { name, .. } = &child.kind {
             let mut own: BTreeSet<String> = heredados.clone();
             own.extend(own_bound(child));
-            locales.insert((child.line.unwrap_or(0), name.clone()), own.clone());
-            visit_locales(child, &own, locales);
+            // T-RUST-19FF: una firma de sobrecarga suprimida no deja fila
+            // de locales propia (el símbolo único es el cuerpo).
+            if !suprimidas.contains(&(child as *const PyNode as usize)) {
+                locales.insert((child.line.unwrap_or(0), name.clone()), own.clone());
+            }
+            visit_locales(child, &own, locales, suprimidas);
         } else {
-            visit_locales(child, heredados, locales);
+            visit_locales(child, heredados, locales, suprimidas);
         }
     }
 }
 
+/// T-RUST-19FF (punto 1): nombres locales con que se importa `overload`
+/// bajo otro nombre (`from typing import overload as ol`), en el módulo
+/// o en el cuerpo de una clase. `overload` pelado y `x.overload` ya los
+/// reconoce la forma del decorador sin pasar por acá.
+fn alias_overload_importados(tree: &PyNode) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    fn en_lista(nodos: &[PyNode], out: &mut BTreeSet<String>) {
+        for n in nodos {
+            if let Kind::ImportFrom { aliases, .. } = &n.kind {
+                for (name, asname) in aliases {
+                    if name.rsplit('.').next() == Some("overload") {
+                        if let Some(asn) = asname {
+                            if !asn.is_empty() {
+                                out.insert(asn.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    en_lista(&tree.children, &mut out);
+    for n in walk(tree) {
+        if let Kind::Class { body, .. } = &n.kind {
+            en_lista(&n.children[body.clone()], &mut out);
+        }
+    }
+    out
+}
+
+/// T-RUST-19FF (punto 1): `true` cuando el decorador nombra `overload`:
+/// pelado, con punto (`typing.overload`, `t.overload`: manda el último
+/// segmento) o importado con otro nombre (`@ol`). Un decorador llamado
+/// (`@overload(...)`) vale por su función, como en [`decorator_name`].
+fn es_decorador_overload(d: &PyNode, alias: &BTreeSet<String>) -> bool {
+    let nombre = decorator_name(d);
+    nombre.rsplit('.').next() == Some("overload") || alias.contains(&nombre)
+}
+
+/// Listas de sentencias de un nodo, en el orden del árbol traducido.
+/// Cada lista se procesa sola: dos `def` del mismo nombre en ramas
+/// distintas (`if`/`else`) nunca quedan en la misma lista.
+fn listas_sentencias(node: &PyNode) -> Vec<&[PyNode]> {
+    match &node.kind {
+        Kind::Function { body, .. } | Kind::Class { body, .. } => vec![&node.children[body.clone()]],
+        Kind::If { body, orelse }
+        | Kind::For { body, orelse, .. }
+        | Kind::While { body, orelse } => {
+            vec![&node.children[body.clone()], &node.children[orelse.clone()]]
+        }
+        Kind::Try { body, handlers, orelse }
+        | Kind::TryStar { body, handlers, orelse } => vec![
+            &node.children[body.clone()],
+            &node.children[handlers.clone()],
+            &node.children[orelse.clone()],
+        ],
+        Kind::With { body, .. }
+        | Kind::MatchCase { body, .. }
+        | Kind::ExceptHandler { body, .. } => vec![&node.children[body.clone()]],
+        _ => vec![&node.children[..]],
+    }
+}
+
+/// T-RUST-19FF (punto 1): punteros a nodo de las firmas de sobrecarga de
+/// Python que no son símbolo propio. En cada lista de sentencias, una
+/// racha de `def` **seguidos** con el mismo nombre donde al menos uno
+/// lleva `@overload` es una sola función: si la racha trae cuerpo sin
+/// decorar (la implementación), se suprimen las decoradas; si solo hay
+/// firmas (stub `.pyi`), queda la primera. Dos `def` pelados seguidos
+/// (redefinición corriente) y los de ramas o ámbitos distintos no se
+/// juntan.
+fn firmas_py_suprimidas(tree: &PyNode, alias: &BTreeSet<String>) -> BTreeSet<usize> {
+    fn es_firma<'a>(n: &'a PyNode, alias: &BTreeSet<String>) -> Option<(&'a str, bool)> {
+        if let Kind::Function { name, decorators, .. } = &n.kind {
+            let decorada = n.children[decorators.clone()]
+                .iter()
+                .any(|d| es_decorador_overload(d, alias));
+            Some((name.as_str(), decorada))
+        } else {
+            None
+        }
+    }
+    fn cerrar(
+        racha: &mut Vec<(*const PyNode, bool)>,
+        suprimidas: &mut BTreeSet<usize>,
+    ) {
+        if racha.is_empty() {
+            return;
+        }
+        let hay_firma = racha.iter().any(|(_, decorada)| *decorada);
+        if hay_firma {
+            let hay_cuerpo = racha.iter().any(|(_, decorada)| !decorada);
+            if hay_cuerpo {
+                for (ptr, decorada) in racha.iter() {
+                    if *decorada {
+                        suprimidas.insert(*ptr as usize);
+                    }
+                }
+            } else {
+                for (ptr, _) in racha.iter().skip(1) {
+                    suprimidas.insert(*ptr as usize);
+                }
+            }
+        }
+        racha.clear();
+    }
+    let mut suprimidas = BTreeSet::new();
+    for n in walk(tree) {
+        for lista in listas_sentencias(n) {
+            let mut racha: Vec<(*const PyNode, bool)> = Vec::new();
+            let mut nombre_racha: Option<String> = None;
+            for hijo in lista {
+                match es_firma(hijo, alias) {
+                    Some((name, decorada))
+                        if nombre_racha.as_deref() == Some(name) =>
+                    {
+                        racha.push((hijo as *const PyNode, decorada));
+                    }
+                    Some((name, decorada)) => {
+                        cerrar(&mut racha, &mut suprimidas);
+                        nombre_racha = Some(name.to_owned());
+                        racha.push((hijo as *const PyNode, decorada));
+                    }
+                    None => {
+                        cerrar(&mut racha, &mut suprimidas);
+                        nombre_racha = None;
+                    }
+                }
+            }
+            cerrar(&mut racha, &mut suprimidas);
+        }
+    }
+    suprimidas
+}
+
 /// `_extract` over the translated tree.
 pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
+    // T-RUST-19FF (punto 1): firmas de `@overload` suprimidas (punteros a
+    // nodo); el inventario BFS conserva el orden de los que quedan.
+    let alias_overload = alias_overload_importados(tree);
+    let firmas_suprimidas = firmas_py_suprimidas(tree, &alias_overload);
+    let es_suprimida = |n: &PyNode| firmas_suprimidas.contains(&(n as *const PyNode as usize));
     // inventory — BFS (ast.walk) order
     let mut symbols = Vec::new();
     for n in walk(tree) {
+        if es_suprimida(n) {
+            continue;
+        }
         if let Some(name) = is_function(n) {
             symbols.push(SymbolFact {
                 name: name.to_owned(),
@@ -296,7 +444,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
     }
 
     let mut locales_map: BTreeMap<(u32, String), BTreeSet<String>> = BTreeMap::new();
-    visit_locales(tree, &BTreeSet::new(), &mut locales_map);
+    visit_locales(tree, &BTreeSet::new(), &mut locales_map, &firmas_suprimidas);
 
     let mut alias: BTreeMap<String, String> = BTreeMap::new();
     for n in walk(tree) {
@@ -336,8 +484,11 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
             _ => (None, None),
         };
         if let (Some(range), Some(name)) = (dec_range, dec_name) {
-            let decs: Vec<String> = n.children[range].iter().map(decorator_name).collect();
-            decorators_map.insert((n.line.unwrap_or(0), name), decs);
+            // T-RUST-19FF: la firma suprimida no deja fila de decoradores.
+            if !es_suprimida(n) {
+                let decs: Vec<String> = n.children[range].iter().map(decorator_name).collect();
+                decorators_map.insert((n.line.unwrap_or(0), name), decs);
+            }
         }
 
         if matches!(n.kind, Kind::Import { .. } | Kind::ImportFrom { .. }) {
@@ -410,6 +561,10 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
     let mut skeletons: Vec<SkeletonEntry> = Vec::new();
     let mut blocks: Vec<BlockEntry> = Vec::new();
     for n in walk(tree) {
+        // T-RUST-19FF: una firma suprimida no deja esqueleto ni bloques.
+        if es_suprimida(n) {
+            continue;
+        }
         if let Kind::Function { name, body, .. } = &n.kind {
             let line = n.line.unwrap_or(0);
             let body = sliced(n, body.start, body.end);
@@ -461,6 +616,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         // T-RUST-18T retorno: solo TS registra named-exports; Python marca
         // exportado por nombre público en el puente (`homonym_exported`).
         named_exports: Vec::new(),
+        export_aliases: BTreeMap::new(),
         strings: Vec::new(),
         // T-RUST-19C: solo la fila TypeScript distingue módulos, enlaces
         // de import y ambientes.

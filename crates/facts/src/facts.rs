@@ -506,6 +506,14 @@ pub struct FileFacts {
     /// so goldens without it round-trip byte-identical.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub named_exports: Vec<String>,
+    /// T-RUST-19FF: exported name → LOCAL name for `export { a as b }` in
+    /// the file that defines `a` (since 0.7.0). `named_exports` keeps the
+    /// local name `a`; this map lets an import of `b` resolve to `a`
+    /// (also through re-exporting files). The `default` alias lives in
+    /// `default_exports`. Empty on every other row; skipped when empty
+    /// so goldens without it round-trip byte-identical.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub export_aliases: BTreeMap<String, String>,
     /// String literals per function in walk order (likewise skipped when
     /// empty, so goldens without literals round-trip byte-identical).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

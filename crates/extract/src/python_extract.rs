@@ -271,6 +271,61 @@ fn visit_locales(
     }
 }
 
+/// T-RUST-19FG: marca del receptor de un sitio `valor.nombre` según
+/// la raíz de la cadena. Ligada por un import de este archivo y sin
+/// tapar: absoluto, `PY_MODULE_PATH_PREFIX` + la ruta de módulo de la
+/// que cuelga el acceso (el grafo decide si es módulo del proyecto o
+/// paquete externo); relativo, `KNOWN_RECEIVER_PATH_PREFIX` + la vía
+/// escrita (un import relativo nunca es externo). Un nombre sin ligar
+/// ni tapar no lleva marca (`Clase.metodo`, un global): sin
+/// seguimiento de ámbitos fino, solo se afirma desconocido lo que el
+/// archivo muestra ligado como parámetro o `Store`, o una raíz que
+/// no es un nombre (el resultado de una llamada).
+fn marca_receptor_modulo(
+    nodo: &PyNode,
+    absolutos: &BTreeMap<String, String>,
+    relativos: &BTreeMap<String, String>,
+    tapados: &BTreeSet<String>,
+) -> String {
+    let desconocido = |nombre: &str| {
+        format!("{}{nombre}", mcview_facts::UNKNOWN_RECEIVER_PATH_PREFIX)
+    };
+    let mut intermedios: Vec<String> = Vec::new();
+    let mut cur = match nodo.children.first() {
+        Some(c) => c,
+        None => return desconocido(""),
+    };
+    loop {
+        match &cur.kind {
+            Kind::Attribute { attr, .. } => {
+                intermedios.push(attr.clone());
+                match cur.children.first() {
+                    Some(c) => cur = c,
+                    None => return desconocido(""),
+                }
+            }
+            Kind::Name { id, ctx: Ctx::Load } => {
+                if tapados.contains(id) {
+                    return desconocido(id);
+                }
+                if let Some(modulo) = absolutos.get(id) {
+                    let mut ruta = modulo.clone();
+                    for seg in intermedios.iter().rev() {
+                        ruta.push('.');
+                        ruta.push_str(seg);
+                    }
+                    return format!("{}{ruta}", mcview_facts::PY_MODULE_PATH_PREFIX);
+                }
+                if let Some(spec) = relativos.get(id) {
+                    return format!("{}{spec}", mcview_facts::KNOWN_RECEIVER_PATH_PREFIX);
+                }
+                return String::new();
+            }
+            _ => return desconocido(""),
+        }
+    }
+}
+
 /// `_extract` over the translated tree.
 pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
     // inventory — BFS (ast.walk) order
@@ -324,6 +379,68 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         .map(|f| f as *const PyNode as usize)
         .collect();
 
+    // T-RUST-19FG: nombres que este archivo liga con un import, para
+    // marcar el receptor de los sitios de atributo. Absolutos: nombre
+    // local → ruta de módulo punteada. Relativos (`from . import x`):
+    // nombre local → vía escrita. Tapados: todo nombre ligado como
+    // `Store` o parámetro en el archivo (una asignación o un parámetro
+    // con el mismo nombre que el import tapa el módulo en su ámbito;
+    // sin seguimiento de ámbitos fino, ante la duda no hay marca).
+    let mut mod_absolutos: BTreeMap<String, String> = BTreeMap::new();
+    let mut mod_relativos: BTreeMap<String, String> = BTreeMap::new();
+    let mut tapados_import: BTreeSet<String> = BTreeSet::new();
+    for (_, bound) in &locales_map {
+        tapados_import.extend(bound.iter().cloned());
+    }
+    for n in walk(tree) {
+        match &n.kind {
+            Kind::Import { aliases } => {
+                for (name, asname) in aliases {
+                    match asname {
+                        Some(asn) if !asn.is_empty() => {
+                            mod_absolutos.entry(asn.clone()).or_insert_with(|| name.clone());
+                        }
+                        _ => {
+                            let raiz = name.split('.').next().unwrap_or(name.as_str());
+                            mod_absolutos
+                                .entry(raiz.to_owned())
+                                .or_insert_with(|| raiz.to_owned());
+                        }
+                    }
+                }
+            }
+            Kind::ImportFrom { aliases, module, level } => {
+                for (name, asname) in aliases {
+                    if name == "*" {
+                        continue;
+                    }
+                    let local = asname
+                        .as_deref()
+                        .filter(|a| !a.is_empty())
+                        .unwrap_or(name.as_str());
+                    if *level > 0 {
+                        let spec = format!(
+                            "{}{}",
+                            ".".repeat(*level as usize),
+                            module.as_deref().unwrap_or_default()
+                        );
+                        mod_relativos.entry(local.to_owned()).or_insert(spec);
+                    } else {
+                        let ruta = match module {
+                            Some(m) => format!("{m}.{name}"),
+                            None => name.clone(),
+                        };
+                        mod_absolutos.entry(local.to_owned()).or_insert(ruta);
+                    }
+                }
+            }
+            Kind::Name { id, ctx: Ctx::Store } => {
+                tapados_import.insert(id.clone());
+            }
+            _ => {}
+        }
+    }
+
     let mut ref_sites: Vec<RefSite> = Vec::new();
     let mut decorators_map: BTreeMap<(u32, String), Vec<String>> = BTreeMap::new();
     for n in walk(tree) {
@@ -355,15 +472,20 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
             continue;
         }
 
-        let found: Option<(String, f64, bool)> = match &n.kind {
-            Kind::Name { id, ctx: Ctx::Load } => Some((id.clone(), 1.0, true)),
+        let found: Option<(String, f64, bool, String)> = match &n.kind {
+            Kind::Name { id, ctx: Ctx::Load } => Some((id.clone(), 1.0, true, String::new())),
             Kind::Attribute {
                 attr,
                 ctx: Ctx::Load,
-            } => Some((attr.clone(), ATTRIBUTE_WEIGHT, false)),
+            } => Some((
+                attr.clone(),
+                ATTRIBUTE_WEIGHT,
+                false,
+                marca_receptor_modulo(n, &mod_absolutos, &mod_relativos, &tapados_import),
+            )),
             _ => None,
         };
-        if let Some((name, fuerza, lexico)) = found {
+        if let Some((name, fuerza, lexico, path)) = found {
             if !name.is_empty() && !is_builtin(&name) {
                 ref_sites.push(RefSite {
                     is_call: call_funcs.contains(&(n as *const PyNode as usize)),
@@ -371,7 +493,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                     name,
                     fuerza,
                     lexico,
-                    path: String::new(),
+                    path,
                     origin: String::new(),
                 });
             }

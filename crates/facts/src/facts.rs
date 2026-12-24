@@ -64,6 +64,36 @@ pub const PY_GLOBALS_REF_PATH: &str = "<module-globals>";
 /// archivos; si no, el sitio se resuelve exactamente como hoy.
 pub const TS_SPEC_PATH_PREFIX: &str = "<ts-spec>:";
 
+/// Prefijo en `RefSite::path` de un sitio `valor.nombre` cuyo receptor
+/// tiene origen conocido sin especificador de módulo que decidir
+/// (T-RUST-19FG): una tabla constante local (`API.f` con
+/// `const API = { f }`), un módulo propio relativo en TS, o un módulo
+/// importado por vía relativa en Python. Lo que sigue al prefijo es el
+/// nombre del receptor o la vía escrita, solo como marca: el grafo
+/// trata el receptor como conocido (el acceso calificado sí puede ser
+/// un uso firme de una función libre) y no resuelve por módulo.
+pub const KNOWN_RECEIVER_PATH_PREFIX: &str = "<known-receiver>:";
+
+/// Prefijo en `RefSite::path` de un sitio Python `valor.nombre` cuyo
+/// receptor raíz viene ligado por un import absoluto de este archivo
+/// (T-RUST-19FG): lo que sigue es la ruta de módulo punteada de la que
+/// cuelga el acceso (el módulo ligado más los atributos intermedios).
+/// El grafo decide: si algún prefijo de esa ruta es un módulo del
+/// proyecto, el receptor es propio y conocido; si ninguno lo es, el
+/// miembro viene con certeza de un paquete externo y no es uso de
+/// ningún símbolo propio.
+pub const PY_MODULE_PATH_PREFIX: &str = "<py-module>:";
+
+/// Prefijo en `RefSite::path` de un sitio `valor.nombre` cuyo
+/// receptor es un valor de origen desconocido (T-RUST-19FG): un
+/// parámetro o local, el resultado de una llamada, un global no
+/// declarado en el archivo. Lo que sigue al prefijo es el nombre del
+/// receptor cuando lo hay, solo como marca: el grafo deja ambiguo el
+/// sitio si su único destino en firme sería una función libre. Sin
+/// la marca, el sitio se resuelve como hasta hoy (hechos anteriores
+/// a la marca conservan su lectura).
+pub const UNKNOWN_RECEIVER_PATH_PREFIX: &str = "<unknown-receiver>:";
+
 /// One reference site `(line, name, fuerza, lexico)` in walk order, plus
 /// the resolved qualified path (`T-RUST-04Q`): what the written path names
 /// once `super::`/`self::`/`crate::`, the file's `use` map and child
@@ -89,7 +119,10 @@ pub struct RefSite {
     /// o método con retorno declarado), `self`, `trait` (borde `dyn`,
     /// genérico acotado o `impl Trait`) o `field` (campo de patrón
     /// tipado en este archivo). `""` en todo lo demás (ruta escrita,
-    /// nombre pelado, otros lenguajes): el grafo decide ahí. Se omite si
+    /// nombre pelado, otros lenguajes): el grafo decide ahí. Excepción
+    /// T-RUST-19FG: en la fila TypeScript, `"object-key"` marca la clave
+    /// de un par de objeto literal (`{ ok: true }`), que no es uso de
+    /// ningún símbolo; el grafo omite ese sitio entero. Se omite si
     /// está vacío para que los hechos existentes lean igual.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub origin: String,

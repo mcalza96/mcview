@@ -89,6 +89,20 @@ When you upgrade:
 
 ### Fixed
 
+- `value.name` no longer counts as a firm use of a same-named free
+  function of the project (since 0.7.0) in Python, TypeScript/JavaScript
+  and Go: a member of something that certainly comes from an external
+  package (a direct or namespace import, a Go package outside the
+  module, a Python absolute import with no matching project module, a
+  name that can only come from a barrel's `export *` to an external
+  package) is not a use of any project symbol at all, and a member
+  access on a value of unknown origin stays ambiguous instead of firm
+  when the only destination would be a module-level function. Methods
+  and known receivers (a project's own module, a class, a local
+  constant table, `require("./x").f()`, `import("./x").then((m) => m.f())`)
+  keep their firm resolution. In TypeScript, an object-literal key
+  (`{ ok: true }`) is no longer a use either; the shorthand (`{ ok }`)
+  still is.
 - A lazily loaded component (`dynamic(() => import("./Badge").then((m) => m.Badge))`,
   `lazy(...)` likewise) is now a firm use of the imported module's export even
   when the local constant receiving it has the same name (since 0.7.0): `m.X`

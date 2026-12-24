@@ -2202,7 +2202,12 @@ fn spec_de_raiz(
     if raiz.kind() != "identifier" {
         return spec_de_require_llamada(raiz, src);
     }
-    let spec = receptores.get(text(raiz, src)).filter(|s| spec_marcable(s))?;
+    // T-RUST-19FG: la marca del receptor ligado vale para todo
+    // especificador, también el relativo: sin ella, `ns.f()` con un
+    // módulo propio y `valor.f()` con un valor desconocido viajaban
+    // indistinguibles y el grafo no podía dejar firme solo el primero.
+    // La certeza de externo sigue decidiéndola el grafo (19FA).
+    let spec = receptores.get(text(raiz, src))?;
     (!tapado_por_un_local(raiz, src, memo)).then(|| spec.clone())
 }
 
@@ -2223,6 +2228,35 @@ fn spec_receptor_de_propiedad(
     }
     let obj = padre.child_by_field_name("object")?;
     spec_de_raiz(raiz_de_cadena(obj), src, receptores, memo)
+}
+
+/// T-RUST-19FG: el nombre de la tabla constante local de la que cuelga
+/// el acceso cuyo miembro es `propiedad`, cuando la raíz de la cadena
+/// es esa tabla (sin un local que la tape) y el miembro está entre los
+/// nombres que su valor nombra (`API.f` con `const API = { f }`). Sin
+/// tabla o sin miembro, `None`: el origen del receptor no se conoce.
+fn receptor_tabla_conocida(
+    propiedad: Node,
+    src: &str,
+    tablas: &[ConstTable],
+    memo: &mut BTreeMap<(usize, String), bool>,
+) -> Option<String> {
+    let padre = propiedad.parent()?;
+    if padre.kind() != "member_expression" {
+        return None;
+    }
+    let obj = padre.child_by_field_name("object")?;
+    let raiz = raiz_de_cadena(obj);
+    if raiz.kind() != "identifier" {
+        return None;
+    }
+    let nombre_raiz = text(raiz, src);
+    let miembro = text(propiedad, src);
+    let tabla = tablas.iter().find(|t| t.name == nombre_raiz)?;
+    if !tabla.members.iter().any(|m| m.name == miembro) {
+        return None;
+    }
+    (!tapado_por_un_local(raiz, src, memo)).then(|| nombre_raiz.to_owned())
 }
 
 /// T-RUST-19FA: si `clave` es la clave de un par del patrón de un
@@ -2655,6 +2689,11 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             }
         }
     }
+    // T-RUST-19FG: las tablas constantes se calculan antes del paseo de
+    // sitios: un miembro de una tabla conocida (`API.f`) lleva la marca
+    // de receptor conocido y no se confunde con un acceso sobre un
+    // valor de origen desconocido.
+    let (const_tables, valores_tabla) = tablas_constantes(root, src, &espacios_ns, &augmentacion);
     // T-RUST-19BE (rework): a site is a call only when the node is the
     // callee of a call/new expression (bare identifier or the member
     // expression carrying a property); type and field reads are not.
@@ -2814,12 +2853,33 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 if genericos_suprimidos.contains(&n.id()) {
                     continue;
                 }
+                // T-RUST-19FG: la clave de un par de un objeto literal
+                // (`{ ok: true }`) no es un uso de nada: nombra la
+                // propiedad que se está creando. El sitio viaja con la
+                // marca de clave y el grafo lo omite entero. La forma
+                // abreviada (`{ ok }`) sí lo es y viaja como
+                // `shorthand_property_identifier`, no por aquí.
+                if n.parent().is_some_and(|p| p.kind() == "pair") {
+                    ref_sites.push(RefSite {
+                        is_call: false,
+                        line: (n.start_position().row + 1) as u32,
+                        name: text(n, src).to_owned(),
+                        fuerza: ATTRIBUTE_WEIGHT,
+                        lexico: false,
+                        path: String::new(),
+                        origin: "object-key".to_owned(),
+                    });
+                    continue;
+                }
                 // T-RUST-19FA: el miembro de un receptor ligado a un
                 // módulo (`ns.x`, `R.x` de un import o un `require`) y la
                 // clave de un desestructurado de `require` llevan el
                 // especificador marcado.
+                // T-RUST-19FG: el receptor de módulo lleva la marca para
+                // todo especificador (también el relativo), y el miembro
+                // de una tabla constante local lleva la de receptor
+                // conocido: en ambos casos el origen se conoce.
                 let spec_marcado = spec_receptor_de_propiedad(n, src, &receptores, &mut tapados)
-                    .filter(|s| spec_marcable(s))
                     .or_else(|| spec_clave_require(n, src).filter(|s| spec_marcable(s)));
                 if let Some(spec) = spec_marcado {
                     add_marcado(
@@ -2830,6 +2890,18 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                         &spec,
                         &mut ref_sites,
                     );
+                } else if let Some(raiz_tabla) =
+                    receptor_tabla_conocida(n, src, &const_tables, &mut tapados)
+                {
+                    ref_sites.push(RefSite {
+                        is_call: propiedad_llamada(n),
+                        line: (n.start_position().row + 1) as u32,
+                        name: text(n, src).to_owned(),
+                        fuerza: ATTRIBUTE_WEIGHT,
+                        lexico: false,
+                        path: format!("{}{raiz_tabla}", mcview_facts::KNOWN_RECEIVER_PATH_PREFIX),
+                        origin: String::new(),
+                    });
                 } else {
                     add(
                         n,
@@ -3053,7 +3125,6 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     // ejecución. Los candidatos a uso son las tablas propias y los
     // nombres importados (el grafo confirma cuál resuelve a una tabla).
     // (`espacios_ns` ya se calculó arriba para los sitios de miembro.)
-    let (const_tables, valores_tabla) = tablas_constantes(root, src, &espacios_ns, &augmentacion);
     let candidatos: BTreeSet<String> = const_tables
         .iter()
         .map(|t| t.name.clone())

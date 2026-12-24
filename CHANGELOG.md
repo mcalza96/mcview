@@ -66,6 +66,14 @@ When you upgrade:
 
 ### Fixed
 
+- A lazily loaded component (`dynamic(() => import("./Badge").then((m) => m.Badge))`,
+  `lazy(...)` likewise) is now a firm use of the imported module's export even
+  when the local constant receiving it has the same name (since 0.7.0): `m.X`
+  in the `then` callback — direct, as `{ default: m.X }`, destructured as
+  `({ X }) => …`, or returned from a `return` — resolves to export `X` of the
+  `import()` literal (relative or tsconfig alias) only, instead of landing
+  ambiguously on the same-named local and leaving the component with no
+  firm user.
 - A Rust function called through a `#[path]` module (for example
   `crate::a::f()`) while the caller binds a same-named local no longer
   shows up as a dead candidate: `#[path]` modules now resolve to their

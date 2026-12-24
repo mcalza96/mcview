@@ -1411,6 +1411,14 @@ fn es_falso(b: &bool) -> bool {
     !b
 }
 
+fn es_cero_usize(n: &usize) -> bool {
+    *n == 0
+}
+
+fn es_cero_u32(n: &u32) -> bool {
+    *n == 0
+}
+
 /// Places shown per row (M-360): at most this many inside the target
 /// and this many outside, inside first. Without the cap a single
 /// trivial group listed a thousand places (measured: 1,122 on
@@ -1705,6 +1713,21 @@ pub struct ImpactRow {
     /// Next step toward the target: the symbol this row uses.
     pub uses: String,
     pub uses_file: String,
+    /// T-RUST-19FC (since 0.7.0): the line in `file` where `symbol`
+    /// (or the module-level use) actually uses `uses`, when the graph
+    /// kept a real site for the step; `0` (omitted) when it did not —
+    /// `line` then still carries its previous value, uninterpreted.
+    /// For a `via` step this is the line where the constant is used,
+    /// and for a module-level step the line where a table of `file`
+    /// names `uses`, when the graph recorded one.
+    #[serde(default, skip_serializing_if = "es_cero_u32")]
+    pub uses_line: u32,
+    /// T-RUST-19FC (since 0.7.0): the text of `uses_line`, cut to
+    /// [`MAX_USES_TEXT`] characters, on product rows. Empty (omitted)
+    /// when there is no real site or the line could not be read.
+    /// Presentation layers escape it like any other repo text.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub uses_text: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub via: String,
     pub distance: usize,
@@ -1736,6 +1759,22 @@ pub const MAX_IMPACT_IMPORTERS: usize = 5;
 
 /// Files named for ambiguous uses per chain (since 0.7.0).
 pub const MAX_IMPACT_AMBIGUOUS: usize = 10;
+
+/// Characters kept of a proof line's text (T-RUST-19FC, since 0.7.0).
+pub const MAX_USES_TEXT: usize = 120;
+
+/// One proof line cut to [`MAX_USES_TEXT`] characters (T-RUST-19FC):
+/// a longer line keeps its first 119 characters and ends in `…`, so
+/// the kept text never exceeds the bound it announces.
+fn recortar_texto_de_linea(texto: &str) -> String {
+    let texto = texto.trim_end_matches('\r');
+    if texto.chars().count() <= MAX_USES_TEXT {
+        return texto.to_owned();
+    }
+    let mut corte: String = texto.chars().take(MAX_USES_TEXT - 1).collect();
+    corte.push('…');
+    corte
+}
 
 /// A file NOT listed as reached that holds ambiguous uses of
 /// something on the chain (T-RUST-19EZ, since 0.7.0): its first line
@@ -1775,6 +1814,31 @@ pub struct ImpactScope {
     pub note: String,
 }
 
+/// What the walk of one chain actually followed and what it could
+/// not assure (T-RUST-19FC, since 0.7.0): the firm steps followed,
+/// split by the classes the graph itself distinguishes — a direct
+/// symbol-to-symbol use, a use through a module-level constant
+/// (`via`), and a module-level use (the branch ends there) — plus
+/// the ambiguous uses of EVERY symbol on the chain (not only the
+/// target), split into the ones that fall in files already listed
+/// and the rest, which are exactly the `ambiguous` block's total.
+/// The graph does not split a direct use into a call and a value
+/// reference (a function passed as an argument rides as a direct
+/// use; its proof line shows it), so no such count is claimed.
+/// `via_steps`/`module_steps` are omitted when zero: a language
+/// that never delivers that class (only TypeScript records `via`
+/// uses today) omits the datum instead of stating a zero.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ImpactEvidence {
+    pub direct_steps: usize,
+    #[serde(default, skip_serializing_if = "es_cero_usize")]
+    pub via_steps: usize,
+    #[serde(default, skip_serializing_if = "es_cero_usize")]
+    pub module_steps: usize,
+    pub ambiguous_uses: usize,
+    pub ambiguous_in_listed_files: usize,
+}
+
 /// The impact chain of ONE symbol (T-RUST-19EZ, since 0.7.0): every
 /// file that reaches it directly or indirectly, product first and
 /// the rest apart with its own total, plus what the chain could not
@@ -1803,6 +1867,12 @@ pub struct SymbolImpact {
     pub other_files: Vec<String>,
     pub product: Vec<ImpactRow>,
     pub other: Vec<ImpactRow>,
+    /// T-RUST-19FC (since 0.7.0): steps followed by class and the
+    /// ambiguous uses of the whole chain, with the split the
+    /// `ambiguous` block does not state. Where to look for the
+    /// doubts themselves stays in `ambiguous`/`module_terminated`.
+    #[serde(default)]
+    pub evidence: ImpactEvidence,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ambiguous: Option<ImpactDoubts>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1905,6 +1975,11 @@ fn symbol_state(levels: &BTreeMap<String, Vec<String>>, id: &str) -> String {
 struct FirmUse {
     u: SymbolUse,
     origin: Option<String>,
+    /// The use kept a real site (a call/reference line inside the
+    /// origin, a const-use line, or a table line naming the target),
+    /// as opposed to `line` being the origin's definition fallback
+    /// (T-RUST-19FC): only then does the step carry a proof line.
+    real_site: bool,
 }
 
 fn ordena_uses(uses: &mut [SymbolUse]) {
@@ -2008,17 +2083,19 @@ where
             let Some(s) = idx.get(dest.as_str()) else {
                 continue;
             };
+            let sitio = call_site_with(graph, &idx, origin, dest);
             out.entry(dest.clone()).or_default().push(FirmUse {
                 u: SymbolUse {
                     symbol: o.name.clone(),
                     file: o.file.clone(),
-                    line: call_site_with(graph, &idx, origin, dest).unwrap_or(o.line),
+                    line: sitio.unwrap_or(o.line),
                     product: es_producto(cfg, o, test_sym),
                     same_file: o.file == s.file,
                     module_ref: false,
                     via: String::new(),
                 },
                 origin: Some(origin.clone()),
+                real_site: sitio.is_some(),
             });
         }
     }
@@ -2034,24 +2111,26 @@ where
             let Some(s) = idx.get(dest.as_str()) else {
                 continue;
             };
+            // T-RUST-19EY: la línea real donde una tabla del
+            // archivo nombra al símbolo, si la hay (antes 0).
+            let linea_tabla = graph
+                .const_member_lines
+                .get(origin)
+                .and_then(|m| m.get(dest))
+                .copied()
+                .unwrap_or(0);
             out.entry(dest.clone()).or_default().push(FirmUse {
                 u: SymbolUse {
                     symbol: String::new(),
                     file: origin.clone(),
-                    // T-RUST-19EY: la línea real donde una tabla del
-                    // archivo nombra al símbolo, si la hay (antes 0).
-                    line: graph
-                        .const_member_lines
-                        .get(origin)
-                        .and_then(|m| m.get(dest))
-                        .copied()
-                        .unwrap_or(0),
+                    line: linea_tabla,
                     product: module_product(origin, dest),
                     same_file: *origin == s.file,
                     module_ref: true,
                     via: String::new(),
                 },
                 origin: None,
+                real_site: linea_tabla > 0,
             });
         }
     }
@@ -2115,6 +2194,7 @@ where
                 } else {
                     Some(vu.origin.clone())
                 },
+                real_site: vu.line > 0,
             });
         }
     }
@@ -2288,6 +2368,9 @@ where
 struct ImpactCand {
     file: String,
     line: u32,
+    /// Real use site of the step, or 0 when the graph kept none
+    /// (T-RUST-19FC); `line` above keeps its previous meaning.
+    uses_line: u32,
     symbol: String,
     uses: String,
     uses_file: String,
@@ -2330,6 +2413,19 @@ where
     F: Fn(&str, u32, &str) -> bool,
 {
     test_sym(&s.file, s.line, &s.name) || cfg.area_of(&s.file) == "test"
+}
+
+/// Counts one followed step in [`ImpactEvidence`] by the class the
+/// graph distinguishes (T-RUST-19FC): `via` first, then a
+/// module-level step, then a direct symbol-to-symbol use.
+fn cuenta_paso(evidence: &mut ImpactEvidence, via: &str, module_level: bool) {
+    if !via.is_empty() {
+        evidence.via_steps += 1;
+    } else if module_level {
+        evidence.module_steps += 1;
+    } else {
+        evidence.direct_steps += 1;
+    }
 }
 
 /// The ambiguous uses in files the chain does not list, one entry per
@@ -2387,6 +2483,27 @@ pub fn impact<F>(
 ) -> Result<Vec<SymbolImpact>, OrientError>
 where
     F: Fn(&str, u32, &str) -> bool,
+{
+    impact_with_lines(graph, cfg, levels, test_sym, &|_, _| String::new(), target)
+}
+
+/// [`impact`] with a proof-line reader (T-RUST-19FC, since 0.7.0):
+/// `line_text(file, line)` returns the raw text of that line in
+/// `file` (empty when unreadable or out of range); the view cuts it
+/// to [`MAX_USES_TEXT`] characters. The caller owns the disk — and
+/// reads each file once, however many rows it carries.
+#[allow(clippy::too_many_arguments)]
+pub fn impact_with_lines<F, G>(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    levels: &BTreeMap<String, Vec<String>>,
+    test_sym: &F,
+    line_text: &G,
+    target: &str,
+) -> Result<Vec<SymbolImpact>, OrientError>
+where
+    F: Fn(&str, u32, &str) -> bool,
+    G: Fn(&str, u32) -> String,
 {
     let target_node = match resolve(graph, cfg, target) {
         ResolveOutcome::Error(e) => {
@@ -2450,18 +2567,23 @@ where
         let mut cands: Vec<ImpactCand> = Vec::new();
         let mut expanded_files: BTreeSet<String> = BTreeSet::new();
         let mut ambiguous_seen: Vec<SymbolUse> = Vec::new();
+        let mut evidence = ImpactEvidence::default();
         while let Some(cur) = cola.pop_front() {
             let Some(cur_sym) = idx.get(cur.as_str()) else {
                 continue;
             };
+            // T-RUST-19FC: the ambiguous uses of EVERY symbol the
+            // chain reached — a test leaf included, though the chain
+            // does not continue through it — so a zero in `evidence`
+            // is a counted zero, not an unasked one.
+            if let Some(rows) = ambiguous.get(cur.as_str()) {
+                ambiguous_seen.extend(rows.iter().cloned());
+            }
             if cur != *tid && es_prueba(cfg, test_sym, cur_sym) {
                 continue;
             }
             if cur != *tid {
                 expanded_files.insert(cur_sym.file.clone());
-            }
-            if let Some(rows) = ambiguous.get(cur.as_str()) {
-                ambiguous_seen.extend(rows.iter().cloned());
             }
             let d = dist[cur.as_str()];
             let Some(bucket) = firm.get(cur.as_str()) else {
@@ -2470,23 +2592,29 @@ where
             for fu in bucket {
                 let next = d + 1;
                 match &fu.origin {
-                    None => cands.push(ImpactCand {
-                        file: fu.u.file.clone(),
-                        line: fu.u.line,
-                        symbol: String::new(),
-                        uses: cur_sym.name.clone(),
-                        uses_file: cur_sym.file.clone(),
-                        via: fu.u.via.clone(),
-                        distance: next,
-                        product: fu.u.product,
-                        module_ref: true,
-                        module_end: true,
-                    }),
+                    None => {
+                        cuenta_paso(&mut evidence, &fu.u.via, true);
+                        cands.push(ImpactCand {
+                            file: fu.u.file.clone(),
+                            line: fu.u.line,
+                            uses_line: if fu.real_site { fu.u.line } else { 0 },
+                            symbol: String::new(),
+                            uses: cur_sym.name.clone(),
+                            uses_file: cur_sym.file.clone(),
+                            via: fu.u.via.clone(),
+                            distance: next,
+                            product: fu.u.product,
+                            module_ref: true,
+                            module_end: true,
+                        });
+                    }
                     Some(oid) => {
                         let Some(_osym) = idx.get(oid.as_str()) else {
+                            cuenta_paso(&mut evidence, &fu.u.via, false);
                             cands.push(ImpactCand {
                                 file: fu.u.file.clone(),
                                 line: fu.u.line,
+                                uses_line: if fu.real_site { fu.u.line } else { 0 },
                                 symbol: fu.u.symbol.clone(),
                                 uses: cur_sym.name.clone(),
                                 uses_file: cur_sym.file.clone(),
@@ -2501,10 +2629,12 @@ where
                         if dist.contains_key(oid.as_str()) {
                             continue;
                         }
+                        cuenta_paso(&mut evidence, &fu.u.via, false);
                         dist.insert(oid.clone(), next);
                         cands.push(ImpactCand {
                             file: fu.u.file.clone(),
                             line: fu.u.line,
+                            uses_line: if fu.real_site { fu.u.line } else { 0 },
                             symbol: fu.u.symbol.clone(),
                             uses: cur_sym.name.clone(),
                             uses_file: cur_sym.file.clone(),
@@ -2585,6 +2715,13 @@ where
                     .then_with(|| a.module_ref.cmp(&b.module_ref))
             });
             let c = cs.into_iter().next().expect("non-empty bucket");
+            // T-RUST-19FC: the proof text rides on product rows,
+            // read through the caller's one-read-per-file closure.
+            let uses_text = if c.product && c.uses_line > 0 {
+                recortar_texto_de_linea(&line_text(&file, c.uses_line))
+            } else {
+                String::new()
+            };
             let lista = if c.product { &mut product } else { &mut other };
             lista.push(ImpactRow {
                 file: file.clone(),
@@ -2592,6 +2729,8 @@ where
                 symbol: c.symbol,
                 uses: c.uses,
                 uses_file: c.uses_file,
+                uses_line: c.uses_line,
+                uses_text,
                 via: c.via,
                 distance: c.distance,
                 same_file: file == tsym.file,
@@ -2625,6 +2764,15 @@ where
                 u.module_ref,
             ))
         });
+        // T-RUST-19FC: the evidence split is taken with the same
+        // listed predicate `dudas_fuera_de_la_lista` applies, so
+        // `ambiguous_uses - ambiguous_in_listed_files` is exactly
+        // the `uses_total` of the `ambiguous` block (0 when none).
+        evidence.ambiguous_uses = ambiguous_seen.len();
+        evidence.ambiguous_in_listed_files = ambiguous_seen
+            .iter()
+            .filter(|u| ya_listado(&u.file, u.product))
+            .count();
         let ambiguous = dudas_fuera_de_la_lista(ambiguous_seen, &ya_listado);
         let mut product_files: Vec<String> =
             product.iter().map(|r| r.file.clone()).collect();
@@ -2645,6 +2793,7 @@ where
             other_files,
             product,
             other,
+            evidence,
             ambiguous,
             module_terminated,
         });

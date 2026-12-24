@@ -587,10 +587,44 @@ fn impacto_linea(r: &mcview_views::orient::ImpactRow) -> String {
     } else {
         display(&r.file)
     };
+    // T-RUST-19FC (since 0.7.0): the proof of this step — the real
+    // use line and its text, when the row carries one.
+    let prueba = if r.uses_text.is_empty() {
+        String::new()
+    } else if r.uses_line > 0 {
+        format!(
+            " — {}:{}: \"{}\"",
+            display(&r.file),
+            r.uses_line,
+            display(&r.uses_text)
+        )
+    } else {
+        format!(" — \"{}\"", display(&r.uses_text))
+    };
     format!(
-        "← {quien}  {donde}{via}{mismo} → uses {} (distance {})",
+        "← {quien}  {donde}{via}{mismo} → uses {} (distance {}){prueba}",
         display(&r.uses),
         r.distance
+    )
+}
+
+/// The `evidence` block in text (T-RUST-19FC, since 0.7.0): steps
+/// followed by class, and the ambiguous uses of the whole chain
+/// with the ones already in listed files. Where the doubts that
+/// fall outside the list can be looked at stays in `not assured`
+/// right below; this line does not repeat it.
+fn impacto_evidence_linea(imp: &mcview_views::orient::SymbolImpact) -> String {
+    let ev = &imp.evidence;
+    let mut partes = format!("{} direct steps", ev.direct_steps);
+    if ev.via_steps > 0 {
+        partes.push_str(&format!(", {} via module-level constants", ev.via_steps));
+    }
+    if ev.module_steps > 0 {
+        partes.push_str(&format!(", {} module-level", ev.module_steps));
+    }
+    format!(
+        "  evidence: {partes}; {} ambiguous uses ({} in listed files)",
+        ev.ambiguous_uses, ev.ambiguous_in_listed_files
     )
 }
 
@@ -655,6 +689,7 @@ fn print_impact(
                 println!("    {}", impacto_linea(r));
             }
         }
+        println!("{}", impacto_evidence_linea(imp));
         if imp.ambiguous.is_some() || !imp.module_terminated.is_empty() {
             println!("  not assured:");
             if let Some(dudas) = &imp.ambiguous {

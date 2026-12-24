@@ -1191,7 +1191,36 @@ impl Index {
         let d = self.derived.as_ref().expect("derived ensured");
         let test_scope = self.test_scope();
         let is_test = |file: &str, line, name: &str| test_scope.is_test(file, line, name);
-        mcview_views::orient::impact(&d.views, &self.pcfg, &d.views.levels, &is_test, target)
+        // T-RUST-19FC (since 0.7.0): proof lines for the product
+        // rows, read from disk under the indexed root. Each file is
+        // read once per answer however many rows it carries; a file
+        // that vanished or shrank since indexing yields no text
+        // (never a panic, never a misaligned line).
+        let root = self.cfg.root.clone();
+        let cache: RefCell<BTreeMap<String, Option<Vec<String>>>> =
+            RefCell::new(BTreeMap::new());
+        let line_text = |file: &str, line: u32| -> String {
+            let mut cache = cache.borrow_mut();
+            let lines = cache.entry(file.to_owned()).or_insert_with(|| {
+                std::fs::read_to_string(root.join(file))
+                    .ok()
+                    .map(|t| t.lines().map(str::to_owned).collect())
+            });
+            match line.checked_sub(1).and_then(|n| {
+                lines.as_ref().and_then(|v| v.get(n as usize))
+            }) {
+                Some(l) => l.clone(),
+                None => String::new(),
+            }
+        };
+        mcview_views::orient::impact_with_lines(
+            &d.views,
+            &self.pcfg,
+            &d.views.levels,
+            &is_test,
+            &line_text,
+            target,
+        )
     }
 
     /// The measured scope of an impact answer (T-RUST-19FB, since

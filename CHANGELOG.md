@@ -56,6 +56,18 @@ When you upgrade:
   the project. This covers named, renamed, default and namespace
   imports, `require` and re-exports; in every other case resolution is
   exactly as before.
+- The `--impact` answer now shows why it can be trusted (since 0.7.0): each
+  product row carries the proof of its step — `uses_line` and `uses_text`, the
+  real line where the arriving symbol uses the next one and its text cut to
+  120 characters (for a `via` step, the line where the constant is used; for a
+  module-level step, the line where a table names the symbol) — and each chain
+  carries an `evidence` block counting the firm steps followed by class
+  (direct uses, `via` module-level constants, module-level uses) and the
+  ambiguous uses of every symbol on the chain, stated as zero when there are
+  none and split into those in already-listed files and the rest (exactly the
+  `ambiguous` block's total). The MCP caveat now says only what no block can
+  count: names built at runtime and plugins loaded by name. No file reached,
+  state or mass changes.
 - The `--impact` answer now fits whole and says what code it covers (since
   0.7.0): the MCP form is still one JSON document, but each product row is one
   compact line with no indent inside it, `product_files` (every reached product

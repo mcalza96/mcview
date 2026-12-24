@@ -28,6 +28,11 @@ Before you change a file, ask who uses it: `mcview --orient crates/views/src/fig
 The percentages are structural centrality, measured not to predict execution: they say
 where the system goes, not what matters most.
 
+Aim it at one symbol — `mcview --orient crates/views/src/orient.rs::cohesion` — and the
+brief starts with that symbol (since 0.7.0): its file and line, its liveness state and who
+uses it, firm uses first and ambiguous ones apart. The sections after that still describe
+the symbol's file, and say so.
+
 ## Install
 
 Two commands to a first answer:

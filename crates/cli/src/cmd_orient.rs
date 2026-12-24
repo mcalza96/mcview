@@ -28,6 +28,89 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
             }
         }
     }
+    // T-RUST-19EV: a symbol target starts with the symbol itself — its
+    // file and line, its state and who uses it — firm uses first, the
+    // same-file ones apart, ambiguous ones counted apart. The sections
+    // after this block still describe the file (point 3), and say so.
+    if !r.symbol_targets.is_empty() {
+        const TOPE_USOS: usize = 8;
+        fn uso_linea(u: &mcview_views::orient::SymbolUse) -> String {
+            let quien = if u.module_ref {
+                "(module-level)".to_owned()
+            } else {
+                display(&u.symbol)
+            };
+            let marca = if u.product { "[product]" } else { "[test]" };
+            if u.line > 0 {
+                format!("← {quien}  {}:{} {marca}", display(&u.file), u.line)
+            } else {
+                format!("← {quien}  {} {marca}", display(&u.file))
+            }
+        }
+        for st in &r.symbol_targets {
+            println!("\n  ── THE SYMBOL ─────────────────────────────────────────────────");
+            println!(
+                "    {}  {}  {}",
+                display(&st.symbol),
+                display(&format!("{}:{}", st.file, st.line)),
+                st.state
+            );
+            let same: Vec<&mcview_views::orient::SymbolUse> =
+                st.uses.iter().filter(|u| u.same_file).collect();
+            let external: Vec<&mcview_views::orient::SymbolUse> =
+                st.uses.iter().filter(|u| !u.same_file).collect();
+            if st.uses.is_empty() {
+                println!("    firm uses: none — nobody uses this symbol.");
+            } else {
+                let extra = if same.is_empty() {
+                    String::new()
+                } else {
+                    format!("; {} of them in the same file, shown apart below", same.len())
+                };
+                println!(
+                    "    firm uses: {} files ({} in production){extra}",
+                    st.firm_users, st.firm_users_production
+                );
+                for u in external.iter().take(TOPE_USOS) {
+                    println!("      {}", uso_linea(u));
+                }
+                if external.len() > TOPE_USOS {
+                    println!(
+                        "      … and {} more firm uses (full list in --json)",
+                        external.len() - TOPE_USOS
+                    );
+                }
+                if !same.is_empty() {
+                    println!("    same file:");
+                    for u in same.iter().take(TOPE_USOS) {
+                        println!("      {}", uso_linea(u));
+                    }
+                    if same.len() > TOPE_USOS {
+                        println!(
+                            "      … and {} more same-file uses (full list in --json)",
+                            same.len() - TOPE_USOS
+                        );
+                    }
+                }
+            }
+            if !st.ambiguous_uses.is_empty() {
+                println!(
+                    "    ambiguous ({}): weak evidence only, not counted as firm:",
+                    st.ambiguous_uses.len()
+                );
+                for u in st.ambiguous_uses.iter().take(TOPE_USOS) {
+                    println!("      {}", uso_linea(u));
+                }
+                if st.ambiguous_uses.len() > TOPE_USOS {
+                    println!(
+                        "      … and {} more ambiguous (full list in --json)",
+                        st.ambiguous_uses.len() - TOPE_USOS
+                    );
+                }
+            }
+        }
+        println!("\n  (the rest of this brief describes the file, not only this symbol)");
+    }
     println!(
         "  {} files · {} symbols · {:.2}% of the project's mass\n",
         r.files.len(),

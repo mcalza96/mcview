@@ -1460,6 +1460,31 @@ fn render_orient_with(
             dead
         ));
     }
+    // T-RUST-19EV: a symbol target's own line — the file sections below
+    // describe its file, so the hook names the symbol, its state and its
+    // firm-use counts first. Optional: `fit` drops it before the CAP.
+    if let Some(syms) = v["symbol_targets"].as_array().filter(|a| !a.is_empty()) {
+        let parts: Vec<String> = syms
+            .iter()
+            .take(4)
+            .filter_map(|s| {
+                let name = s["symbol"].as_str()?;
+                let file = s["file"].as_str()?;
+                let line = s["line"].as_u64()?;
+                let amb = s["ambiguous_uses"].as_array().map_or(0, Vec::len);
+                Some(format!(
+                    "{} ({file}:{line}, {}): {} firm uses ({} in production), {amb} ambiguous",
+                    display(name),
+                    s["state"].as_str().unwrap_or("?"),
+                    s["firm_users"].as_u64().unwrap_or(0),
+                    s["firm_users_production"].as_u64().unwrap_or(0),
+                ))
+            })
+            .collect();
+        if !parts.is_empty() {
+            optional.push(format!("Symbol target: {}.", parts.join("; ")));
+        }
+    }
     if let Some(homs) = v["homonyms"].as_array().filter(|h| !h.is_empty()) {
         let names: Vec<String> = homs
             .iter()
@@ -1857,6 +1882,31 @@ mod tests {
         assert!(weak.contains("Used by: none; 5 more linked only"), "{weak}");
         assert!(out.contains("helper (2 files)"), "{out}");
         assert!(out.contains(CAVEAT), "{out}");
+    }
+
+    #[test]
+    fn render_orient_names_the_symbol_target_within_the_cap() {
+        // T-RUST-19EV: the hook line for a symbol target names the symbol,
+        // its place and state, and its firm-use counts; the CAP still holds.
+        let v = json!({
+            "target": "cohesion", "symbols": 54, "mass_pct": 0.41,
+            "incoming": [{"file": "src/b.rs"}], "incoming_total": 1, "incoming_ambiguous": 0,
+            "outgoing": [], "outgoing_total": 0, "outgoing_ambiguous": 0,
+            "temperatura": {"ALIVE_PRODUCT": 54},
+            "symbol_targets": [{
+                "symbol": "cohesion", "file": "src/a.rs", "line": 972,
+                "state": "ALIVE_PRODUCT", "firm_users": 3, "firm_users_production": 2,
+                "uses": [], "ambiguous_uses": [{"symbol": "h"}, {"symbol": "i"}]
+            }]
+        });
+        let out = render_orient_with(&v, None, true, false).unwrap();
+        assert!(
+            out.contains(
+                "Symbol target: cohesion (src/a.rs:972, ALIVE_PRODUCT): 3 firm uses (2 in production), 2 ambiguous."
+            ),
+            "{out}"
+        );
+        assert!(out.chars().count() <= CAP, "{}", out.chars().count());
     }
 
     #[test]

@@ -81,6 +81,13 @@ every mode depends on, not product logic. Read it as a claim to go and verify, n
 to believe: when a box or an edge cannot be true, that impossibility names a concrete path to
 read three functions in. A diagram is worth having when it makes a wrong answer look wrong.
 
+Point `--orient` at one symbol (`<file>::<symbol>`) and the brief starts with the symbol
+itself (since 0.7.0): where it lives, its liveness state, and who uses it — firm uses
+first, same-file ones apart, ambiguous ones counted apart, with the full lists under
+`symbol_targets` in `--json` (the MCP `mcview_orient` tool carries the same section).
+Everything after that block still describes the file, and the brief says so; a name
+shared by several symbols gets one such block per symbol, never mixed.
+
 And when the question is a JOURNEY rather than a map, `--walkthrough <spec.toml>` draws it: lanes
 per process, stages in order, and the cuts as **bands** rather than arrows. It does not infer the
 journey — it receives it, because the useful unit is a STAGE and a stage is a grouping a person

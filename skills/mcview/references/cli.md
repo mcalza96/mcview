@@ -38,7 +38,7 @@ exit 0 there, so read `error`: `--duplicates TARGET --json` and
 | `--orient TARGET` | Card of an area: mass, cohesion, temperature, who uses it, what it depends on, how to enter. |
 | `--no-twins` | Fast census card, without the structural-twins section (does it already exist?). |
 | `--flow [--cross]` | Adds the route: how to enter, what it crosses first, what it reaches. `--cross` adds the other projects. |
-| `--impact` | With `--orient <file>::<symbol>`: what breaks if this function changes — every file that reaches it directly or indirectly through firm uses (`via` included), product first, no cap (since 0.7.0). The answer opens with one `scope` block (measured root, files per language, whether `[areas]` declares the tests; since 0.7.0), then `product_files` (reached product files, paths only, sorted) before the detail rows. |
+| `--impact` | With `--orient <file>::<symbol>`: what breaks if this function changes — every file that reaches it directly or indirectly through firm uses (`via` included), product first, no cap (since 0.7.0). The answer carries one `scope` block (measured root, files per language, whether `[areas]` declares the tests; since 0.7.0) and `product_files` (reached product files, paths only, sorted) before the detail rows. |
 | `--procedencia` | With `--orient`: git history of the card (opt-in, with cost). |
 | `--html` | With `--flow`: self-contained page instead of text. |
 | `--mermaid [sequence\|map]` | With `--flow`: the sequence of the route, or the neighbourhood of working lines. |

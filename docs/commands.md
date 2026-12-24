@@ -48,7 +48,7 @@ reached file on its shortest path (from product code when any reaches it), produ
 apart with their own total, the complete list with no cap in text, `--json` and the MCP
 (`mcview_orient` with `impact: true` gives the same chain). Since 0.7.0 the answer
 also lists `product_files` right after the symbol header — every reached product
-file, paths only, sorted — and opens with one `scope` block: the measured root,
+file, paths only, sorted — and carries one `scope` block: the measured root,
 the files indexed per language, and whether `[areas]` declares which files are
 tests (if not, it says tests may appear as product). The MCP form is the compact
 one: one row per line with no indent inside the row, and the non-product side

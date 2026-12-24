@@ -1225,21 +1225,8 @@ fn impact_symbol_text(imp: &Value) -> String {
     let Some(o) = imp.as_object() else {
         return compact_json(imp);
     };
-    let files_of = |key: &str, rows_key: &str| -> Value {
-        if let Some(v) = o.get(key) {
-            return v.clone();
-        }
-        let mut files: Vec<String> = Vec::new();
-        if let Some(rows) = o.get(rows_key).and_then(Value::as_array) {
-            for r in rows {
-                if let Some(f) = r.get("file").and_then(Value::as_str) {
-                    files.push(f.to_owned());
-                }
-            }
-        }
-        files.sort();
-        files.dedup();
-        Value::Array(files.into_iter().map(Value::String).collect())
+    let files_of = |key: &str| -> Value {
+        o.get(key).cloned().unwrap_or_else(|| Value::Array(Vec::new()))
     };
     let mut handled: Vec<&str> = vec![
         "symbol",
@@ -1269,7 +1256,7 @@ fn impact_symbol_text(imp: &Value) -> String {
     }
     entries.push(format!(
         "\"product_files\": {}",
-        compact_json(&files_of("product_files", "product"))
+        compact_json(&files_of("product_files"))
     ));
     let product = o
         .get("product")
@@ -1285,14 +1272,12 @@ fn impact_symbol_text(imp: &Value) -> String {
             .collect();
         entries.push(format!("\"product\": [\n{}\n      ]", rows.join(",\n")));
     }
-    for key in ["other_total"] {
-        if let Some(v) = o.get(key) {
-            entries.push(format!("\"{key}\": {}", compact_json(v)));
-        }
+    if let Some(v) = o.get("other_total") {
+        entries.push(format!("\"other_total\": {}", compact_json(v)));
     }
     entries.push(format!(
         "\"other_files\": {}",
-        compact_json(&files_of("other_files", "other"))
+        compact_json(&files_of("other_files"))
     ));
     for (k, v) in o {
         if !handled.contains(&k.as_str()) {

@@ -168,7 +168,7 @@ reading the code.
   with `impact: true`, follows the firm uses transitively (`via` rows included)
   and lists every file that reaches the symbol, product first, one row per file
   on its shortest path. Right after the header comes `product_files` (paths
-  only, sorted; since 0.7.0), and the answer opens with one `scope` block: the
+  only, sorted; since 0.7.0), and the answer carries one `scope` block: the
   measured root, files indexed per language, and whether tests are declared in
   `[areas]` — if not, tests may appear as product. In the MCP the non-product
   side is summarized as its total plus `other_files` routes (no row per file);

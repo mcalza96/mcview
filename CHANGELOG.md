@@ -32,7 +32,7 @@ When you upgrade:
   file, paths only, sorted) comes right after the symbol header, and the
   non-product side is summarized as its total plus the `other_files` routes —
   text and `--json` keep every row. Every impact answer (text, `--json`, MCP)
-  opens with one `scope` block: the measured root, how many files were indexed
+  carries one `scope` block: the measured root, how many files were indexed
   per language, and whether the project declares its tests in `[areas]`; when
   it does not, the block says tests may appear as product. No file reached,
   state or mass changes.

@@ -107,7 +107,7 @@ chain does not continue through a test. The list is complete — no cap, no trim
 every reached product file, paths only, sorted — then the detail rows. In the MCP
 the answer is one compact row per line, and the non-product side is summarized as
 its total plus the `other_files` routes, with no row per file; text and `--json`
-keep every `other` row. Every impact answer also opens with one `scope` block
+keep every `other` row. Every impact answer also carries one `scope` block
 (since 0.7.0): the measured root, how many files were indexed per language, and
 whether the project declares its tests in `[areas]` — if it does not, the block
 says tests may appear as product. A module-level use adds its file and ends that branch. What the

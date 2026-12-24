@@ -827,6 +827,50 @@ fn remove_con_mcp_que_falla_nombra_el_comando_y_sigue() {
     );
 }
 
+/// La entrada que `setup` deja con `codemode: false` (T-ONB-16) sale
+/// completa al quitar y el servidor ajeno queda.
+#[test]
+fn remove_de_opencode_quita_la_entrada_con_codemode_y_conserva_al_otro() {
+    let (_guarda, raíz, proyecto) = escenario("opencode-codemode");
+    let home = raíz.join("home");
+    let ruta = home.join(".config/opencode/opencode.json");
+    let doc = json!({
+        "mcp": {"servers": {
+            "mcview": {
+                "type": "local",
+                "command": [bin().display().to_string(), "--mcp"],
+                "enabled": true,
+                "codemode": false
+            },
+            "otro": {
+                "type": "local",
+                "command": ["otrobin", "--mcp"],
+                "enabled": true
+            }
+        }}
+    });
+    escribir_bytes(&ruta, &canonico(&doc));
+    let binfake = raíz.join("bin");
+    let (_estado, log_oc) = agente_falso(&binfake, "opencode", Some(&ruta));
+
+    let (code, out, err) = ejecutar(
+        &raíz,
+        &proyecto,
+        &["setup", "--remove", "--yes"],
+        &[binfake],
+        "/bin/bash",
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let oc = leer_json(&ruta);
+    assert!(
+        oc["mcp"]["servers"].get("mcview").is_none(),
+        "salió la entrada completa, codemode incluido: {oc}"
+    );
+    assert_eq!(oc["mcp"]["servers"]["otro"]["command"][0], "otrobin", "{oc}");
+    let log = fs::read_to_string(&log_oc).unwrap_or_default();
+    assert!(log.contains("remove"), "opencode quitó por su CLI: {log}");
+}
+
 #[test]
 fn remove_sin_opencode_en_path_nombra_su_comando() {
     let (_guarda, raíz, proyecto) = escenario("opencode-ausente");

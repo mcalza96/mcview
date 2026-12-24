@@ -360,8 +360,10 @@ fn respaldo(dest: &Path) -> PathBuf {
     PathBuf::from(format!("{}.mcview-bak", dest.display()))
 }
 
-/// Copia `dest` a su respaldo. Error = no se escribe nada.
-fn respaldar(dest: &Path) -> Result<PathBuf, String> {
+/// Copia `dest` a su respaldo. Error = no se escribe nada. Lo comparte
+/// `cmd_setup::codemode_tras_registrar` (T-ONB-16) para reescribir la
+/// config plana de opencode con la misma copia previa.
+pub(crate) fn respaldar(dest: &Path) -> Result<PathBuf, String> {
     let bak = respaldo(dest);
     std::fs::copy(dest, &bak)
         .map_err(|e| format!("could not back up {} to {} ({e})", dest.display(), bak.display()))?;

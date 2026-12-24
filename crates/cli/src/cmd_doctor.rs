@@ -77,6 +77,19 @@ fn revisar_mcp(a: &AgenteDet, plan: &Plan) -> Revision {
     let exe = plan.mcview_path.as_deref().unwrap_or(&plan.exe);
     match &a.mcp {
         McpEstado::Registrado => ok(area, "server registered".to_owned()),
+        // Consejo, no problema: el registro está y apunta a este binario;
+        // solo falta la clave para que opencode muestre las herramientas.
+        // No cambia el código de salida. Con `codemode: true` la entrada
+        // llega como `Registrado` y acá no se dice nada.
+        McpEstado::RegistradoSinCodemode(ruta) => ok(
+            area,
+            format!(
+                "server registered; add \"codemode\": false to \
+                 mcp.servers.mcview in {} so opencode shows the mcview \
+                 tools directly",
+                ruta.display()
+            ),
+        ),
         McpEstado::Ausente => {
             let args: Vec<String> = args_registro(a.id, exe)
                 .iter()
@@ -323,6 +336,7 @@ mod tests {
                     "setup does not edit your shell profile on this platform".to_owned(),
                 ),
             },
+            dir_opencode: None,
             exe: PathBuf::from("/bin/mcview"),
             exe_dir: PathBuf::from("/bin"),
             steps: Vec::new(),

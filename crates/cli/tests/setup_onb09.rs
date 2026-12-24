@@ -494,6 +494,33 @@ fn opencode_ya_registrado_no_se_registra_de_nuevo() {
     );
 }
 
+/// Registro nuevo de opencode sin archivo de config previo (T-ONB-16): el
+/// agente falso no escribe la config, así que la entrada no se encuentra
+/// después de registrar y eso es una nota con la línea que falta y el
+/// archivo donde va, no una falla; no se crea ningún archivo.
+#[test]
+fn opencode_registrado_nuevo_avisa_donde_va_codemode() {
+    let (_guarda, raiz, proyecto) = escenario("opencode-codemode-nuevo");
+    write(&proyecto, "mcview.toml", "[project]\nname = \"shop\"\nroot = \".\"\n\n[roots]\ndirs = [\"app/\"]\n");
+    let binfake = raiz.join("bin");
+    let (_e, log_o) = agente_falso(&binfake, "opencode");
+    let dirs = vec![binfake.clone(), bin_real()];
+    let cfg = raiz.join("home/.config/opencode/opencode.json");
+    assert!(!cfg.exists());
+
+    let (code, out, err) = ejecutar(&raiz, &proyecto, &["setup", "--yes"], &dirs);
+    assert_eq!(code, 0, "sin entrada en la config es nota, no falla: {out} {err}");
+    assert!(out.contains("MCP server registered with"), "{out}");
+    assert!(out.contains("\"codemode\": false"), "{out}");
+    assert!(
+        out.replace('\\', "/").contains("opencode.json"),
+        "nombra el archivo de opencode: {out}"
+    );
+    let log = fs::read_to_string(&log_o).unwrap_or_default();
+    assert!(log.contains("add"), "el registro se pidió igual: {log}");
+    assert!(!cfg.exists(), "sin config previa no se crea ninguna: {out}");
+}
+
 #[test]
 fn opencode_con_config_ilegible_no_se_toca_y_sale_el_bloque() {
     let (_guarda, raiz, proyecto) = escenario("opencode-ilegible");

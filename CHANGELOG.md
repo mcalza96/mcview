@@ -24,6 +24,11 @@ When you upgrade:
 
 ### Changed
 
+- `mcview setup` now registers the opencode MCP server with
+  `"codemode": false`, so opencode shows mcview's tools directly instead
+  of grouping them behind its search. A registration that already exists
+  is left unchanged; `mcview doctor` then says what to add and in which
+  file (a hint only: the exit code does not change).
 - A source file that is a symbolic link to a target outside the project
   root is no longer indexed; the warning counts how many were omitted.
   Links whose target stays inside the project are indexed as before.

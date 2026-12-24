@@ -296,7 +296,9 @@ fn detectar_quitar(
                 a.mcp.clone()
             };
             let mcp = match mcp_base {
-                McpEstado::Registrado => McpQuitar::Quitar,
+                McpEstado::Registrado | McpEstado::RegistradoSinCodemode(_) => {
+                    McpQuitar::Quitar
+                }
                 McpEstado::Otro(cmd) => McpQuitar::Otro(cmd),
                 McpEstado::ConfigIlegible(r) => McpQuitar::Ilegible(r),
                 McpEstado::Ausente => McpQuitar::Ausente,

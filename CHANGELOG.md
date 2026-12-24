@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+When you upgrade:
+
+- `project.root` in `mcview.toml` without a git repository has to stay
+  inside the folder that holds `mcview.toml` (`.` or a subfolder).
+  Point it there: a root outside that folder is now rejected instead
+  of being read and given a `.mcview/` of its own.
+
 ### Added
 
 - The opencode plugin now adds the session-start guide to every request of
@@ -14,13 +21,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   orientation-before-writing guidance Claude Code gets at `SessionStart`.
   On an opencode without the `context` hook the plugin adds no guide and
   keeps working as before.
-
-When you upgrade:
-
-- `project.root` in `mcview.toml` without a git repository has to stay
-  inside the folder that holds `mcview.toml` (`.` or a subfolder).
-  Point it there: a root outside that folder is now rejected instead
-  of being read and given a `.mcview/` of its own.
 
 ### Changed
 

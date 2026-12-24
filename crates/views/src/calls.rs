@@ -101,8 +101,10 @@ pub fn calls_for(
     })
 }
 
-/// The one resolver (T-RUST-19EW): an exact id wins first, as it did
-/// here before; every other form goes through `crate::orient::resolve`,
+/// The one resolver (T-RUST-19EW): an exact id wins first, then a bare
+/// function name, as it did here before: `--calls` asks for a function,
+/// so neither a module with a similar name nor the preference for product
+/// code over external copies may choose for it. Every other form goes through `crate::orient::resolve`,
 /// the same place `--orient`, `--sequence` and `--duplicates` read.
 /// `--calls` needs the resolver to pin symbols (ids or choices): an
 /// area (file, module, seam) never picks one — its symbols are listed
@@ -110,6 +112,23 @@ pub fn calls_for(
 fn resolve_target(graph: &Graph, cfg: &ProjectConfig, target: &str) -> Result<String, String> {
     if let Some(s) = graph.symbol(target) {
         return Ok(s.id.clone());
+    }
+    let named: Vec<&str> = graph
+        .symbols
+        .iter()
+        .filter(|s| s.name == target)
+        .map(|s| s.id.as_str())
+        .collect();
+    match named.as_slice() {
+        [] => {}
+        [one] => return Ok((*one).to_owned()),
+        many => {
+            return Err(format!(
+                "'{target}' names {} symbols; pass an exact id: {}",
+                many.len(),
+                many.join(", ")
+            ))
+        }
     }
     let d = match crate::orient::resolve(graph, cfg, target) {
         crate::orient::ResolveOutcome::Target(d) => d,
@@ -257,5 +276,28 @@ mod tests {
         assert!(err.starts_with("did not resolve: src/a.rs::objetvo"), "{err}");
         assert!(err.contains("in src/a.rs:"), "{err}");
         assert!(err.contains("objetivo"), "{err}");
+    }
+
+    /// A bare name is a function here: a declared module that contains the
+    /// name does not take it, and an external copy keeps it ambiguous.
+    #[test]
+    fn a_bare_name_is_never_a_module_nor_a_silent_choice() {
+        let mut graph = Graph {
+            symbols: vec![sym("a.rs:1:run", "run")],
+            ..Graph::default()
+        };
+        let cfg = ProjectConfig {
+            modules: [("runner".to_owned(), vec!["a.rs".to_owned()])]
+                .into_iter()
+                .collect(),
+            external_dirs: vec!["vendor/".to_owned()],
+            ..Default::default()
+        };
+        assert_eq!(calls_for(&graph, &cfg, "run").unwrap().target, "a.rs:1:run");
+        let mut copy = sym("vendor/b.rs:1:run", "run");
+        copy.file = "vendor/b.rs".to_owned();
+        graph.symbols.push(copy);
+        let err = calls_for(&graph, &cfg, "run").unwrap_err();
+        assert!(err.contains("a.rs:1:run") && err.contains("vendor/b.rs:1:run"), "{err}");
     }
 }

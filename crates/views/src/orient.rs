@@ -501,20 +501,11 @@ fn rel_index_path(candidate: &Path, index_root: &Path) -> Option<String> {
     real_c.strip_prefix(&real_r).ok().map(join)
 }
 
-/// Last-attempt path translation (T-ONB-04): `obj` as typed from the
-/// project root, the cwd or absolute (both separators accepted) that
-/// names an existing file under the indexed root becomes the index
-/// path, keeping any `::symbol` / `:line` / `:symbol` selector. Needs
-/// `cfg.index_root`; without it there is nothing to translate against.
-fn translate_target_path(
-    cfg: &ProjectConfig,
-    files_all: &BTreeSet<&str>,
-    obj: &str,
-) -> Option<String> {
-    if cfg.index_root.as_os_str().is_empty() {
-        return None;
-    }
-    let (raw_path, suffix): (String, String) = match parse_qualified_target(obj) {
+/// The file part of a typed target and the selector suffix that
+/// follows it (`::symbol`, `:line`, ...), shared by the translation
+/// below and by the outside/excluded explanation (T-RUST-19FD).
+fn target_path_parts(obj: &str) -> (String, String) {
+    match parse_qualified_target(obj) {
         Some(QualifiedTarget::Symbol { path, symbol }) => {
             (path.to_owned(), format!("::{symbol}"))
         }
@@ -542,7 +533,23 @@ fn translate_target_path(
                 (obj.to_owned(), String::new())
             }
         }
-    };
+    }
+}
+
+/// Last-attempt path translation (T-ONB-04): `obj` as typed from the
+/// project root, the cwd or absolute (both separators accepted) that
+/// names an existing file under the indexed root becomes the index
+/// path, keeping any `::symbol` / `:line` / `:symbol` selector. Needs
+/// `cfg.index_root`; without it there is nothing to translate against.
+fn translate_target_path(
+    cfg: &ProjectConfig,
+    files_all: &BTreeSet<&str>,
+    obj: &str,
+) -> Option<String> {
+    if cfg.index_root.as_os_str().is_empty() {
+        return None;
+    }
+    let (raw_path, suffix) = target_path_parts(obj);
     let path_norm = raw_path.replace('\\', "/");
     let p = Path::new(&path_norm);
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -578,6 +585,169 @@ fn translate_target_path(
     None
 }
 
+/// `/`-joined relative path of `path` under `base`, if it lives there.
+fn slash_rel(path: &Path, base: &Path) -> Option<String> {
+    let rel = path.strip_prefix(base).ok()?;
+    if rel.as_os_str().is_empty() {
+        return None;
+    }
+    Some(
+        rel.components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/"),
+    )
+}
+
+/// The project base an outside-root explanation is bounded by
+/// (T-RUST-19FD): the folder holding `mcview.toml` when the config
+/// carries it, else the cwd when the walked root lives under it (an
+/// index opened without a config path, as the MCP server does, still
+/// runs from the project folder). Canonical, so symlink escapes are
+/// seen for what they leave.
+fn base_proyecto(cfg: &ProjectConfig, index_real: &Path) -> Option<PathBuf> {
+    if !cfg.project_root.as_os_str().is_empty() {
+        return mcview_facts::absolute(&cfg.project_root)
+            .canonicalize()
+            .ok();
+    }
+    let cwd = std::env::current_dir().ok()?.canonicalize().ok()?;
+    index_real.starts_with(&cwd).then_some(cwd)
+}
+
+/// The configured root as the user wrote it (T-RUST-19FD): the walked
+/// root relative to the project base, or `.` when they coincide.
+/// `None` without a base to compare.
+fn configured_root_rel(index_real: &Path, project_real: &Path) -> String {
+    if index_real == project_real {
+        return ".".to_owned();
+    }
+    slash_rel(index_real, project_real).unwrap_or_else(|| {
+        index_real
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| ".".to_owned())
+    })
+}
+
+/// Why an existing file under the configured root was not measured
+/// (T-RUST-19FD): the `[exclude]` entry that keeps it out, by the same
+/// rules the walk prunes with — a declared directory rule (name or
+/// path, [`mcview_facts::DirRule`]) over any ancestor folder, or an
+/// exclude pattern over the root-relative path. `None` when no rule
+/// matches (the file is simply not in the graph for another reason)
+/// and the error keeps its current shape.
+fn causa_exclusion(cfg: &ProjectConfig, rel: &str) -> Option<String> {
+    let mut ancestros: Vec<String> = Vec::new();
+    let mut prefijo = String::new();
+    for seg in rel.split('/').take(rel.split('/').count().saturating_sub(1)) {
+        if !prefijo.is_empty() {
+            prefijo.push('/');
+        }
+        prefijo.push_str(seg);
+        ancestros.push(prefijo.clone());
+    }
+    for entry in &cfg.ignored_dirs {
+        let regla = mcview_facts::DirRule::parse(entry);
+        if ancestros.iter().any(|a| regla.matches(a)) {
+            return Some(format!("excluded by the ignore rules (`{entry}`)"));
+        }
+    }
+    for patron in &cfg.excluded_patterns {
+        if regex::Regex::new(patron).is_ok_and(|rx| rx.is_match(rel)) {
+            return Some(format!("excluded by an [exclude] pattern (`{patron}`)"));
+        }
+    }
+    None
+}
+
+/// One extra error line for a target that names an existing file the
+/// measured tree does not hold (T-RUST-19FD, since 0.7.0): outside the
+/// configured root, or under it but excluded. The file is never
+/// resolved — only explained — and its text is never read beyond
+/// existence. The path is tried exactly as in
+/// [`translate_target_path`] (project root, cwd, absolute) and then
+/// checked against the *real* roots: a candidate whose canonical
+/// path escapes the project (a link pointing out, `..` leaving it, a
+/// path from another folder) keeps the plain error, as before.
+fn explicar_fuera_o_excluido(
+    cfg: &ProjectConfig,
+    files_all: &BTreeSet<&str>,
+    obj: &str,
+) -> Option<String> {
+    if cfg.index_root.as_os_str().is_empty() {
+        return None;
+    }
+    let (raw_path, _suffix) = target_path_parts(obj);
+    // A bare name is a symbol target, not a file: only a path (with a
+    // separator or an extension) can name the file this explains.
+    if raw_path.is_empty()
+        || !(raw_path.contains('/')
+            || raw_path.contains('\\')
+            || raw_path.contains('.'))
+    {
+        return None;
+    }
+    let path_norm = raw_path.replace('\\', "/");
+    let p = Path::new(&path_norm);
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if p.is_absolute() {
+        candidates.push(mcview_facts::absolute(p));
+    } else {
+        let mut bases: Vec<PathBuf> = Vec::new();
+        if !cfg.project_root.as_os_str().is_empty() {
+            bases.push(cfg.project_root.clone());
+        }
+        if let Ok(cwd) = std::env::current_dir() {
+            bases.push(cwd);
+        }
+        bases.push(cfg.index_root.clone());
+        bases.dedup();
+        for b in &bases {
+            candidates.push(mcview_facts::absolute(&b.join(p)));
+        }
+    }
+    let index_root = mcview_facts::absolute(&cfg.index_root);
+    let index_real = index_root.canonicalize().ok()?;
+    let project_real = base_proyecto(cfg, &index_real);
+    let root_rel = project_real.as_ref().map(|p| configured_root_rel(&index_real, p));
+    for cand in &candidates {
+        if !cand.is_file() {
+            continue;
+        }
+        let Ok(real) = cand.canonicalize() else {
+            continue;
+        };
+        if let Some(rel) = slash_rel(&real, &index_real) {
+            if files_all.contains(rel.as_str()) {
+                continue;
+            }
+            if let Some(causa) = causa_exclusion(cfg, &rel) {
+                let raiz = root_rel.as_deref().unwrap_or(".");
+                return Some(format!(
+                    "{} exists under the configured root (`{}`) but is {} and was not measured",
+                    display(&rel),
+                    display(raiz),
+                    causa
+                ));
+            }
+            continue;
+        }
+        if let (Some(project), Some(raiz)) = (&project_real, &root_rel) {
+            if *project != index_real {
+                if let Some(rel) = slash_rel(&real, project) {
+                    return Some(format!(
+                        "{} exists in the project but outside the configured root ({}), so it was not measured",
+                        display(&rel),
+                        display(raiz)
+                    ));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// `views/orient.py:resolve` against an empty seam catalog (see the
 /// module note): the calls `orient` itself makes.
 pub fn resolve(graph: &Graph, cfg: &ProjectConfig, target: &str) -> ResolveOutcome {
@@ -600,7 +770,7 @@ pub fn resolve_with_seams(
     target: &str,
     catalog: &SeamCatalog,
 ) -> ResolveOutcome {
-    resolve_inner(graph, cfg, target, catalog, true)
+    resolve_inner(graph, cfg, target, catalog, true, false)
 }
 
 fn resolve_inner(
@@ -609,6 +779,7 @@ fn resolve_inner(
     target: &str,
     catalog: &SeamCatalog,
     allow_translation: bool,
+    explicar_fuera: bool,
 ) -> ResolveOutcome {
     let obj = target.trim().trim_end_matches('/');
     let plegado = fold(obj);
@@ -860,7 +1031,7 @@ fn resolve_inner(
         if let Some(translated) = translate_target_path(cfg, &files_all, obj) {
             if translated != obj {
                 if let ResolveOutcome::Target(d) =
-                    resolve_inner(graph, cfg, &translated, catalog, false)
+                    resolve_inner(graph, cfg, &translated, catalog, false, explicar_fuera)
                 {
                     return ResolveOutcome::Target(d);
                 }
@@ -889,6 +1060,15 @@ fn resolve_inner(
                     error.push_str(&format!("\n  in {}: {}", display(&file), listados.join(", ")));
                 }
             }
+        }
+    }
+    // T-RUST-19FD (since 0.7.0): a target naming an existing file the
+    // measured tree does not hold says why — outside the configured
+    // root, or under it but excluded. Only `orient` asks for this line:
+    // `--impact` keeps its own error shape (T-RUST-19FB territory).
+    if explicar_fuera {
+        if let Some(linea) = explicar_fuera_o_excluido(cfg, &files_all, obj) {
+            error.push_str(&format!("\n  {linea}"));
         }
     }
     ResolveOutcome::Error(ResolveError {
@@ -1580,6 +1760,21 @@ pub struct ImpactDoubts {
     pub files: Vec<ImpactDoubt>,
 }
 
+/// What the impact answer was measured over (T-RUST-19FB, since
+/// 0.7.0): the indexed root, how many files were indexed per
+/// language, and whether the project declares which files are its
+/// tests (`[areas] test`). Without that declaration, `note` says
+/// tests may appear as product. One block per answer, never per
+/// symbol.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImpactScope {
+    pub root: String,
+    pub files_by_language: BTreeMap<String, usize>,
+    pub tests_declared: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
 /// The impact chain of ONE symbol (T-RUST-19EZ, since 0.7.0): every
 /// file that reaches it directly or indirectly, product first and
 /// the rest apart with its own total, plus what the chain could not
@@ -1596,6 +1791,16 @@ pub struct SymbolImpact {
     pub state: String,
     pub product_total: usize,
     pub other_total: usize,
+    /// Reached product files, sorted, no repeats (T-RUST-19FB,
+    /// since 0.7.0): the `product` rows' files, up front.
+    #[serde(default)]
+    pub product_files: Vec<String>,
+    /// Reached non-product files, sorted, no repeats (T-RUST-19FB,
+    /// since 0.7.0): the `other` rows' files. The MCP answer carries
+    /// only this list for the non-product side; text and CLI JSON
+    /// keep the full `other` rows.
+    #[serde(default)]
+    pub other_files: Vec<String>,
     pub product: Vec<ImpactRow>,
     pub other: Vec<ImpactRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2421,6 +2626,13 @@ where
             ))
         });
         let ambiguous = dudas_fuera_de_la_lista(ambiguous_seen, &ya_listado);
+        let mut product_files: Vec<String> =
+            product.iter().map(|r| r.file.clone()).collect();
+        product_files.sort();
+        product_files.dedup();
+        let mut other_files: Vec<String> = other.iter().map(|r| r.file.clone()).collect();
+        other_files.sort();
+        other_files.dedup();
         out.push(SymbolImpact {
             symbol: tsym.name.clone(),
             file: tsym.file.clone(),
@@ -2429,6 +2641,8 @@ where
             state: symbol_state(levels, tid),
             product_total: product.len(),
             other_total: other.len(),
+            product_files,
+            other_files,
             product,
             other,
             ambiguous,
@@ -2486,7 +2700,8 @@ pub fn orient_with_seams<F>(
 where
     F: Fn(&str, u32, &str) -> bool,
 {
-    let target_node = match resolve_with_seams(graph, cfg, target, seams) {
+    // T-RUST-19FD: only this path explains an outside/excluded file.
+    let target_node = match resolve_inner(graph, cfg, target, seams, true, true) {
         ResolveOutcome::Error(e) => {
             return Err(OrientError::Resolve {
                 error: e.error,

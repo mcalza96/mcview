@@ -204,6 +204,18 @@ fn retorno_envoltura_en_modulo_sigue_siendolo() {
     assert_eq!(nombres, vec!["camel", "suelto"], "ambas envolturas de módulo son función: {:?}", f.symbols);
 }
 
+// Una función que llega después de otro argumento configura un valor: solo
+// el primer argumento es lo envuelto.
+#[test]
+fn envoltura_solo_mira_el_primer_argumento() {
+    let f = hechos(
+        "export const relaciones = relations(tabla, ({ many }) => ({ x: many(otra) }));\n\
+         export const conRetardo = retardar(/* ms */ (v) => v, 300);\n",
+    );
+    let nombres: Vec<&str> = f.symbols.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(nombres, vec!["conRetardo"], "{:?}", f.symbols);
+}
+
 // Retorno (punto 2): la vía de la lista fija no cambia, tampoco dentro
 // de funciones.
 #[test]

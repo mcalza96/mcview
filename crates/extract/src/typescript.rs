@@ -227,7 +227,6 @@ fn declared_name(node: Node, src: &str) -> Option<String> {
         .map(|n| text(n, src).to_owned())
 }
 
-/// `ts.py:_walk`: preorder, children left to right.
 /// T-RUST-19FF (retorno, punto 2): ¿el declarador es una constante de
 /// **módulo**? Su declaración directa cuelga del `program`, sola o bajo
 /// un `export_statement` de nivel superior. Dentro de una función (o de
@@ -252,8 +251,8 @@ fn es_constante_de_modulo(node: Node) -> bool {
 ///
 /// T-RUST-19FF (punto 2): además de la lista fija [`WRAP_FUNCTION`], una
 /// llamada a un **nombre simple** (el callee es un `identifier` pelado,
-/// sin punto) que recibe una función **escrita ahí mismo** como argumento
-/// directo vuelve función a la constante, sea cual sea el nombre de la
+/// sin punto) que recibe una función **escrita ahí mismo** como primer
+/// argumento vuelve función a la constante, sea cual sea el nombre de la
 /// envoltura (`export const camel = memoizar((s) => …)`). La regla de
 /// forma descarta las dos trampas corrientes:
 /// - un método de un valor (`const n = lista.map((x) => …)`): el callee
@@ -261,7 +260,10 @@ fn es_constante_de_modulo(node: Node) -> bool {
 ///   que el último segmento esté en la lista fija, como `React.memo`);
 /// - una función dentro de un objeto argumento
 ///   (`const srv = crear({ alIniciar: () => … })`): no es argumento
-///   directo de la llamada, así que tampoco cuenta.
+///   directo de la llamada, así que tampoco cuenta;
+/// - una función después de otro argumento
+///   (`const r = relations(tabla, (h) => …)`): configura un valor, no
+///   es lo envuelto — tampoco cuenta.
 ///
 /// Retorno T-RUST-19FF: la vía genérica vale **solo** para una constante
 /// de módulo (exportada o no) cuyo nombre es un identificador simple, no
@@ -290,7 +292,10 @@ fn is_functional(node: Node, src: &str) -> bool {
                 return false;
             };
             let hijos = children_of(args);
-            let funcion_directa = hijos.iter().any(|h| es_funcion_escrita(*h));
+            let funcion_primera = hijos
+                .iter()
+                .find(|h| h.is_named() && h.kind() != "comment")
+                .is_some_and(|h| es_funcion_escrita(*h));
             // Vía histórica: nombre de la lista fija (con punto vale el
             // último segmento) y cualquier argumento función o
             // identificador (`memo(G)`).
@@ -303,14 +308,14 @@ fn is_functional(node: Node, src: &str) -> bool {
                 return true;
             }
             // Vía T-RUST-19FF (retorno): nombre simple + función escrita
-            // ahí mismo como argumento directo, solo para una constante
+            // ahí mismo como primer argumento, solo para una constante
             // de módulo con identificador simple (nunca un patrón).
             let nombre_simple = node
                 .child_by_field_name("name")
                 .map(|n| n.kind() == "identifier")
                 .unwrap_or(false);
             f.kind() == "identifier"
-                && funcion_directa
+                && funcion_primera
                 && nombre_simple
                 && es_constante_de_modulo(node)
         }

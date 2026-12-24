@@ -314,6 +314,47 @@ pub(crate) fn is_aux(rel: &str, src_root: &str) -> bool {
     })
 }
 
+/// Archivos sueltos en la RAÍZ del proyecto que son configuración, no
+/// código que obligue a ampliar la raíz (T-RUST-19FD): `setup.py` ya
+/// cuenta como manifiesto en `reclamo_por_manifiesto` (no como fuente
+/// del proyecto) y `*.config.*` (`next.config.ts`, `vite.config.ts`…)
+/// es la convención con que las herramientas JS nombran su
+/// configuración. Solo en la raíz y solo esos dos patrones ya
+/// reconocidos: un `main.py` suelto que importa de `app/` cuenta como
+/// código igual que antes, y un `*.config.ts` bajo una carpeta cuenta
+/// como código medido si la raíz es `.`. El resto de lo que no cuenta
+/// ya lo dice [`is_aux`] (tests —`conftest.py` incluido—, ejemplos,
+/// auxiliares) y el detector de generados.
+pub(crate) fn es_config_raiz(rel: &str) -> bool {
+    !rel.contains('/') && (rel == "setup.py" || rel.contains(".config."))
+}
+
+/// Si `rel` es código que se mediría desde `.` y por tanto obliga a no
+/// estrechar la raíz a `cand` cuando vive fuera (T-RUST-19FD): todo lo
+/// que el recorrido ya trata aparte no cuenta —tests, ejemplos,
+/// herramientas (`scripts/` y demás AUX_DIRS, salvo `scripts/` bajo la
+/// propia candidata), generado (ruta, cabecera o `.gitattributes`, la
+/// misma regla de [`crate::init::common::Lector::fin`])— y la
+/// configuración suelta de la raíz ([`es_config_raiz`]). El código
+/// externo ni entra en las listas: el paseo lo aparta antes de contar.
+pub(crate) fn cuenta_para_raiz(
+    root: &Path,
+    rel: &str,
+    cand: &str,
+    attrs: &mcview_facts::generated::AttrRules,
+) -> bool {
+    if is_aux(rel, cand) || es_config_raiz(rel) {
+        return false;
+    }
+    !mcview_facts::generated::is_generated_with(
+        root,
+        rel,
+        attrs,
+        mcview_facts::generated::DEFAULT_GENERATED_DIRS,
+        mcview_facts::generated::DEFAULT_GENERATED_FILES,
+    )
+}
+
 pub(crate) fn join_rel(a: &str, b: &str) -> String {
     if b.starts_with('/') || a.is_empty() {
         b.to_string()

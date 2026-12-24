@@ -189,8 +189,11 @@ struct Project {
     index: Index,
 }
 
-fn build_project(cfg: FactsConfig) -> Result<Project, String> {
-    let index = Index::from_config(cfg.clone())?;
+fn build_project(cfg: FactsConfig, cfg_path: &str) -> Result<Project, String> {
+    // T-RUST-19FD: con la ruta del toml el índice sabe cuál es la raíz
+    // del proyecto frente a `project.root`, y el error de `--orient`
+    // por MCP puede decir que un archivo existe fuera de ella.
+    let index = Index::from_config_at(cfg.clone(), Path::new(cfg_path))?;
     Ok(Project {
         fresh_cfg: cfg,
         index,
@@ -284,7 +287,7 @@ impl Server {
             _ => false,
         };
         if !hit {
-            let project = build_project(cfg).map_err(CallErr::Fail)?;
+            let project = build_project(cfg, cfg_path).map_err(CallErr::Fail)?;
             self.cache.insert(cfg_path.to_owned(), (stamp, project));
         }
         Ok(&mut self.cache.get_mut(cfg_path).expect("just inserted").1)
@@ -603,15 +606,33 @@ fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
                 ("error", Value::String(error)),
                 ("caveat", Value::String(CAVEAT_IMPACT.to_owned())),
             ])),
-            Ok(impacts) => Ok(obj(vec![
-                ("target", Value::String(target)),
-                ("kind", Value::String("symbol".to_owned())),
-                (
-                    "impact",
-                    serde_json::to_value(&impacts).unwrap_or(Value::Null),
-                ),
-                ("caveat", Value::String(CAVEAT_IMPACT.to_owned())),
-            ])),
+            Ok(impacts) => {
+                // T-RUST-19FB (since 0.7.0): in the MCP the
+                // non-product side is summarized — `other_total`
+                // plus the `other_files` routes, no row per file
+                // (the view already carries `other_files`). Text
+                // and CLI JSON keep the full rows. The measured
+                // `scope` block travels once, here at the top.
+                let mut impact_v =
+                    serde_json::to_value(&impacts).unwrap_or(Value::Null);
+                if let Some(arr) = impact_v.as_array_mut() {
+                    for imp in arr {
+                        if let Some(o) = imp.as_object_mut() {
+                            o.remove("other");
+                        }
+                    }
+                }
+                let scope =
+                    serde_json::to_value(server.index.impact_scope())
+                        .unwrap_or(Value::Null);
+                Ok(obj(vec![
+                    ("target", Value::String(target)),
+                    ("kind", Value::String("symbol".to_owned())),
+                    ("impact", impact_v),
+                    ("scope", scope),
+                    ("caveat", Value::String(CAVEAT_IMPACT.to_owned())),
+                ]))
+            }
         };
     }
     let brief = match server.index.orient_with(&target, want("twins")) {
@@ -1192,6 +1213,120 @@ fn call(srv: &mut Server, name_v: &Value, args_v: &Value) -> Result<Value, CallE
 
 // ------------------------------------------------------------------------- serve
 
+fn compact_json(v: &Value) -> String {
+    serde_json::to_string(v).unwrap_or_default()
+}
+
+/// One `impact` symbol rendered for the MCP text (T-RUST-19FB,
+/// since 0.7.0): the header fields, then `product_files`, then one
+/// compact `product` row per line with no indent inside the row;
+/// `other_files` already summarized the non-product side in
+/// `tool_orient`. Any remaining field (the capped warnings) is one
+/// compact line. Entries keep this fixed order regardless of the
+/// map order.
+fn impact_symbol_text(imp: &Value) -> String {
+    let Some(o) = imp.as_object() else {
+        return compact_json(imp);
+    };
+    let files_of = |key: &str| -> Value {
+        o.get(key).cloned().unwrap_or_else(|| Value::Array(Vec::new()))
+    };
+    let mut handled: Vec<&str> = vec![
+        "symbol",
+        "file",
+        "line",
+        "end_line",
+        "state",
+        "product_total",
+        "product_files",
+        "product",
+        "other_total",
+        "other_files",
+        "other",
+    ];
+    let mut entries: Vec<String> = Vec::new();
+    for key in [
+        "symbol",
+        "file",
+        "line",
+        "end_line",
+        "state",
+        "product_total",
+    ] {
+        if let Some(v) = o.get(key) {
+            entries.push(format!("\"{key}\": {}", compact_json(v)));
+        }
+    }
+    entries.push(format!(
+        "\"product_files\": {}",
+        compact_json(&files_of("product_files"))
+    ));
+    let product = o
+        .get("product")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if product.is_empty() {
+        entries.push("\"product\": []".to_owned());
+    } else {
+        let rows: Vec<String> = product
+            .iter()
+            .map(|r| format!("        {}", compact_json(r)))
+            .collect();
+        entries.push(format!("\"product\": [\n{}\n      ]", rows.join(",\n")));
+    }
+    if let Some(v) = o.get("other_total") {
+        entries.push(format!("\"other_total\": {}", compact_json(v)));
+    }
+    entries.push(format!(
+        "\"other_files\": {}",
+        compact_json(&files_of("other_files"))
+    ));
+    for (k, v) in o {
+        if !handled.contains(&k.as_str()) {
+            entries.push(format!("{}: {}", compact_json(&Value::String(k.clone())), compact_json(v)));
+            handled.push(k.as_str());
+        }
+    }
+    format!("    {{\n      {}\n    }}", entries.join(",\n      "))
+}
+
+/// The MCP `impact: true` answer as text (T-RUST-19FB, since
+/// 0.7.0): still ONE valid JSON document — `json_for_display`
+/// first, so repo names and paths get the same visible escaping
+/// as everywhere else — but each `product` row on its own line
+/// with no indent inside it, instead of the pretty printer's
+/// field-per-line. Only this answer changes; every other tool
+/// keeps `to_string_pretty`. Recognized by the `scope` block
+/// `tool_orient` adds to a successful impact answer.
+fn impact_text(payload: &Value) -> Option<String> {
+    let displayed = json_for_display(payload.clone());
+    let obj = displayed.as_object()?;
+    let impacts = obj.get("impact")?.as_array()?;
+    if !obj.contains_key("scope") {
+        return None;
+    }
+    let mut entries: Vec<String> = Vec::new();
+    for (k, v) in obj {
+        if k == "impact" {
+            if impacts.is_empty() {
+                entries.push("\"impact\": []".to_owned());
+            } else {
+                let syms: Vec<String> =
+                    impacts.iter().map(impact_symbol_text).collect();
+                entries.push(format!("\"impact\": [\n{}\n  ]", syms.join(",\n")));
+            }
+        } else {
+            entries.push(format!(
+                "{}: {}",
+                compact_json(&Value::String(k.clone())),
+                compact_json(v)
+            ));
+        }
+    }
+    Some(format!("{{\n  {}\n}}", entries.join(",\n  ")))
+}
+
 fn text_result(payload: &Value) -> Value {
     obj(vec![(
         "content",
@@ -1201,9 +1336,13 @@ fn text_result(payload: &Value) -> Value {
                 "text",
                 // T-SEG-01: lo que lee el agente por MCP lleva la misma
                 // regla que el `--json` de la CLI (ver `json_for_display`).
+                // T-RUST-19FB: the impact answer is the one exception
+                // to the pretty printer (see `impact_text`).
                 Value::String(
-                    serde_json::to_string_pretty(&json_for_display(payload.clone()))
-                        .unwrap_or_default(),
+                    impact_text(payload).unwrap_or_else(|| {
+                        serde_json::to_string_pretty(&json_for_display(payload.clone()))
+                            .unwrap_or_default()
+                    }),
                 ),
             ),
         ])]),

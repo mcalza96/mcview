@@ -15,7 +15,7 @@ pub(crate) mod rust;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use mcview_views::signals::{es_archivo_de_test, DIRS_TEST};
-use self::common::{Findings, has_real_root, under_src_root, walk, entry_file, detect_external, under_external, WalkDir, Lector, EXAMPLE_DIRS, AUX_DIRS, SRC_DIRS};
+use self::common::{Findings, has_real_root, under_src_root, walk, entry_file, detect_external, under_external, cuenta_para_raiz, WalkDir, Lector, EXAMPLE_DIRS, AUX_DIRS, SRC_DIRS};
 use self::python::{detect_py};
 use self::go::{detect_go};
 use self::js::{detect_ts, js_framework_convention_dirs, js_nested_framework_package};
@@ -217,6 +217,16 @@ pub fn detect(
         .collect();
     let files: &[String] = if !py.is_empty() { &py } else { &ts };
     let candidatas = if declarada.is_none() { SRC_DIRS } else { &[] };
+    // T-RUST-19FD (since 0.7.0): una candidata solo es la raíz cuando
+    // TODO el código contable que se mediría desde `.` vive adentro
+    // (`cuenta_para_raiz`: sin tests, ejemplos, herramientas, generado,
+    // externo —ya apartado del paseo— ni configuración suelta de la
+    // raíz). Con código contable afuera la raíz queda `.` y la nota lo
+    // dice con los conteos y un ejemplo: adentro/afuera era invisible
+    // y el afuera salía `did not resolve` sin decir que existía. El
+    // mínimo de 3 adentro se conserva: sin él, dos archivos en `src/`
+    // estrechaban una raíz que el umbral viejo nunca estrechaba.
+    let attrs_raiz = mcview_facts::generated::load_gitattributes(root);
     for cand in candidatas {
         let d = root.join(cand);
         if !d.is_dir() {
@@ -231,13 +241,33 @@ pub fn detect(
             ));
             continue;
         }
-        if (inside as f64) >= (files.len() as f64 * 0.5).max(3.0) {
+        let mut dentro = 0usize;
+        let mut fuera: Vec<&String> = Vec::new();
+        for f in files {
+            if !cuenta_para_raiz(root, f, cand, &attrs_raiz) {
+                continue;
+            }
+            if f.starts_with(&pref) {
+                dentro += 1;
+            } else {
+                fuera.push(f);
+            }
+        }
+        if dentro >= 3 && fuera.is_empty() {
             out.src_root = cand.to_string();
             out.notes.push(format!(
                 "`{cand}/` holds {inside} of {} source files",
                 files.len()
             ));
             break;
+        }
+        if dentro >= 3 && !fuera.is_empty() {
+            out.notes.push(format!(
+                "`{cand}/` holds {dentro} of {} source files; {} would be left outside the root (e.g. `{}`), so the root stays `.`",
+                dentro + fuera.len(),
+                fuera.len(),
+                display(fuera[0].as_str())
+            ));
         }
     }
     // T-RUST-19AB: proyecto anidado único con framework (p. ej. el `apps/web`
@@ -770,6 +800,15 @@ pub fn run(json: bool, force: bool) -> i32 {
                 findings.test_files.len()
             );
         }
+    }
+    // T-RUST-19FD: la nota de la raíz que no se estrechó sale también en
+    // el resumen, con la misma redacción que lleva el toml.
+    for n in findings
+        .notes
+        .iter()
+        .filter(|n| n.contains("would be left outside the root"))
+    {
+        println!("  {}", display(n));
     }
     if solo_raices_sin_producto(&findings) {
         println!("\n  ⚠ only test roots were found: no product root is declared, so the census");

@@ -204,7 +204,9 @@ pub(crate) fn sin_bloque(texto: &str) -> Result<Option<String>, String> {
     // Con dos blancas seguidas de una línea con contenido, la primera
     // era el salto que cerraba esa línea (el archivo no terminaba en
     // salto): también se va, para restaurar el original tal cual.
+    // Si hay texto debajo del bloque, ese salto ahora separa dos líneas.
     let recortar = blancas == 2
+        && e + 1 == trozos.len()
         && inicio_blancas > 0
         && !trozos[inicio_blancas - 1].trim().is_empty();
     let mut out = String::new();
@@ -457,5 +459,15 @@ mod tests {
         let plan = plan_agents_md(Some(&proyecto));
         assert!(matches!(plan.estado, EstadoAgentsMd::Malo(_)), "{plan:?}");
         assert_eq!(std::fs::read_to_string(&destino_fuera).unwrap(), "hola\n");
+    }
+
+    #[test]
+    fn quitar_no_pega_lo_que_se_escribio_debajo_del_bloque() {
+        // `x` sin salto final: `setup` cerró esa línea; si después se
+        // escribió debajo, ese salto ya separa dos líneas y se queda.
+        let (puesto, _) = con_bloque("x").unwrap();
+        let editado = format!("{puesto}y\n");
+        assert_eq!(sin_bloque(&editado).unwrap().as_deref(), Some("x\ny\n"));
+        assert_eq!(sin_bloque(&puesto).unwrap().as_deref(), Some("x"));
     }
 }

@@ -16,6 +16,14 @@ When you upgrade:
 
 ### Added
 
+- `--status NO_DIRECT_USE` and `mcview_status` with `level:
+  "NO_DIRECT_USE"` (since 0.7.0): a query, not a liveness level, listing
+  product functions and methods with no firm direct use from product
+  code — `unused` (`nobody`, or `tests only (N)`) first, then `check`
+  with the reason (ambiguous uses, re-exported only, public API, or the
+  name appearing in another non-test text file). Use it for "what does
+  the product not call?"; `DEAD_CANDIDATE` still answers "what is
+  unreachable from every root?".
 - TypeScript/JavaScript (since 0.7.0): when the measured root is a
   subfolder (`root = "src"`), the `tsconfig.json`/`jsconfig.json` and
   `package.json` above it — up to the folder holding `mcview.toml`,

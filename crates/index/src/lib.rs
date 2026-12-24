@@ -1184,6 +1184,37 @@ impl Index {
         mcview_views::orient::impact(&d.views, &self.pcfg, &d.views.levels, &is_test, target)
     }
 
+    /// The measured scope of an impact answer (T-RUST-19FB, since
+    /// 0.7.0): the indexed root, files indexed per language (from
+    /// the already-collected relpaths, never a new disk walk), and
+    /// whether a test area is declared (`[areas] test`, non-empty).
+    /// Without the declaration the note says tests may appear as
+    /// product.
+    pub fn impact_scope(&self) -> mcview_views::orient::ImpactScope {
+        let mut files_by_language: BTreeMap<String, usize> = BTreeMap::new();
+        for rel in self.file_hashes.keys() {
+            if let Some(entry) = mcview_extract::entry_for_path(rel) {
+                *files_by_language.entry(entry.id.to_owned()).or_default() += 1;
+            }
+        }
+        let tests_declared = self
+            .cfg
+            .areas
+            .get("test")
+            .is_some_and(|v| !v.is_empty())
+            || self.pcfg.areas.get("test").is_some_and(|v| !v.is_empty());
+        mcview_views::orient::ImpactScope {
+            root: self.cfg.root.to_string_lossy().replace('\\', "/"),
+            files_by_language,
+            tests_declared,
+            note: if tests_declared {
+                String::new()
+            } else {
+                "no test area declared: tests may appear as product".to_owned()
+            },
+        }
+    }
+
     /// The seams whose literal is exactly `target`, or one of the targets of
     /// the surface it names. Exactly: a misspelled symbol that happens to be
     /// a piece of some route must stay unresolved.

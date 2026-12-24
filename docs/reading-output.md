@@ -103,7 +103,14 @@ toward the target, `via` when there is one, and the distance. Product files come
 first; tests and other non-product files go apart with their own total, and the
 chain does not continue through a test. The list is complete — no cap, no trimming
 — in text, in `--json` under `impact`, and through `mcview_orient` with
-`impact: true`. A module-level use adds its file and ends that branch. What the
+`impact: true`. Right after the symbol header comes `product_files` (since 0.7.0):
+every reached product file, paths only, sorted — then the detail rows. In the MCP
+the answer is one compact row per line, and the non-product side is summarized as
+its total plus the `other_files` routes, with no row per file; text and `--json`
+keep every `other` row. Every impact answer also opens with one `scope` block
+(since 0.7.0): the measured root, how many files were indexed per language, and
+whether the project declares its tests in `[areas]` — if it does not, the block
+says tests may appear as product. A module-level use adds its file and ends that branch. What the
 chain cannot assure comes last, only when there is something to say, and only about
 files the list does not already hold: ambiguous uses found on the way (never followed)
 and files where a branch ended at a module-level use while other files import that

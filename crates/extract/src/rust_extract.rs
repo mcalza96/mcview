@@ -5892,6 +5892,8 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         deferred_receivers,
         fn_returns,
         type_aliases,
+        const_tables: Vec::new(),
+        const_uses: Vec::new(),
     })
 }
 

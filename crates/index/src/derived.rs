@@ -251,6 +251,29 @@ pub(crate) fn to_views_graph(g: mcview_graph::Graph) -> ViewsGraph {
             .into_iter()
             .map(|(k, v)| (k, set_to_sorted(v)))
             .collect(),
+        // T-RUST-19EY: los usos indirectos y las líneas de miembro se
+        // acarrean tal cual (ya vienen ordenados y sin duplicados del
+        // grafo); la ficha los consume sin tocar conteos.
+        via_uses: g
+            .via_uses
+            .into_iter()
+            .map(|(k, filas)| {
+                (
+                    k,
+                    filas
+                        .into_iter()
+                        .map(|f| mcview_views::graph::ViaUse {
+                            origin: f.origin,
+                            symbol: f.symbol,
+                            file: f.file,
+                            line: f.line,
+                            via: f.via,
+                        })
+                        .collect(),
+                )
+            })
+            .collect(),
+        const_member_lines: g.const_member_lines,
         roots: g.roots.into_iter().collect(),
         product_roots: g.product_roots.into_iter().collect(),
         reasons: g.reasons,

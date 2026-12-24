@@ -16,6 +16,15 @@ When you upgrade:
 
 ### Added
 
+- `--orient <file>::<symbol>` now lists who reaches a function through a
+  module-level `const` table (`export const TABLE = { run: compute }` and
+  whoever uses `TABLE`): those rows carry `via` (since 0.7.0) with the
+  constant's name as written by the user — chains of constants included —
+  and the text prints `(via TABLE)`. The module reference from the file
+  that defines the table now carries the real line where the function is
+  named. This is brief information only: no new edges, so states, mass
+  and `firm_users` do not change; whoever uses a table counts as using
+  every function named in its value.
 - `--orient <file>::<symbol>` (since 0.7.0) now starts with the symbol
   itself: its file and line, its liveness state and who uses it — firm
   uses first (same-file ones apart), ambiguous ones counted apart, the

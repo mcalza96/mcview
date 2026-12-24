@@ -187,6 +187,26 @@ fn a_views_graph() -> Graph {
             .into_iter()
             .map(|(k, v)| (k, set_to_vec(&v)))
             .collect(),
+        via_uses: g
+            .via_uses
+            .iter()
+            .map(|(k, filas)| {
+                (
+                    k.clone(),
+                    filas
+                        .iter()
+                        .map(|f| mcview_views::graph::ViaUse {
+                            origin: f.origin.clone(),
+                            symbol: f.symbol.clone(),
+                            file: f.file.clone(),
+                            line: f.line,
+                            via: f.via.clone(),
+                        })
+                        .collect(),
+                )
+            })
+            .collect(),
+        const_member_lines: g.const_member_lines.clone(),
         pagerank: Vec::new(),
     }
 }

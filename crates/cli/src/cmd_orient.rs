@@ -41,10 +41,16 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
                 display(&u.symbol)
             };
             let marca = if u.product { "[product]" } else { "[test]" };
-            if u.line > 0 {
-                format!("← {quien}  {}:{} {marca}", display(&u.file), u.line)
+            // T-RUST-19EY: uso indirecto por constante, en la misma fila.
+            let via = if u.via.is_empty() {
+                String::new()
             } else {
-                format!("← {quien}  {} {marca}", display(&u.file))
+                format!(" (via {})", display(&u.via))
+            };
+            if u.line > 0 {
+                format!("← {quien}  {}:{} {marca}{via}", display(&u.file), u.line)
+            } else {
+                format!("← {quien}  {} {marca}{via}", display(&u.file))
             }
         }
         for st in &r.symbol_targets {

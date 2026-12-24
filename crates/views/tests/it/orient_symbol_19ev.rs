@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use mcview_views::graph::{Graph, Symbol, Weight};
+use mcview_views::graph::{Graph, Symbol, ViaUse, Weight};
 use mcview_views::orient::{orient, DEFAULT_TOP};
 use mcview_views::ProjectConfig;
 
@@ -304,4 +304,124 @@ fn an_import_is_not_listed_next_to_the_call_it_serves() {
     assert_eq!(archivos(st, "uses"), ["calls.rs", "only_imports.rs"]);
     assert_eq!(st["firm_users"], 2);
     assert_eq!(v["firm_users"], 2);
+}
+
+/// T-RUST-19EY: indirect uses through a module-level constant ride in
+/// `uses` with their `via`, the module reference carries the real
+/// naming line, and neither moves `firm_users` (direct evidence only).
+#[test]
+fn los_usos_via_numeran_en_la_lista_pero_no_en_firm_users() {
+    let usada = "objetivo.rs:1:usada";
+    let prod = "prod.rs:1:uno";
+    let va = "via.rs:1:va";
+    let g = Graph {
+        symbols: vec![
+            simbolo(usada, "objetivo.rs", "usada", 1, 3),
+            simbolo(prod, "prod.rs", "uno", 1, 4),
+            simbolo(va, "via.rs", "va", 1, 4),
+        ],
+        strong_edges: BTreeMap::from([(prod.to_owned(), vec![usada.to_owned()])]),
+        strong_module_refs: BTreeMap::from([("modulo.rs".to_owned(), vec![usada.to_owned()])]),
+        call_order: BTreeMap::from([(prod.to_owned(), vec![(3, usada.to_owned())])]),
+        weights: vec![arista(prod, usada), arista("modulo.rs", usada)],
+        via_uses: BTreeMap::from([(
+            usada.to_owned(),
+            vec![ViaUse {
+                origin: va.to_owned(),
+                symbol: "va".to_owned(),
+                file: "via.rs".to_owned(),
+                line: 3,
+                via: "TABLE".to_owned(),
+            }],
+        )]),
+        const_member_lines: BTreeMap::from([(
+            "modulo.rs".to_owned(),
+            BTreeMap::from([(usada.to_owned(), 7u32)]),
+        )]),
+        ..Default::default()
+    };
+    let v = brief(&g, &BTreeMap::new(), "usada");
+    let t = &v["symbol_targets"][0];
+    let usos = t["uses"].as_array().unwrap();
+    let via = usos
+        .iter()
+        .find(|u| u["via"] == "TABLE")
+        .unwrap_or_else(|| panic!("fila via en {t}"));
+    assert_eq!(via["symbol"], "va");
+    assert_eq!(via["file"], "via.rs");
+    assert_eq!(via["line"], 3);
+    assert!(via.get("module_ref").is_none(), "uso directo: sin clave module_ref: {via}");
+    let modulo = usos
+        .iter()
+        .find(|u| u["module_ref"] == true)
+        .unwrap_or_else(|| panic!("fila de módulo en {t}"));
+    assert_eq!(modulo["file"], "modulo.rs");
+    assert_eq!(modulo["line"], 7, "la línea real donde la tabla la nombra");
+    // Direct evidence only: prod.rs y modulo.rs; via.rs no suma.
+    assert_eq!(t["firm_users"], 2, "{t}");
+    assert_eq!(v["firm_users"], 2, "{v}");
+    assert_eq!(t["firm_users_production"], 2, "{t}");
+}
+
+/// T-RUST-19EY trap: whoever already uses the symbol directly on the
+/// same line is not repeated through the constant.
+#[test]
+fn via_en_la_misma_linea_que_el_directo_no_se_repite() {
+    let usada = "objetivo.rs:1:usada";
+    let uno = "uno.rs:1:uno";
+    let g = Graph {
+        symbols: vec![
+            simbolo(usada, "objetivo.rs", "usada", 1, 3),
+            simbolo(uno, "uno.rs", "uno", 1, 4),
+        ],
+        strong_edges: BTreeMap::from([(uno.to_owned(), vec![usada.to_owned()])]),
+        call_order: BTreeMap::from([(uno.to_owned(), vec![(3, usada.to_owned())])]),
+        weights: vec![arista(uno, usada)],
+        via_uses: BTreeMap::from([(
+            usada.to_owned(),
+            vec![ViaUse {
+                origin: uno.to_owned(),
+                symbol: "uno".to_owned(),
+                file: "uno.rs".to_owned(),
+                line: 3,
+                via: "TABLE".to_owned(),
+            }],
+        )]),
+        ..Default::default()
+    };
+    let v = brief(&g, &BTreeMap::new(), "usada");
+    let t = &v["symbol_targets"][0];
+    let usos = t["uses"].as_array().unwrap();
+    assert_eq!(usos.len(), 1, "{t}");
+    assert_eq!(usos[0].get("via"), None, "sin fila via repetida: {t}");
+    assert_eq!(t["firm_users"], 1);
+}
+
+/// T-RUST-19EY: a module-level use through a constant is a module
+/// reference carrying its `via`.
+#[test]
+fn via_de_modulo_sale_como_ref_con_su_via() {
+    let usada = "objetivo.rs:1:usada";
+    let g = Graph {
+        symbols: vec![simbolo(usada, "objetivo.rs", "usada", 1, 3)],
+        via_uses: BTreeMap::from([(
+            usada.to_owned(),
+            vec![ViaUse {
+                origin: String::new(),
+                symbol: String::new(),
+                file: "solo.ts".to_owned(),
+                line: 9,
+                via: "TABLA".to_owned(),
+            }],
+        )]),
+        ..Default::default()
+    };
+    let v = brief(&g, &BTreeMap::new(), "usada");
+    let t = &v["symbol_targets"][0];
+    let usos = t["uses"].as_array().unwrap();
+    assert_eq!(usos.len(), 1, "{t}");
+    assert_eq!(usos[0]["via"], "TABLA");
+    assert_eq!(usos[0]["module_ref"], true);
+    assert_eq!(usos[0]["line"], 9);
+    assert_eq!(t["firm_users"], 0, "la fila via no suma: {t}");
 }

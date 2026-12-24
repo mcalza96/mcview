@@ -140,6 +140,53 @@ pub struct ImportBinding {
     pub spec: String,
 }
 
+/// One name a module-level `const` table's value names (T-RUST-19EY):
+/// `name` as written in the defining file, at `line`. `spec` is the raw
+/// specifier when the name was written through a namespace import
+/// (`ns.compute` / `ns["compute"]` in the defining file), empty for a bare
+/// or shorthand name. The graph resolves the name (local, imported or
+/// through the namespace spec) to the symbol it actually names.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConstMember {
+    pub name: String,
+    pub line: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub spec: String,
+}
+
+/// A module-level `const` that is not a function (T-RUST-19EY): a registry
+/// object/array/Map/call whose value names other functions. The constant
+/// is NOT a symbol; this row only lets the symbol brief say who reaches a
+/// named function through it. `exports` lists the names this same
+/// declaration is exported under locally (`export const TABLE`,
+/// `export { TABLE }`, `export { TABLE as T }`): the graph follows an
+/// import of any of them back to this declaration. Empty on every other
+/// row; skipped when empty so goldens without tables read as before.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConstTable {
+    pub name: String,
+    pub line: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<ConstMember>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exports: Vec<String>,
+}
+
+/// One execution-position use of a plausible constant name (T-RUST-19EY):
+/// a bare/shorthand identifier naming a local module-level `const` table
+/// or an imported binding, or a namespace access (`t.TABLE`). `name` is
+/// as written by the user (the property name for a namespace access);
+/// `spec` carries the namespace import's raw specifier then, empty
+/// otherwise. Type-only uses, imports and shadowed locals never land
+/// here. Walk order; empty on every other row.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConstUse {
+    pub line: u32,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub spec: String,
+}
+
 /// One static re-export (T-RUST-19C retorno 1): lo que este archivo
 /// reexporta de otro — `export { orig as exp } from "spec"` →
 /// (`exp`, `orig`, `spec`); `export * from "spec"` → (`*`, `*`, `spec`);
@@ -537,6 +584,16 @@ pub struct FileFacts {
     /// para que los dorados sin la clave lean como antes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub type_aliases: Vec<TypeAlias>,
+    /// Module-level non-function `const` tables of this TypeScript file
+    /// (T-RUST-19EY), in walk order. Vacío en las demás filas; se omite
+    /// cuando está vacío para que los dorados sin la clave lean como antes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub const_tables: Vec<ConstTable>,
+    /// Execution-position uses of plausible constant names in this
+    /// TypeScript file (T-RUST-19EY), in walk order. Vacío en las demás
+    /// filas; se omite cuando está vacío.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub const_uses: Vec<ConstUse>,
 }
 
 #[cfg(test)]

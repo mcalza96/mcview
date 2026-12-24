@@ -349,6 +349,34 @@ pub fn build(projects: &BTreeMap<String, ProjectInput>) -> Weave {
         for (k, v) in &g.locales {
             graph.locales.insert(format!("{pre}{k}"), v.clone());
         }
+        // T-RUST-19EY: los usos indirectos y las líneas de miembro
+        // viajan prefijados como el resto del grafo.
+        for (target, filas) in &g.via_uses {
+            graph
+                .via_uses
+                .entry(format!("{pre}{target}"))
+                .or_default()
+                .extend(filas.iter().map(|f| crate::ViaUse {
+                    origin: if f.origin.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{pre}{}", f.origin)
+                    },
+                    symbol: f.symbol.clone(),
+                    file: format!("{pre}{}", f.file),
+                    line: f.line,
+                    via: f.via.clone(),
+                }));
+        }
+        for (f, ds) in &g.const_member_lines {
+            let entrada = graph
+                .const_member_lines
+                .entry(format!("{pre}{f}"))
+                .or_default();
+            for (target, linea) in ds {
+                entrada.insert(format!("{pre}{target}"), *linea);
+            }
+        }
         for (lvl, ids) in g.levels() {
             levels
                 .entry(lvl)

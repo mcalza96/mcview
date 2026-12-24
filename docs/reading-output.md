@@ -88,6 +88,13 @@ first, same-file ones apart, ambiguous ones counted apart, with the full lists u
 Everything after that block still describes the file, and the brief says so; a name
 shared by several symbols gets one such block per symbol, never mixed.
 
+Functions are often stored in a module-level constant — a registry object, a list, a
+`Map` — and called from there, so the brief also lists who uses such a constant: those
+rows carry a `via` field with the constant's name (since 0.7.0) and print as
+`(via TABLE)` in text. This is brief information only: a `via` use is not an edge, so
+states, mass and `firm_users` do not move. Whoever uses the table counts as using every
+function named in its value; which entry actually runs is not worked out.
+
 And when the question is a JOURNEY rather than a map, `--walkthrough <spec.toml>` draws it: lanes
 per process, stages in order, and the cuts as **bands** rather than arrows. It does not infer the
 journey — it receives it, because the useful unit is a STAGE and a stage is a grouping a person

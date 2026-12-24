@@ -117,7 +117,8 @@ fn hex(bytes: &[u8]) -> String {
 const PACK_MAGIC: &[u8; 8] = b"MCVPACK1";
 
 /// Magic + version of one stored facts value (T-OPT-08; bumped by
-/// T-OPT-16): `MCF3`, then the canonical hash (32 bytes), a chunk count and
+/// T-OPT-16; `MCF4` by T-RUST-19EY, whose per-file cost tables an
+/// `MCF3` value cannot carry): `MCF4`, then the canonical hash (32 bytes), a chunk count and
 /// one deflated chunk per top-level field. A reader asks for the fields it
 /// needs and inflates only those: the saved facts are dominated by one
 /// field (`ref_sites` is ~86 % of a real repo), so decoding everything to
@@ -126,7 +127,7 @@ const PACK_MAGIC: &[u8; 8] = b"MCVPACK1";
 /// whose hash was computed over a deflated copy of the text — is never
 /// served as if it were `MCF3`: it is a miss and gets re-extracted, exactly
 /// like an `MCF1` value.
-const FACTS_MAGIC: &[u8; 4] = b"MCF3";
+const FACTS_MAGIC: &[u8; 4] = b"MCF4";
 
 /// Domain-separating prefix of the canonical hash ([`facts_hash`]): the
 /// hash of a file's facts is sha256(prefix + compact JSON text), computed

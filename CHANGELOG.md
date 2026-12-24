@@ -21,6 +21,13 @@ When you upgrade:
   orientation-before-writing guidance Claude Code gets at `SessionStart`.
   On an opencode without the `context` hook the plugin adds no guide and
   keeps working as before.
+- `mcview setup --agents-md` (since 0.7.0) adds a short block for mcview
+  between markers (`<!-- mcview:start -->` / `<!-- mcview:end -->`) to the
+  project's `AGENTS.md`, creating it if needed, so an agent that never
+  opens the skill still orients with mcview before anything else; the plan shows the
+  file and the full block before applying. Without the option, `AGENTS.md`
+  is not touched. `mcview setup --remove` removes the block again (and
+  deletes `AGENTS.md` if it only held the block).
 
 ### Changed
 

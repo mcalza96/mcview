@@ -39,6 +39,16 @@ When you upgrade:
   the project. This covers named, renamed, default and namespace
   imports, `require` and re-exports; in every other case resolution is
   exactly as before.
+- The `--impact` answer now fits whole and says what code it covers (since
+  0.7.0): the MCP form is still one JSON document, but each product row is one
+  compact line with no indent inside it, `product_files` (every reached product
+  file, paths only, sorted) comes right after the symbol header, and the
+  non-product side is summarized as its total plus the `other_files` routes —
+  text and `--json` keep every row. Every impact answer (text, `--json`, MCP)
+  carries one `scope` block: the measured root, how many files were indexed
+  per language, and whether the project declares its tests in `[areas]`; when
+  it does not, the block says tests may appear as product. No file reached,
+  state or mass changes.
 - `--orient <file>::<symbol> --impact` (since 0.7.0) now answers what breaks if
   that function changes: every file that reaches it directly or indirectly,
   following exactly the firm uses `--orient` lists (module-level constants

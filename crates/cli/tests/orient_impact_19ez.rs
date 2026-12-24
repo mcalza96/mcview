@@ -131,7 +131,7 @@ fn el_impacto_ts_cuadra_con_el_calculo_ingenuo_paso_a_paso() {
         .keys()
         .map(|k| k.as_str())
         .collect();
-    assert_eq!(keys, ["impact", "kind", "target"].into_iter().collect::<BTreeSet<_>>(), "{v}");
+    assert_eq!(keys, ["impact", "kind", "scope", "target"].into_iter().collect::<BTreeSet<_>>(), "{v}");
     assert_eq!(archivos_impacto(&v), ingenuo(&dir.0, target), "{v}");
     let imp = &v["impact"][0];
     assert_eq!(imp["symbol"], "precioFinal", "{imp}");
@@ -168,7 +168,14 @@ fn el_impacto_ts_cuadra_con_el_calculo_ingenuo_paso_a_paso() {
         "mcview_orient",
         json!({"target": target, "impact": true}),
     );
-    assert_eq!(p["impact"], v["impact"], "MCP vs CLI: {p} vs {v}");
+    // T-RUST-19FB: the MCP summarizes `other` (total + routes, no
+    // rows); the product rows and file lists are the same chain.
+    assert_eq!(p["impact"][0]["product"], v["impact"][0]["product"], "MCP vs CLI product: {p} vs {v}");
+    assert_eq!(p["impact"][0]["product_files"], v["impact"][0]["product_files"], "MCP vs CLI product_files: {p} vs {v}");
+    assert_eq!(p["impact"][0]["other_files"], v["impact"][0]["other_files"], "MCP vs CLI other_files: {p} vs {v}");
+    assert_eq!(p["impact"][0]["other_total"], v["impact"][0]["other_total"], "MCP vs CLI other_total: {p} vs {v}");
+    assert!(p["impact"][0].get("other").is_none(), "MCP summarizes other: {p}");
+    assert_eq!(p["scope"], v["scope"], "MCP vs CLI scope: {p} vs {v}");
     assert_eq!(p["kind"], "symbol", "{p}");
     assert!(p.get("mass_pct").is_none(), "solo la cadena: {p}");
     assert!(p["caveat"].as_str().is_some_and(|c| c.contains("firm")), "{p}");

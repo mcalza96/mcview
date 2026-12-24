@@ -52,6 +52,28 @@ pub fn json(dir: &Path, args: &[&str]) -> Value {
         .unwrap_or_else(|_| panic!("{args:?}: {}", String::from_utf8_lossy(&out.stdout)))
 }
 
+/// The raw `text` of an MCP tool answer, served from `dir` (the
+/// MCP text before any JSON parsing, for line/byte measures).
+pub fn mcp_text(dir: &Path, tool: &str, args: Value) -> String {
+    let mut child = Command::new(bin())
+        .arg("--mcp")
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let req = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": tool, "arguments": args}});
+    writeln!(child.stdin.take().unwrap(), "{req}").unwrap();
+    let out = child.wait_with_output().unwrap();
+    let r: Value = serde_json::from_slice(&out.stdout).unwrap();
+    r["result"]["content"][0]["text"]
+        .as_str()
+        .expect("MCP text")
+        .to_owned()
+}
+
 /// La respuesta de una herramienta del MCP, servido desde `dir`.
 pub fn mcp(dir: &Path, tool: &str, args: Value) -> Value {
     let mut child = Command::new(bin())

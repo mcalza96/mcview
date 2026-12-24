@@ -1760,6 +1760,21 @@ pub struct ImpactDoubts {
     pub files: Vec<ImpactDoubt>,
 }
 
+/// What the impact answer was measured over (T-RUST-19FB, since
+/// 0.7.0): the indexed root, how many files were indexed per
+/// language, and whether the project declares which files are its
+/// tests (`[areas] test`). Without that declaration, `note` says
+/// tests may appear as product. One block per answer, never per
+/// symbol.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImpactScope {
+    pub root: String,
+    pub files_by_language: BTreeMap<String, usize>,
+    pub tests_declared: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
 /// The impact chain of ONE symbol (T-RUST-19EZ, since 0.7.0): every
 /// file that reaches it directly or indirectly, product first and
 /// the rest apart with its own total, plus what the chain could not
@@ -1776,6 +1791,16 @@ pub struct SymbolImpact {
     pub state: String,
     pub product_total: usize,
     pub other_total: usize,
+    /// Reached product files, sorted, no repeats (T-RUST-19FB,
+    /// since 0.7.0): the `product` rows' files, up front.
+    #[serde(default)]
+    pub product_files: Vec<String>,
+    /// Reached non-product files, sorted, no repeats (T-RUST-19FB,
+    /// since 0.7.0): the `other` rows' files. The MCP answer carries
+    /// only this list for the non-product side; text and CLI JSON
+    /// keep the full `other` rows.
+    #[serde(default)]
+    pub other_files: Vec<String>,
     pub product: Vec<ImpactRow>,
     pub other: Vec<ImpactRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2601,6 +2626,13 @@ where
             ))
         });
         let ambiguous = dudas_fuera_de_la_lista(ambiguous_seen, &ya_listado);
+        let mut product_files: Vec<String> =
+            product.iter().map(|r| r.file.clone()).collect();
+        product_files.sort();
+        product_files.dedup();
+        let mut other_files: Vec<String> = other.iter().map(|r| r.file.clone()).collect();
+        other_files.sort();
+        other_files.dedup();
         out.push(SymbolImpact {
             symbol: tsym.name.clone(),
             file: tsym.file.clone(),
@@ -2609,6 +2641,8 @@ where
             state: symbol_state(levels, tid),
             product_total: product.len(),
             other_total: other.len(),
+            product_files,
+            other_files,
             product,
             other,
             ambiguous,

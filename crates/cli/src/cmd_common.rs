@@ -43,6 +43,8 @@ const JSON_IDENTITY_KEYS: &[&str] = &[
     "target",
     "file",
     "files",
+    "product_files",
+    "other_files",
     "symbol",
     "symbols",
     "name",

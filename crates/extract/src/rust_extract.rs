@@ -344,6 +344,92 @@ fn closure_shadowed(
     false
 }
 
+/// T-RUST-19EU: nombres que liga una función con la posición desde la que
+/// ligan (parámetros: desde su patrón; `let`: desde el fin de su
+/// declaración, así el lado derecho de `let x = x()` todavía nombra al
+/// símbolo; `for`/brazo de `match`: desde el cuerpo). Sin bajar a
+/// funciones, clausuras ni módulos anidados, como `own_bound`.
+fn bound_positions(fn_node: Node, src: &str) -> BTreeMap<String, usize> {
+    fn registrar(out: &mut BTreeMap<String, usize>, pat: Node, desde: usize, src: &str) {
+        let mut nombres = BTreeSet::new();
+        pattern_names(pat, src, &mut nombres);
+        for nombre in nombres {
+            let entrada = out.entry(nombre).or_insert(desde);
+            if desde < *entrada {
+                *entrada = desde;
+            }
+        }
+    }
+    let mut out: BTreeMap<String, usize> = BTreeMap::new();
+    if let Some(params) = fn_node.child_by_field_name("parameters") {
+        for p in children_of(params) {
+            match p.kind() {
+                "self_parameter" => {
+                    out.entry("self".to_owned())
+                        .or_insert_with(|| p.end_byte());
+                }
+                "parameter" => {
+                    if let Some(pat) = p.child_by_field_name("pattern") {
+                        let desde = pat.end_byte();
+                        registrar(&mut out, pat, desde, src);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut stack: Vec<Node> = children_of(fn_node);
+    while let Some(n) = stack.pop() {
+        match n.kind() {
+            "function_item"
+            | "function_signature_item"
+            | "closure_expression"
+            | "mod_item"
+            | "impl_item"
+            | "trait_item" => continue,
+            "let_declaration" | "let_condition" => {
+                if let Some(pat) = n.child_by_field_name("pattern") {
+                    let desde = n.end_byte();
+                    registrar(&mut out, pat, desde, src);
+                }
+            }
+            "for_expression" | "match_arm" => {
+                if let Some(pat) = n.child_by_field_name("pattern") {
+                    let desde = n
+                        .child_by_field_name("body")
+                        .map(|b| b.start_byte())
+                        .unwrap_or_else(|| pat.end_byte());
+                    registrar(&mut out, pat, desde, src);
+                }
+            }
+            _ => {}
+        }
+        stack.extend(children_of(n));
+    }
+    out
+}
+
+/// T-RUST-19EU: si el nombre pelado `name` en `node` ya lo ligó la función
+/// envolvente en ese punto (parámetro o `let` anterior). El grafo recorta
+/// esos sitios por `locales`, pero un nombre pelado que resolvió a una
+/// ruta calificada (mismo archivo o `use`) ya no se distinguía de una ruta
+/// escrita: el extractor deja el sitio pelado (`path` vacío) y el recorte
+/// del grafo lo descarta como siempre. Una ruta escrita (`a::f()`, dos o
+/// más segmentos) no pasa por acá, y el lado derecho de un `let` tampoco
+/// (`let x = x()` todavía llama al símbolo).
+fn ligado_en_fn(
+    node: Node,
+    name: &str,
+    parents: &HashMap<usize, Node>,
+    fn_bound_pos: &HashMap<usize, BTreeMap<String, usize>>,
+) -> bool {
+    let pos = node.start_byte();
+    enclosing_fn(node, parents)
+        .and_then(|f| fn_bound_pos.get(&f.id()))
+        .and_then(|b| b.get(name))
+        .is_some_and(|&desde| pos >= desde)
+}
+
 /// Whether a call's function is a bare identifier (through turbofish and
 /// parentheses), as opposed to a path (`x::m()`) or a method (`y.x()`),
 /// which keep counting even when a closure binds the name (19EF Do 4).
@@ -4465,6 +4551,12 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         .iter()
         .map(|&n| (n.id(), own_bound(n, src)))
         .collect();
+    // T-RUST-19EU: las mismas ligaduras con su posición, para no pelar el
+    // lado derecho de un `let x = x()` (ver `bound_positions`).
+    let fn_bound_pos: HashMap<usize, BTreeMap<String, usize>> = function_nodes
+        .iter()
+        .map(|&n| (n.id(), bound_positions(n, src)))
+        .collect();
 
     // T-RUST-19M: métodos dentro de `impl Trait for Tipo`, en orden de
     // walk. T-RUST-19AE (d): también los tipos y consts asociados
@@ -4995,6 +5087,10 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                 let name = func.and_then(|f| callee_name(f, src));
                 let mut segs = func.and_then(|f| call_path_segments(f, src));
                 let written_path = segs.is_some();
+                // T-RUST-19EU: nombre pelado tal como se escribió (un
+                // segmento); la síntesis por receptor de abajo pisa `segs`
+                // solo cuando no había ruta escrita.
+                let pelado = segs.as_ref().is_some_and(|s| s.len() == 1);
                 if let Some(name) = name {
                     // T-RUST-19EF: llamar por el nombre pelado a la variable
                     // que la clausura liga (`|x| x()`) no es uso del símbolo
@@ -5142,7 +5238,14 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         } else {
                             None
                         };
-                        let path = resolve_site(n, segs);
+                        let mut path = resolve_site(n, segs);
+                        // T-RUST-19EU: el pelado que liga la función es la
+                        // variable, no el símbolo homónimo al que su ruta
+                        // resolvió (mismo archivo/`use`): viaja pelado y el
+                        // recorte por locales del grafo lo descarta.
+                        if pelado && ligado_en_fn(n, &name, &parents, &fn_bound_pos) {
+                            path = String::new();
+                        }
                         // T-RUST-04Q4: una llamada por receptor (`obj.m()`)
                         // no es una lectura léxica de un local —como el
                         // atributo en la fila Python, `lexico=false`—: un
@@ -5603,7 +5706,14 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         if !variable_ligada {
                             let segs = segs.or_else(|| Some(vec![name.clone()]));
                             let qualifier = segs.as_ref().and_then(|s| qualifier_of(s));
-                            let path = resolve_site(n, segs);
+                            let mut path = resolve_site(n, segs);
+                            // T-RUST-19EU: igual que la llamada pelada: si
+                            // la función liga el nombre, la lectura es la
+                            // variable y viaja sin ruta para que el recorte
+                            // por locales la descarte.
+                            if pelado && ligado_en_fn(n, &name, &parents, &fn_bound_pos) {
+                                path = String::new();
+                            }
                             ref_sites.push(RefSite {
                                 is_call: false,
                                 line: line_of(n),

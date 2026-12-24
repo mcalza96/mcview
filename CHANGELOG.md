@@ -40,6 +40,13 @@ When you upgrade:
   root is no longer indexed; the warning counts how many were omitted.
   Links whose target stays inside the project are indexed as before.
 
+### Fixed
+
+- A Rust function called through a `#[path]` module (for example
+  `crate::a::f()`) while the caller binds a same-named local no longer
+  shows up as a dead candidate: `#[path]` modules now resolve to their
+  files, and the local-variable trim only drops bare names.
+
 ## [0.6.0] - 2026-12-23
 
 A security fix: update before opening a repository you do not trust. Linux on

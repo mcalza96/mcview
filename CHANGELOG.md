@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-23
+
+A security fix: update before opening a repository you do not trust. Linux on
+ARM64 and musl systems get their own binaries, and the flow and sequence
+pages are easier to read.
+
+### Security
+
+- mcview no longer follows symbolic links inside a project's `.mcview/`
+  folder. A cloned repository could carry one, and with the agent hook
+  installed, starting a session there was enough for mcview to delete or
+  overwrite files outside that repository. Versions 0.3.0 to 0.5.0 are
+  affected. With such a link mcview now runs without its cache, and the
+  command line says so.
+
 ### Added
 
 - Linux musl binaries: `x86_64-unknown-linux-musl` (such as Alpine) and
@@ -15,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the same machine: gnu on glibc x86_64, musl on musl systems and on ARM64.
   Musl measured more than 10% slower than glibc on glibc x86_64, so the
   gnu binary — same file name as before — is kept where glibc works.
+
+### Changed
+
+- `--orient X --flow --html` draws the route and the neighbourhood with
+  mcview's own layout. `--sequence X --html` folds consecutive steps of one
+  lane into a group that states its count and opens on click. Both pages are
+  in English only; `--mermaid` prints the same text as before.
 
 ### Fixed
 

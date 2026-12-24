@@ -51,6 +51,7 @@ fn config() -> Config {
             .map(|s| s.to_string())
             .collect(),
         latency_sinks: Default::default(),
+        ..Default::default()
     }
 }
 

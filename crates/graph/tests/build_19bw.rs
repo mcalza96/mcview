@@ -43,6 +43,7 @@ fn mini_cfg() -> Config {
             .collect(),
         generated_files: Vec::new(),
         latency_sinks: Vec::new(),
+        ..Default::default()
     }
 }
 

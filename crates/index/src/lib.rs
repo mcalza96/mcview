@@ -212,7 +212,9 @@ pub struct Index {
     /// so [`Index::facts`] can deserialize exactly what it is asked for.
     pending: Option<PendingFacts>,
     file_hashes: BTreeMap<String, String>,
-    /// Content hashes of the tree's `package.json` files (T-RUST-19FA):
+    /// Content hashes of the tree's `package.json` files (T-RUST-19FA),
+    /// plus —T-RUST-19FH, TypeScript only— every `.json` of the tree and
+    /// the `.json` above the root up to the toml folder (`../` keys):
     /// mixed into [`Index::facts_hash`] because the TS graph reads them;
     /// an edit there must not serve a stale derived graph.
     manifests: BTreeMap<String, String>,
@@ -333,7 +335,15 @@ impl Index {
     /// views compare against, so a target outside `project.root` can
     /// be explained even when the index is built without reopening
     /// the file (the MCP server).
-    pub fn from_config_at(cfg: Config, config_path: &Path) -> Result<Index, String> {
+    pub fn from_config_at(mut cfg: Config, config_path: &Path) -> Result<Index, String> {
+        // T-RUST-19FH: la carpeta del toml es el techo de la búsqueda
+        // de configuración TS, también cuando la config ya venía cargada.
+        cfg.config_dir = Some(
+            mcview_facts::absolute(config_path)
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default(),
+        );
         let fingerprint = collect::sha256_hex(format!("{:?}", cfg).as_bytes());
         Index::build(cfg, fingerprint, true, true, Some(config_path))
     }
@@ -378,6 +388,11 @@ impl Index {
         } else {
             AttrSource::read(&cfg.root)
         };
+        // T-RUST-19FH: hashes of the `.json` above the measured root
+        // (up to the toml folder). Cheap (one listing per ancestor) and
+        // recomputed here so an edit there breaks the fast path below
+        // instead of serving a stale derived graph.
+        let arriba = collect::hashes_arriba(&cfg);
         if !cache_disabled() {
             if let Some(meta) = collect::read_fast_meta(&cfg.root) {
                 let file_hashes: BTreeMap<String, String> = meta
@@ -385,12 +400,19 @@ impl Index {
                     .iter()
                     .map(|(rel, f)| (rel.clone(), f.facts_hash.clone()))
                     .collect();
+                let arriba_coherente = arriba.iter().all(|(k, h)| meta.manifests.get(k) == Some(h))
+                    && meta
+                        .manifests
+                        .iter()
+                        .filter(|(k, _)| k.starts_with("../"))
+                        .all(|(k, h)| arriba.get(k) == Some(h));
                 let coherent = meta.code == fast_code_stamp()
                     && meta.config == config_fingerprint
                     && walk.stamp.as_deref() == Some(meta.tree.as_str())
                     && meta.facts_hash
                         == Index::facts_hash_of(&config_fingerprint, &file_hashes, &meta.manifests)
-                    && meta.attrs == attrs;
+                    && meta.attrs == attrs
+                    && arriba_coherente;
                 if coherent {
                     let pack = disk.snapshot();
                     // Every facts value must still be there: the pack is the
@@ -452,6 +474,10 @@ impl Index {
                 manifests.insert(rel.clone(), collect::sha256_hex(&bytes));
             }
         }
+        // T-RUST-19FH: los `.json` sobre la raíz (hasta el toml) mezclan
+        // igual: editar el tsconfig/package.json de arriba mueve la
+        // clave derivada, como editar el de dentro.
+        manifests.extend(arriba.iter().map(|(k, h)| (k.clone(), h.clone())));
         // Leave the snapshot for the next process (never when the cache is
         // off: the oracle must not read or write it, and an incomplete walk
         // has no stamp to trust).

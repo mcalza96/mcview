@@ -14,6 +14,27 @@ When you upgrade:
   Point it there: a root outside that folder is now rejected instead
   of being read and given a `.mcview/` of its own.
 
+### Changed
+
+- A source file that is a symbolic link to a target outside the project
+  root is no longer indexed; the warning counts how many were omitted.
+  Links whose target stays inside the project are indexed as before.
+
+## [0.6.0] - 2026-12-23
+
+A security fix: update before opening a repository you do not trust. Linux on
+ARM64 and musl systems get their own binaries, and the flow and sequence
+pages are easier to read.
+
+### Security
+
+- mcview no longer follows symbolic links inside a project's `.mcview/`
+  folder. A cloned repository could carry one, and with the agent hook
+  installed, starting a session there was enough for mcview to delete or
+  overwrite files outside that repository. Versions 0.3.0 to 0.5.0 are
+  affected. With such a link mcview now runs without its cache, and the
+  command line says so.
+
 ### Added
 
 - Linux musl binaries: `x86_64-unknown-linux-musl` (such as Alpine) and
@@ -23,14 +44,18 @@ When you upgrade:
   Musl measured more than 10% slower than glibc on glibc x86_64, so the
   gnu binary — same file name as before — is kept where glibc works.
 
+### Changed
+
+- `--orient X --flow --html` draws the route and the neighbourhood with
+  mcview's own layout. `--sequence X --html` folds consecutive steps of one
+  lane into a group that states its count and opens on click. Both pages are
+  in English only; `--mermaid` prints the same text as before.
+
 ### Fixed
 
 - `mcview doctor` checks the MCP registration of Claude Code, Codex and
   opencode, and reports one that is missing or runs another program. It reads
   their configuration files and still runs no agent.
-- A source file that is a symbolic link to a target outside the project
-  root is no longer indexed; the warning counts how many were omitted.
-  Links whose target stays inside the project are indexed as before.
 
 ## [0.5.0] - 2026-12-23
 

@@ -156,9 +156,17 @@ Collapsing it overestimated liveness by a factor of eight on the first project m
 | `ALIVE_NOT_PRODUCT` | reachable, but never from a product root — a test, a script, or a `dirs` entry left out of `product_dirs` |
 | `ALIVE_BY_NESTING` | alive only by being nested inside something alive |
 | `DEAD_CANDIDATE` | no references at all |
+| `NO_DIRECT_USE` (since 0.7.0) | **not a level** — a query: product functions with no firm direct use from product code, split into `unused` and `check` |
 
 `ALIVE_PRODUCT_WEAK` and `ALIVE_NOT_PRODUCT` are where entropy accumulates: code nobody deletes because
 the graph says it is used, when what holds it up is a homonym or its own test.
+
+`NO_DIRECT_USE` cuts across those levels on purpose: a function used only by its tests is
+`ALIVE_NOT_PRODUCT`, reachable and therefore invisible to `DEAD_CANDIDATE`, yet nothing in product
+code calls it. The query lists it under `unused` as `tests only (N)` — or `nobody` when nothing
+calls it at all — and sends everything doubtful to `check` with its reason (ambiguous uses, a
+re-export, the public API, or the name appearing in some other text file). It is not counted in
+the levels above and changes none of them.
 
 ### What each number does not claim
 

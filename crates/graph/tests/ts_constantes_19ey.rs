@@ -392,3 +392,22 @@ fn sin_constantes_el_grafo_no_cambia_de_forma() {
     assert!(g.const_member_lines.is_empty());
     let _cubierto: BTreeSet<String> = BTreeSet::new();
 }
+
+/// A name imported from a package (it resolves to no project file) never
+/// reaches a same-named function of the project through the table.
+#[test]
+fn a_package_import_does_not_reach_a_homonym_through_a_table() {
+    let (g, _cfg) = grafo(vec![
+        (
+            "src/own.ts",
+            "export function z(n: number) { return n; }\nexport function pick(n: number) { return n; }\n",
+        ),
+        (
+            "src/table.ts",
+            "import { z } from \"zod\";\nimport * as R from \"ramda\";\n\
+             export const TABLE = { a: z(1), b: R.pick };\n\
+             export function viaTable() { return TABLE.a; }\n",
+        ),
+    ]);
+    assert!(g.via_uses.is_empty(), "via_uses: {:?}", g.via_uses);
+}

@@ -4510,7 +4510,9 @@ enum MiembroResuelto {
 
 /// T-RUST-19EY: resuelve un miembro tal como está escrito en `archivo`
 /// (definidor de la tabla): namespace por especificador, nombre pelado
-/// contra tabla local o importada, y por último símbolo del mismo
+/// contra tabla local o importada (un import que no resuelve a un
+/// archivo del proyecto —un paquete— no nombra a ningún homónimo
+/// propio), y por último símbolo del mismo
 /// archivo (con caída global solo fuera de módulos ES, como `refer`).
 #[allow(clippy::too_many_arguments)]
 fn resolver_miembro_19ey(
@@ -4533,7 +4535,7 @@ fn resolver_miembro_19ey(
     };
     if !miembro.spec.is_empty() {
         let Some(sig) = resolver_spec_ts(archivo, &miembro.spec, g, ts) else {
-            return MiembroResuelto::Simbolos(por_nombre_global(&miembro.name));
+            return MiembroResuelto::Simbolos(Vec::new());
         };
         if let Some(dest) =
             const_destino_19ey(g, tablas, ts, &sig, &miembro.name, 0, &mut BTreeSet::new())
@@ -4565,7 +4567,7 @@ fn resolver_miembro_19ey(
                 g, idx, ts, &sig, &importado,
             ));
         }
-        return MiembroResuelto::Simbolos(por_nombre_global(&miembro.name));
+        return MiembroResuelto::Simbolos(Vec::new());
     }
     let directos = directos_por_nombre(g, archivo, &miembro.name);
     if !directos.is_empty() || g.es_modules.contains(archivo) {

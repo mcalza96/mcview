@@ -532,7 +532,11 @@ pub(crate) fn fast_meta_path(root: &Path) -> PathBuf {
 /// The snapshot of the last full run, or `None` on any doubt (absent,
 /// unreadable, corrupt).
 pub(crate) fn read_fast_meta(root: &Path) -> Option<FastMeta> {
-    FastMeta::decode(&std::fs::read(fast_meta_path(root)).ok()?)
+    let path = fast_meta_path(root);
+    if !mcview_facts::state_path_ok(&path) {
+        return None;
+    }
+    FastMeta::decode(&std::fs::read(path).ok()?)
 }
 
 /// Write the snapshot atomically (temp + rename). Best effort: a failure
@@ -542,7 +546,13 @@ pub(crate) fn write_fast_meta(root: &Path, meta: &FastMeta) {
     if mcview_facts::create_state_dir(&dir).is_err() {
         return;
     }
+    if !mcview_facts::state_path_ok(&fast_meta_path(root)) {
+        return;
+    }
     let tmp = dir.join(format!(".tmp-tree-{}", std::process::id()));
+    if !mcview_facts::state_path_ok(&tmp) {
+        return;
+    }
     if std::fs::write(&tmp, meta.encode()).is_ok() {
         if std::fs::rename(&tmp, fast_meta_path(root)).is_err() {
             let _ = std::fs::remove_file(&tmp);

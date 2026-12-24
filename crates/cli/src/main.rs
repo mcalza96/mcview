@@ -533,12 +533,16 @@ fn main() {
         // T-ONB-08/09: `setup` detecta, muestra el plan y lo aplica tras
         // una confirmación (o con --yes); no abre el índice para decidir.
         if raw.first().map(String::as_str) == Some("setup") {
-            std::process::exit(cmd_setup::run(&raw[1..]));
+            let code = cmd_setup::run(&raw[1..]);
+            cmd_common::warn_state_link();
+            std::process::exit(code);
         }
         // T-ONB-13: `doctor` solo lee (misma detección que `setup`); no
         // abre el índice ni escribe nada.
         if raw.first().map(String::as_str) == Some("doctor") {
-            std::process::exit(cmd_doctor::run(&raw[1..]));
+            let code = cmd_doctor::run(&raw[1..]);
+            cmd_common::warn_state_link();
+            std::process::exit(code);
         }
     }
     let args = parse_args();
@@ -562,7 +566,9 @@ fn main() {
     // --init runs before config discovery, like `mcview.py --init`: it exists
     // for the repo that does not have a config yet.
     if modo == Modo::Init {
-        std::process::exit(init::run(args.json, args.force));
+        let code = init::run(args.json, args.force);
+        cmd_common::warn_state_link();
+        std::process::exit(code);
     }
 
     // --check-dead runs before config discovery: it verifies candidates
@@ -572,13 +578,15 @@ fn main() {
         let Some(root) = args.check_root else {
             usage_error("--check-dead needs --root");
         };
-        std::process::exit(check_dead::run(
+        let code = check_dead::run(
             root,
             args.check_symbols,
             args.json_stdin,
             args.check_git,
             args.json,
-        ));
+        );
+        cmd_common::warn_state_link();
+        std::process::exit(code);
     }
 
     let cfg_path = resolve_config(&args);
@@ -629,6 +637,7 @@ fn main() {
     // worktree, removed afterwards).
     if let Some(reference) = &args.diff {
         cmd_diff::run(&args, &cfg_path, reference);
+        cmd_common::warn_state_link();
         return;
     }
 
@@ -640,9 +649,11 @@ fn main() {
     if let Some(reference) = &args.debt_since {
         if args.diagram && !args.debt {
             cmd_diagram::run_since(&args, &cfg_path, reference);
+            cmd_common::warn_state_link();
             return;
         }
         cmd_debt::run_since(&args, &cfg_path, reference);
+        cmd_common::warn_state_link();
         return;
     }
 
@@ -659,10 +670,12 @@ fn main() {
                     r.reparsed,
                     t.elapsed().as_secs_f64()
                 );
+                cmd_common::warn_state_link();
                 return;
             }
             Err(e) => {
                 eprintln!("{e}");
+                cmd_common::warn_state_link();
                 std::process::exit(1);
             }
         }
@@ -672,6 +685,7 @@ fn main() {
     // before opening the index, it does not load the whole cache.
     if let Some(file) = &args.exists {
         cmd_exists::run_exists(&cfg_path, file, args.lang.as_deref(), args.json);
+        cmd_common::warn_state_link();
         return;
     }
     let mut index = match Index::open(Path::new(&cfg_path)) {
@@ -791,6 +805,7 @@ fn finish(ctx: &Ctx, code: i32) -> ! {
     use std::io::Write as _;
     let _ = std::io::stdout().flush();
     ctx.index.save_cache();
+    cmd_common::warn_state_link();
     std::process::exit(code);
 }
 

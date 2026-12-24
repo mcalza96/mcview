@@ -177,6 +177,11 @@ fn hay_indice(dir: &Path) -> bool {
 fn borrar_indice(dir: &Path) -> std::io::Result<Vec<String>> {
     for nombre in PARTES_INDICE {
         let ruta = dir.join(nombre);
+        // T-SEG-04: una parte alcanzada por un enlace no se borra ni se
+        // sigue; queda nombrada entre lo que resta.
+        if !mcview_facts::state_path_ok(&ruta) {
+            continue;
+        }
         match std::fs::symlink_metadata(&ruta) {
             Ok(m) if m.is_dir() => std::fs::remove_dir_all(&ruta)?,
             Ok(_) => std::fs::remove_file(&ruta)?,

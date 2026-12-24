@@ -93,3 +93,96 @@ pub fn write_file(dir: &std::path::Path, rel: &str, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
 }
+
+/// Crea un enlace (de carpeta o de archivo, según el destino) en `link`
+/// hacia `target`. Devuelve el error tal cual: en Windows sin permiso
+/// para crear enlaces el test se salta y lo dice (T-SEG-04).
+pub fn enlace(target: &Path, link: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link)
+    }
+    #[cfg(windows)]
+    {
+        if target.is_dir() {
+            std::os::windows::fs::symlink_dir(target, link)
+        } else {
+            std::os::windows::fs::symlink_file(target, link)
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (target, link);
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "symlinks unsupported on this platform",
+        ))
+    }
+}
+
+/// Pone la fecha de modificación de `path` 30 días atrás: más vieja que
+/// cualquier poda por antigüedad de mcview (7 días en el hook).
+pub fn envejecer(path: &Path) {
+    let f = fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .expect("abrir para envejecer");
+    let viejo = std::time::SystemTime::now() - std::time::Duration::from_secs(30 * 24 * 3600);
+    f.set_times(fs::FileTimes::new().set_modified(viejo))
+        .expect("envejecer");
+}
+
+/// El contenido de una carpeta: `(ruta relativa, bytes)` de cada
+/// archivo, en orden. Comparar antes y después prueba byte a byte y que
+/// no apareció nada nuevo.
+pub fn contenido(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    fn paso(base: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+        let mut entradas: Vec<PathBuf> = fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        entradas.sort();
+        for p in entradas {
+            if p.is_dir() && !p.is_symlink() {
+                paso(base, &p, out);
+            } else {
+                let rel = p
+                    .strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.push((rel, fs::read(&p).unwrap()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if dir.is_dir() {
+        paso(dir, dir, &mut out);
+    }
+    out
+}
+
+/// Corre `mcview hook` con el evento `ev` y devuelve `(stdout, stderr)`.
+pub fn hook_con_stderr(dir: &Path, ev: Value) -> (String, String) {
+    let mut cmd = Command::new(bin());
+    cmd.arg("hook")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .current_dir(dir);
+    let mut child = cmd.spawn().unwrap();
+    let mut ev = ev;
+    ev["cwd"] = Value::from(dir.to_string_lossy().into_owned());
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(ev.to_string().as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}

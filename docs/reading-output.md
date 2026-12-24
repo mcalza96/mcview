@@ -110,13 +110,27 @@ its total plus the `other_files` routes, with no row per file; text and `--json`
 keep every `other` row. Every impact answer also carries one `scope` block
 (since 0.7.0): the measured root, how many files were indexed per language, and
 whether the project declares its tests in `[areas]` — if it does not, the block
-says tests may appear as product. A module-level use adds its file and ends that branch. What the
+says tests may appear as product. Each product row also carries the proof of its step
+(since 0.7.0): `uses_line`, the line in that file where the arriving symbol actually uses
+the next one, and `uses_text`, that line's text cut to 120 characters — the previous
+`line` field is kept as it was. For a `via` step the proof is the line where the constant
+is used; for a module-level step, the line where a table of that file names the symbol.
+Every chain also carries an `evidence` block (since 0.7.0): how many firm steps the walk
+followed by class — direct uses, `via` uses through a module-level constant, and
+module-level uses, the classes the graph itself distinguishes; a class a language never
+delivers is omitted rather than stated as zero — and how many ambiguous uses every symbol
+on the chain had, stated as zero when it is zero, split into the ones that fall in files
+already listed and the rest, which is exactly the total of the `ambiguous` block below.
+The graph does not split a direct use into a call and a value passed as an argument; both
+ride as direct steps, and the proof line is what shows which one it was. A module-level use adds its file and ends that branch. What the
 chain cannot assure comes last, only when there is something to say, and only about
 files the list does not already hold: ambiguous uses found on the way (never followed)
 and files where a branch ended at a module-level use while other files import that
 file. Those two warnings name the first few files and always give the total. It follows executing code,
 so a file that only uses a derived type does not appear: no firm use carries it
-there. The target's own file can appear as a row, marked `(same file)`. A name
+there. The warning that travels with the MCP answer now says only what the blocks above
+cannot count: names built at runtime and plugins loaded by name never reach the graph,
+so absence from the chain is not proof of no use. The target's own file can appear as a row, marked `(same file)`. A name
 shared by several symbols gets one chain per symbol, never mixed.
 
 And when the question is a JOURNEY rather than a map, `--walkthrough <spec.toml>` draws it: lanes

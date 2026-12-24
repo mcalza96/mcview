@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+When you upgrade:
+
+- `project.root` in `mcview.toml` without a git repository has to stay
+  inside the folder that holds `mcview.toml` (`.` or a subfolder).
+  Point it there: a root outside that folder is now rejected instead
+  of being read and given a `.mcview/` of its own.
+
 ### Added
 
 - Linux musl binaries: `x86_64-unknown-linux-musl` (such as Alpine) and
@@ -21,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mcview doctor` checks the MCP registration of Claude Code, Codex and
   opencode, and reports one that is missing or runs another program. It reads
   their configuration files and still runs no agent.
+- A source file that is a symbolic link to a target outside the project
+  root is no longer indexed; the warning counts how many were omitted.
+  Links whose target stays inside the project are indexed as before.
 
 ## [0.5.0] - 2026-12-23
 

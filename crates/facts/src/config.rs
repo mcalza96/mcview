@@ -52,6 +52,33 @@ pub fn is_git_tree(dir: &Path) -> bool {
     dir.join(".git").symlink_metadata().is_ok()
 }
 
+/// T-SEG-05, la única regla para un archivo fuente alcanzado por un
+/// enlace: se lee solo si su destino real queda dentro de la raíz del
+/// proyecto. `es_enlace` lo dice quien camina (`file_type` o el
+/// `symlink_metadata` que ya pagó por la huella), así un archivo común
+/// no paga ni un stat ni un `canonicalize` extra, y `root_canon` se
+/// calcula una vez por caminata. Sin raíz real o sin destino real
+/// (enlace roto) no hay prueba de estar dentro: no vale.
+pub fn enlace_archivo_dentro(root_canon: Option<&Path>, path: &Path, es_enlace: bool) -> bool {
+    if !es_enlace {
+        return true;
+    }
+    let (Some(root), Some(real)) = (root_canon, canon(path)) else {
+        return false;
+    };
+    real.starts_with(root)
+}
+
+/// T-SEG-05: el aviso que cuenta los archivos omitidos por la regla de
+/// arriba, una línea por caminata que omitió alguno.
+pub fn avisar_enlaces_omitidos(omitidos: usize) {
+    if omitidos > 0 {
+        eprintln!(
+            "warning: {omitidos} source file(s) omitted: symbolic link target outside the project root"
+        );
+    }
+}
+
 /// T-SEG-04: whether this process met a symbolic link inside `.mcview`.
 /// The rule only records it here; whoever presents to the user (the CLI)
 /// prints the one-line warning. The hook never does.
@@ -465,22 +492,35 @@ impl Config {
         // ajena haría leer (y escribir) fuera del árbol clonado. Se compara
         // la ruta real (un enlace del repo que lleva fuera no pasa, y una
         // ruta absoluta que llega al mismo árbol por un enlace sí); si
-        // alguna no existe, la escrita. Un toml fuera de todo árbol git no
-        // llegó con un clon: es de quien lo escribió y puede apuntar al
-        // proyecto donde esté.
-        if let Some(tope) = base.ancestors().find(|a| a.join(".git").exists()) {
-            let dentro = match (canon(&root), canon(tope)) {
-                (Some(real), Some(tope_real)) => real.starts_with(tope_real),
-                _ => root.starts_with(tope),
-            };
-            if !dentro {
-                return Err(format!(
+        // alguna no existe, la escrita.
+        // T-SEG-05: sin repositorio git el tope es la carpeta del propio
+        // `mcview.toml` (un ZIP descomprimido tampoco puede apuntar
+        // `root` a otra carpeta ni escribir su `.mcview/` ahí): `root`
+        // tiene que quedar dentro de esa carpeta.
+        let (tope, en_git) = match base.ancestors().find(|a| a.join(".git").exists()) {
+            Some(git) => (git.to_path_buf(), true),
+            None => (base.clone(), false),
+        };
+        let dentro = match (canon(&root), canon(&tope)) {
+            (Some(real), Some(tope_real)) => real.starts_with(tope_real),
+            _ => root.starts_with(&tope),
+        };
+        if !dentro {
+            return Err(if en_git {
+                format!(
                     "{}: project.root {:?} resolves outside the repository ({})",
                     toml_path.display(),
                     root_raw,
                     tope.display()
-                ));
-            }
+                )
+            } else {
+                format!(
+                    "{}: project.root {:?} resolves outside the folder containing mcview.toml ({}); point project.root inside that folder (for example \".\" or a subfolder such as \"src\")",
+                    toml_path.display(),
+                    root_raw,
+                    tope.display()
+                )
+            });
         }
 
         let mut ignored_dirs: BTreeSet<String> =
@@ -812,6 +852,44 @@ mod tests {
         assert!(state_path_ok(&fuera.join("x.txt")));
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&fuera);
+    }
+
+    /// T-SEG-05: sin `.git`, `project.root` fuera de la carpeta del toml
+    /// (relativo con `../` o absoluto) no carga, y el error dice qué
+    /// cambiar; dentro de esa carpeta (`.` o una subcarpeta) sí.
+    #[test]
+    fn load_root_sin_git_fuera_de_la_carpeta_se_rechaza() {
+        let base = raiz_temp("seg05-root");
+        let proyecto = base.join("proyecto");
+        let fuera = base.join("outside");
+        std::fs::create_dir_all(proyecto.join("src")).expect("src");
+        std::fs::create_dir_all(&fuera).expect("outside");
+        let toml = proyecto.join("mcview.toml");
+        let escribe = |root: &str| {
+            std::fs::write(
+                &toml,
+                format!("[project]\nname = \"seg05\"\nroot = \"{root}\"\nlanguage = \"python\"\n"),
+            )
+            .expect("toml");
+        };
+        for root in ["../outside", &fuera.to_string_lossy().replace('\\', "/")] {
+            escribe(root);
+            let err = Config::load(&toml).expect_err("root fuera de la carpeta del toml");
+            assert!(
+                err.contains("outside the folder containing mcview.toml"),
+                "el error lo dice: {err}"
+            );
+            assert!(
+                err.contains("point project.root inside that folder"),
+                "el error dice qué cambiar: {err}"
+            );
+        }
+        for root in [".", "src"] {
+            escribe(root);
+            let cfg = Config::load(&toml).expect("root dentro de la carpeta del toml");
+            assert!(cfg.root.starts_with(&proyecto), "root dentro: {:?}", cfg.root);
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

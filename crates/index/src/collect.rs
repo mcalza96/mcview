@@ -118,6 +118,7 @@ pub(crate) fn walk(
     fn rec(
         dir: &Path,
         root: &Path,
+        root_canon: Option<&Path>,
         cfg: &Config,
         excluded: &[regex::Regex],
         excludes: &mut mcview_facts::DirExcludes,
@@ -125,6 +126,7 @@ pub(crate) fn walk(
         files: &mut Vec<(String, PathBuf)>,
         rows: &mut Vec<Row>,
         complete: &mut bool,
+        omitted_outside_links: &mut usize,
     ) {
         let entries = match std::fs::read_dir(dir) {
             Ok(e) => e,
@@ -155,22 +157,45 @@ pub(crate) fn walk(
             if excluded.iter().any(|rx| rx.is_match(&rel)) {
                 continue;
             }
-            files.push((rel.clone(), path.clone()));
-            match std::fs::symlink_metadata(&path) {
-                Ok(m) => {
-                    rows.push((rel.clone(), false, fields(&m)));
-                    if m.file_type().is_symlink() {
-                        match std::fs::metadata(&path) {
-                            Ok(target) => rows.push((rel, true, fields(&target))),
-                            Err(_) => *complete = false,
-                        }
-                    }
+            // T-SEG-05: el `symlink_metadata` de la huella sirve también
+            // para la regla del enlace, así un archivo común no paga nada
+            // extra y solo un enlace paga el `canonicalize` de su destino.
+            let meta = match std::fs::symlink_metadata(&path) {
+                Ok(m) => m,
+                Err(_) => {
+                    *complete = false;
+                    continue;
                 }
-                Err(_) => *complete = false,
+            };
+            if meta.file_type().is_symlink()
+                && !mcview_facts::enlace_archivo_dentro(root_canon, &path, true)
+            {
+                *omitted_outside_links += 1;
+                continue;
+            }
+            files.push((rel.clone(), path.clone()));
+            rows.push((rel.clone(), false, fields(&meta)));
+            if meta.file_type().is_symlink() {
+                match std::fs::metadata(&path) {
+                    Ok(target) => rows.push((rel, true, fields(&target))),
+                    Err(_) => *complete = false,
+                }
             }
         }
         for d in dirs {
-            rec(&d, root, cfg, excluded, excludes, seq, files, rows, complete);
+            rec(
+                &d,
+                root,
+                root_canon,
+                cfg,
+                excluded,
+                excludes,
+                seq,
+                files,
+                rows,
+                complete,
+                omitted_outside_links,
+            );
         }
     }
 
@@ -178,6 +203,10 @@ pub(crate) fn walk(
     let mut files = Vec::new();
     let mut rows = Vec::new();
     let mut complete = true;
+    let mut omitted_outside_links = 0usize;
+    // T-SEG-05: la raíz real se calcula una vez por caminata; solo los
+    // enlaces pagan comparar su destino contra ella.
+    let root_canon = mcview_facts::worktree::canon(root);
     let mut excludes = cfg.dir_excludes();
     if !announce_excludes {
         excludes = excludes.quiet();
@@ -185,6 +214,7 @@ pub(crate) fn walk(
     rec(
         root,
         root,
+        root_canon.as_deref(),
         cfg,
         excluded,
         &mut excludes,
@@ -192,8 +222,12 @@ pub(crate) fn walk(
         &mut files,
         &mut rows,
         &mut complete,
+        &mut omitted_outside_links,
     );
     excludes.warn_unmatched();
+    if announce_excludes {
+        mcview_facts::avisar_enlaces_omitidos(omitted_outside_links);
+    }
     let walk_order = seq.into_iter().enumerate().map(|(i, rel)| (rel, i)).collect();
     let stamp = (complete && stamp_trusted()).then(|| {
         use sha2::{Digest, Sha256};
@@ -684,6 +718,32 @@ mod tests {
             "sin metadato fiable no hay huella: el camino rápido no se sirve"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// T-SEG-05: un enlace a un archivo fuera de la raíz no entra a la
+    /// caminata y queda contado; uno hacia adentro y un archivo común sí.
+    #[cfg(unix)]
+    #[test]
+    fn walk_omite_el_enlace_hacia_fuera_y_indexa_el_de_adentro() {
+        let root = temp_root("seg05-enlace");
+        let fuera = crate::tmp_test::fixture("seg05-enlace-fuera");
+        std::fs::create_dir_all(root.join("src")).expect("src");
+        std::fs::create_dir_all(&fuera).expect("fuera");
+        std::fs::write(fuera.join("secreta.rs"), "pub fn secreta() {}\n").expect("secreta.rs");
+        std::fs::write(root.join("src/real.rs"), "pub fn real() {}\n").expect("real.rs");
+        std::fs::write(root.join("src/comun.rs"), "pub fn comun() {}\n").expect("comun.rs");
+        std::os::unix::fs::symlink(fuera.join("secreta.rs"), root.join("src/de_fuera.rs"))
+            .expect("enlace hacia fuera");
+        std::os::unix::fs::symlink("../src/real.rs", root.join("src/de_adentro.rs"))
+            .expect("enlace hacia adentro");
+        let cfg = cfg(&root);
+        let w = walk(&root, &cfg, &[], true);
+        let rels: Vec<&str> = w.files.iter().map(|(rel, _)| rel.as_str()).collect();
+        assert!(!rels.contains(&"src/de_fuera.rs"), "fuera no se indexa: {rels:?}");
+        assert!(rels.contains(&"src/de_adentro.rs"), "adentro sí se indexa: {rels:?}");
+        assert!(rels.contains(&"src/real.rs") && rels.contains(&"src/comun.rs"), "{rels:?}");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&fuera);
     }
 
     #[test]

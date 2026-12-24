@@ -7,8 +7,7 @@ from today's code in one call what otherwise takes reading twenty files, and it 
 
 - "What breaks if I change this file / module / symbol? Who uses it, what does it depend on?"
   → `mcview_orient` (call it before your first edit of a file you did not write)
-- "What breaks if I change this function?"
-  → `mcview_orient` with `impact: true` (since 0.7.0): the full firm chain that reaches it; executing code only — a derived-type-only file does not appear.
+- "What breaks if I change this function?" → `mcview_orient` with `impact: true`
 - "Does something like this already exist?" → `mcview_exists` (milliseconds; call it BEFORE
   writing a new function or module)
 - "Everything this entry point reaches, before I add to it" → `mcview_process` with `all: true`

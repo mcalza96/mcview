@@ -1273,7 +1273,8 @@ pub fn public_functions(graph: &Graph, files: &BTreeSet<String>) -> Vec<PublicFu
 /// One use of a symbol target (T-RUST-19EV): who references it. `line` is
 /// the call site when the graph kept one inside the caller, else the
 /// caller's definition line; a module-level reference (`module_ref`) has
-/// no calling symbol and carries `line: 0`. `product` is the same cut
+/// no calling symbol, carries `line: 0` and is listed only when no symbol
+/// of that file is. `product` is the same cut
 /// [`es_producto`] applies to firm users (a module reference asks
 /// [`origen_es_producto`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1436,6 +1437,17 @@ where
                 .then_with(|| a.symbol.cmp(&b.symbol))
         });
     };
+    // A file's module-level reference is usually the import of a use the
+    // list already names: it stays only when it adds a file or a product
+    // cut, so the counts by file do not move.
+    let sin_imports = |uses: &mut Vec<SymbolUse>| {
+        let named: BTreeSet<(String, bool)> = uses
+            .iter()
+            .filter(|u| !u.module_ref)
+            .map(|u| (u.file.clone(), u.product))
+            .collect();
+        uses.retain(|u| !u.module_ref || !named.contains(&(u.file.clone(), u.product)));
+    };
     ids.iter()
         .filter_map(|id| {
             let s = idx.get(id)?;
@@ -1470,6 +1482,7 @@ where
                     module_ref: true,
                 });
             }
+            sin_imports(&mut uses);
             ordena(&mut uses);
             let mut ambiguous: Vec<SymbolUse> = Vec::new();
             for (origin, destinations) in &graph.edges {
@@ -1515,6 +1528,7 @@ where
                     module_ref: true,
                 });
             }
+            sin_imports(&mut ambiguous);
             ordena(&mut ambiguous);
             let firm_files: BTreeSet<&str> = uses.iter().map(|u| u.file.as_str()).collect();
             let firm_prod: BTreeSet<&str> = uses

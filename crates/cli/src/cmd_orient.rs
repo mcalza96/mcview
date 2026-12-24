@@ -59,8 +59,10 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
                 st.uses.iter().filter(|u| u.same_file).collect();
             let external: Vec<&mcview_views::orient::SymbolUse> =
                 st.uses.iter().filter(|u| !u.same_file).collect();
-            if st.uses.is_empty() {
+            if st.uses.is_empty() && st.ambiguous_uses.is_empty() {
                 println!("    firm uses: none — nobody uses this symbol.");
+            } else if st.uses.is_empty() {
+                println!("    firm uses: none — only the ambiguous ones below.");
             } else {
                 let extra = if same.is_empty() {
                     String::new()

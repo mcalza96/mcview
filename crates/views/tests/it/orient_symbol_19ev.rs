@@ -280,3 +280,28 @@ fn la_lista_firme_cuadra_con_firm_users_y_su_corte_de_produccion() {
     let vf = brief(&g, &levels, "objetivo.rs");
     assert!(vf.get("symbol_targets").is_none(), "file target: {vf}");
 }
+
+/// An importing file that also calls the symbol is one use, not two: its
+/// module-level reference stays only when no symbol of the file is listed.
+#[test]
+fn an_import_is_not_listed_next_to_the_call_it_serves() {
+    let usada = "lib.rs:1:usada";
+    let g = Graph {
+        symbols: vec![
+            simbolo(usada, "lib.rs", "usada", 1, 5),
+            simbolo("calls.rs:1:uno", "calls.rs", "uno", 1, 5),
+        ],
+        weights: vec![arista("calls.rs:1:uno", usada)],
+        strong_edges: BTreeMap::from([("calls.rs:1:uno".to_owned(), vec![usada.to_owned()])]),
+        strong_module_refs: BTreeMap::from([
+            ("calls.rs".to_owned(), vec![usada.to_owned()]),
+            ("only_imports.rs".to_owned(), vec![usada.to_owned()]),
+        ]),
+        ..Default::default()
+    };
+    let v = brief(&g, &BTreeMap::new(), "lib.rs::usada");
+    let st = &v["symbol_targets"][0];
+    assert_eq!(archivos(st, "uses"), ["calls.rs", "only_imports.rs"]);
+    assert_eq!(st["firm_users"], 2);
+    assert_eq!(v["firm_users"], 2);
+}

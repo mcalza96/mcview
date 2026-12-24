@@ -11,6 +11,7 @@ pub mod display;
 pub mod exclude;
 pub mod facts;
 pub mod generated;
+pub mod jsonc;
 pub mod macro_calls;
 pub mod seams;
 pub mod worktree;
@@ -22,6 +23,7 @@ pub use config::{absolute, archivo_es_producto, avisar_enlaces_omitidos, create_
 pub use exclude::{relative_dir, DirExcludes, DirRule};
 pub use facts::{AwaitStep, BlockEntry, BranchMark, CfgCond, ConstMember, ConstTable, ConstUse, DeclField, DecoratorEntry, DeferredReceiver, FileFacts, FnReturn, FunctionWaits, ImplMethod, ImportBinding, KNOWN_RECEIVER_PATH_PREFIX, LocaleScope, MacroUse, MethodOwner, PatternReceiver, PY_GLOBALS_REF_PATH, PY_MODULE_PATH_PREFIX, ReceiverStep, Reexport, RefSite, SkeletonEntry, StringLit, SuspenseBoundary, SymbolFact, TS_SPEC_PATH_PREFIX, TypeAlias, UNKNOWN_RECEIVER_PATH_PREFIX};
 pub use display::{display, display_json_value, display_message, is_forbidden, DISPLAY_MAX};
+pub use jsonc::sin_comentarios_jsonc;
 pub use macro_calls::{blank_strings_and_comments, is_macro_noise, macro_bare_calls};
 
 /// Levenshtein distance over chars, for the "did you mean" suggestions.

@@ -665,3 +665,20 @@ fn las_advertencias_solo_nombran_archivos_no_listados_con_tope_y_total() {
     assert_eq!(end.importers_total, 7, "src/usa.rs is already listed: {end:?}");
     assert_eq!(end.importers.len(), MAX_IMPACT_IMPORTERS, "{end:?}");
 }
+
+/// T-RUST-19FB (since 0.7.0): `product_files`/`other_files` are the
+/// rows' files, sorted with no repeats — alphabetical, unlike the
+/// rows (by distance); empty when nothing reaches the symbol.
+#[test]
+fn las_lists_de_archivos_van_ordenadas_sin_repetir() {
+    let (g, levels) = grafo_cadena();
+    let imp = &sin_tests(&g, &levels, "src/objetivo.rs::objetivo")[0];
+    let orden_filas: Vec<&str> = imp.product.iter().map(|r| r.file.as_str()).collect();
+    assert_eq!(orden_filas, ["src/medio.rs", "src/cima.rs", "src/raiz.rs"], "rows by distance");
+    assert_eq!(imp.product_files, ["src/cima.rs", "src/medio.rs", "src/raiz.rs"], "{imp:?}");
+    assert!(imp.other_files.is_empty(), "{imp:?}");
+    // And they travel in JSON.
+    let v = serde_json::to_value(imp).expect("serializes");
+    assert_eq!(v["product_files"], serde_json::json!(["src/cima.rs", "src/medio.rs", "src/raiz.rs"]), "{v}");
+    assert_eq!(v["other_files"], serde_json::json!([]), "{v}");
+}

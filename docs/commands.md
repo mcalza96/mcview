@@ -46,7 +46,14 @@ answer — the symbol header and the chain, nothing else. It follows exactly the
 uses `--orient` lists (module-level constants included, flagged `via`): one row per
 reached file on its shortest path (from product code when any reaches it), product first and tests and other non-product files
 apart with their own total, the complete list with no cap in text, `--json` and the MCP
-(`mcview_orient` with `impact: true` gives the same chain). A module-level use adds its
+(`mcview_orient` with `impact: true` gives the same chain). Since 0.7.0 the answer
+also lists `product_files` right after the symbol header — every reached product
+file, paths only, sorted — and carries one `scope` block: the measured root,
+the files indexed per language, and whether `[areas]` declares which files are
+tests (if not, it says tests may appear as product). The MCP form is the compact
+one: one row per line with no indent inside the row, and the non-product side
+summarized as its total plus the `other_files` routes; text and `--json` keep
+every `other` row. A module-level use adds its
 file and ends that branch; the chain does not continue through a test; ambiguous uses
 are not followed. When something cannot be assured it says so in a `not assured`
 section, only about files the list does not already hold: how many ambiguous uses it

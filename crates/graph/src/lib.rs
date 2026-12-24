@@ -363,6 +363,11 @@ pub struct Graph {
     /// archivo → nombres que exporta por nombre (fila TypeScript,
     /// T-RUST-19C): con `default_exports`, lo exportado del módulo.
     pub named_exports: BTreeMap<String, Vec<String>>,
+    /// T-RUST-19FF (punto 3): archivo → (nombre exportado → nombre
+    /// local) de `export { a as b }` en el archivo que define `a`
+    /// (since 0.7.0). Un import de `b` resuelve así a `a`, también a
+    /// través de archivos que reexportan.
+    pub export_aliases: BTreeMap<String, BTreeMap<String, String>>,
     /// (archivo, nombre) ambientales (T-RUST-19C): `declare global` /
     /// `declare module`, visibles desde cualquier módulo.
     pub ambient: BTreeSet<(String, String)>,
@@ -1242,6 +1247,10 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         if !facts.named_exports.is_empty() {
             g.named_exports
                 .insert(rel.clone(), facts.named_exports.clone());
+        }
+        if !facts.export_aliases.is_empty() {
+            g.export_aliases
+                .insert(rel.clone(), facts.export_aliases.clone());
         }
         if !facts.reexports.is_empty() {
             g.reexports.insert(
@@ -3952,6 +3961,69 @@ fn resolver_ts_relativo(
     sondear_ts(&unir_rel(dir_de(llamante), literal), archivos)
 }
 
+/// Arma un [`TsConf`] desde el JSON ya parseado de un tsconfig/jsconfig
+/// (T-RUST-19FE): `extends` vale como string o como lista (TS 5), y los
+/// elementos que no son strings no cuentan.
+fn ts_conf_de(v: &serde_json::Value) -> TsConf {
+    let co = v.get("compilerOptions");
+    let base_url = co
+        .and_then(|c| c.get("baseUrl"))
+        .and_then(|b| b.as_str())
+        .map(|s| s.to_owned());
+    let paths = co
+        .and_then(|c| c.get("paths"))
+        .and_then(|p| p.as_object())
+        .map(|o| {
+            o.iter()
+                .map(|(k, val)| {
+                    let substs = val
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|x| x.as_str().map(|s| s.to_owned()))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    (k.clone(), substs)
+                })
+                .collect::<Vec<_>>()
+        });
+    let extends = match v.get("extends") {
+        Some(serde_json::Value::String(s)) => vec![s.clone()],
+        Some(serde_json::Value::Array(a)) => a
+            .iter()
+            .filter_map(|x| x.as_str().map(|s| s.to_owned()))
+            .collect(),
+        _ => Vec::new(),
+    };
+    TsConf {
+        base_url,
+        paths,
+        extends,
+    }
+}
+
+/// El aviso de un tsconfig/jsconfig que existe pero no se puede leer
+/// (T-RUST-19FE): una vez por archivo y proceso (la clave es la ruta
+/// completa: un servidor largo puede servir más de un proyecto), por la
+/// vía habitual de avisos (`mcview: warning: …` a stderr, como `[seams]`).
+fn avisar_tsconfig_ilegible(rel_conf: &str, ruta: &std::path::Path) {
+    use std::sync::{Mutex, OnceLock};
+    static AVISADOS: OnceLock<Mutex<BTreeSet<String>>> = OnceLock::new();
+    let avisados = AVISADOS.get_or_init(|| Mutex::new(BTreeSet::new()));
+    let clave = ruta.to_string_lossy().into_owned();
+    let primero = match avisados.lock() {
+        Ok(mut set) => set.insert(clave),
+        Err(_) => true,
+    };
+    if primero {
+        eprintln!(
+            "mcview: warning: {} could not be read, so its aliases were not applied",
+            mcview_facts::display(rel_conf)
+        );
+    }
+}
+
 /// Un `tsconfig.json`/`jsconfig.json` ya parseado (T-RUST-19B): solo lo que
 /// la resolución necesita. Todo opcional: un tsconfig sin
 /// `compilerOptions` igual aporta su `extends`.
@@ -3961,7 +4033,9 @@ type TsPathsRaw = Vec<(String, Vec<String>)>;
 struct TsConf {
     base_url: Option<String>,
     paths: Option<TsPathsRaw>,
-    extends: Option<String>,
+    /// `extends` tal como lo escribe TypeScript: un string o una lista
+    /// (TS 5). En la lista manda el último que define cada campo.
+    extends: Vec<String>,
 }
 
 /// Configuración efectiva de ts/jsconfig para un llamante (T-RUST-19B):
@@ -4528,45 +4602,34 @@ impl TsCtx {
         if let Some(hit) = self.archivos.get(rel_conf) {
             return hit.clone();
         }
-        let conf = std::fs::read_to_string(self.root.join(rel_conf))
-            .ok()
-            .and_then(|txt| serde_json::from_str::<serde_json::Value>(&txt).ok())
-            .map(|v| {
-                let co = v.get("compilerOptions");
-                let base_url = co
-                    .and_then(|c| c.get("baseUrl"))
-                    .and_then(|b| b.as_str())
-                    .map(|s| s.to_owned());
-                let paths = co
-                    .and_then(|c| c.get("paths"))
-                    .and_then(|p| p.as_object())
-                    .map(|o| {
-                        o.iter()
-                            .map(|(k, val)| {
-                                let substs = val
-                                    .as_array()
-                                    .map(|a| {
-                                        a.iter()
-                                            .filter_map(|x| {
-                                                x.as_str().map(|s| s.to_owned())
-                                            })
-                                            .collect()
-                                    })
-                                    .unwrap_or_default();
-                                (k.clone(), substs)
-                            })
-                            .collect::<Vec<_>>()
-                    });
-                let extends = v
-                    .get("extends")
-                    .and_then(|e| e.as_str())
-                    .map(|s| s.to_owned());
-                TsConf {
-                    base_url,
-                    paths,
-                    extends,
+        // JSONC como TypeScript (T-RUST-19FE): comentarios, comas finales
+        // y BOM se aceptan limpiando con el criterio único de
+        // `mcview_facts::sin_comentarios_jsonc`. Si el archivo existe y aun
+        // así no se puede leer, se avisa una vez y sus alias no aplican;
+        // uno que no existe (un `extends` colgante) calla, como siempre.
+        let ruta = self.root.join(rel_conf);
+        let conf = match std::fs::read_to_string(&ruta) {
+            Ok(txt) => {
+                let parsed = serde_json::from_str::<serde_json::Value>(&txt)
+                    .or_else(|_| {
+                        serde_json::from_str::<serde_json::Value>(
+                            &mcview_facts::sin_comentarios_jsonc(&txt),
+                        )
+                    })
+                    .map(|v| ts_conf_de(&v))
+                    .ok();
+                if parsed.is_none() {
+                    avisar_tsconfig_ilegible(rel_conf, &ruta);
                 }
-            });
+                parsed
+            }
+            Err(_) => {
+                if ruta.is_file() {
+                    avisar_tsconfig_ilegible(rel_conf, &ruta);
+                }
+                None
+            }
+        };
         self.archivos.insert(rel_conf.to_owned(), conf.clone());
         conf
     }
@@ -4586,19 +4649,29 @@ impl TsCtx {
     /// Configuración efectiva: los `paths` del tsconfig más cercano que los
     /// defina (la hija hereda los de la base) y el `baseUrl` más cercano;
     /// los substitutos resuelven contra el `baseUrl` (o el dir del tsconfig
-    /// que aporta los `paths`). Ciclos y `extends` de paquete cortan la
-    /// cadena sin loop (fail-open).
+    /// que aporta los `paths`). Con `extends` como lista (TS 5) manda el
+    /// propio archivo y, tras él, el último de la lista que defina cada
+    /// campo (T-RUST-19FE). Ciclos y `extends` de paquete cortan la cadena
+    /// sin loop (fail-open).
     fn efectiva_sin_memo(&mut self, dir: &str) -> Option<TsEfectiva> {
-        let mut conf_rel = self.tsconfig_para(dir)?;
+        let inicial = self.tsconfig_para(dir)?;
         let mut visitados: BTreeSet<String> = BTreeSet::new();
         let mut paths: Option<(String, TsPathsRaw)> = None;
         let mut base: Option<(String, String)> = None;
-        for _ in 0..10 {
+        // Pila en orden de prioridad: se apilan los `extends` en el orden
+        // escrito y sale primero el último (el que manda tras el propio).
+        let mut pila: Vec<String> = vec![inicial];
+        let mut procesados = 0usize;
+        while let Some(conf_rel) = pila.pop() {
             if !visitados.insert(conf_rel.clone()) {
+                continue;
+            }
+            procesados += 1;
+            if procesados > 10 {
                 break;
             }
             let Some(conf) = self.leer_conf(&conf_rel) else {
-                break;
+                continue;
             };
             let conf_dir = dir_de(&conf_rel).to_owned();
             if paths.is_none() {
@@ -4614,20 +4687,19 @@ impl TsCtx {
             if paths.is_some() && base.is_some() {
                 break;
             }
-            let Some(ext) = conf.extends.clone() else {
-                break;
-            };
-            if !(ext.starts_with("./") || ext.starts_with("../")) {
-                break;
-            }
-            let mut sig = unir_rel(&conf_dir, &ext);
-            if !sig.ends_with(".json") {
-                let con_ext = format!("{sig}.json");
-                if self.root.join(&con_ext).is_file() {
-                    sig = con_ext;
+            for ext in &conf.extends {
+                if !(ext.starts_with("./") || ext.starts_with("../")) {
+                    continue;
                 }
+                let mut sig = unir_rel(&conf_dir, ext);
+                if !sig.ends_with(".json") {
+                    let con_ext = format!("{sig}.json");
+                    if self.root.join(&con_ext).is_file() {
+                        sig = con_ext;
+                    }
+                }
+                pila.push(sig);
             }
-            conf_rel = sig;
         }
         let (dir_p, pats) = match paths {
             Some((d, p)) => (d, p),
@@ -5235,7 +5307,20 @@ fn destinos_por_cadena(
             // `export * from` nunca reexporta default: no se sigue.
             continue;
         }
-        // Nombrado.
+        // Nombrado. T-RUST-19FF (punto 3): `export { a as b }` en el
+        // propio archivo — el importado `b` nombra al símbolo local `a`.
+        if let Some(local) = g
+            .export_aliases
+            .get(&arch)
+            .and_then(|m| m.get(&buscado))
+            .cloned()
+        {
+            let directos = directos_por_nombre(g, &arch, &local);
+            if !directos.is_empty() {
+                destinos.extend(directos);
+                continue;
+            }
+        }
         let directos = directos_por_nombre(g, &arch, &buscado);
         if !directos.is_empty() {
             destinos.extend(directos);

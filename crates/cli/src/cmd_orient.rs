@@ -598,7 +598,30 @@ fn impacto_linea(r: &mcview_views::orient::ImpactRow) -> String {
 /// 0.7.0): only the symbol header and the chain — product first, the
 /// rest apart with its own total, every row (no cap), and a
 /// `not assured` section only when there is something to warn about.
-fn print_impact(impacts: &[mcview_views::orient::SymbolImpact]) {
+fn print_impact(
+    impacts: &[mcview_views::orient::SymbolImpact],
+    scope: Option<&mcview_views::orient::ImpactScope>,
+) {
+    // T-RUST-19FB (since 0.7.0): the measured scope, once per
+    // answer, before any per-symbol chain.
+    if let Some(scope) = scope {
+        println!("\n  scope: root {}", display(&scope.root));
+        if scope.files_by_language.is_empty() {
+            println!("    files by language: none");
+        } else {
+            let por_lenguaje: Vec<String> = scope
+                .files_by_language
+                .iter()
+                .map(|(lang, n)| format!("{lang} {n}"))
+                .collect();
+            println!("    files by language: {}", por_lenguaje.join(", "));
+        }
+        if scope.tests_declared {
+            println!("    tests: declared in [areas]");
+        } else {
+            println!("    tests: {}", display(&scope.note));
+        }
+    }
     for imp in impacts {
         println!(
             "\n  IMPACT — {}   {}:{}   {}",
@@ -607,6 +630,16 @@ fn print_impact(impacts: &[mcview_views::orient::SymbolImpact]) {
             imp.line,
             imp.state
         );
+        // T-RUST-19FB (since 0.7.0): every reached product file,
+        // paths only, right after the symbol header.
+        if imp.product_files.is_empty() {
+            println!("  product files: (none)");
+        } else {
+            println!("  product files:");
+            for f in &imp.product_files {
+                println!("    {}", display(f));
+            }
+        }
         if imp.product.is_empty() && imp.other.is_empty() {
             println!(
                 "  no firm uses — nothing reaches this symbol with firm evidence; \
@@ -712,18 +745,20 @@ fn run_impact(ctx: &mut Ctx) {
             std::process::exit(2);
         }
         Ok(impacts) => {
+            let scope = ctx.index.impact_scope();
             if as_json {
                 let out = serde_json::json!({
                     "target": target,
                     "kind": "symbol",
                     "impact": impacts,
+                    "scope": scope,
                 });
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&json_for_display(out)).unwrap()
                 );
             } else {
-                print_impact(&impacts);
+                print_impact(&impacts, Some(&scope));
             }
         }
     }

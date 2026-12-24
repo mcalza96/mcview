@@ -16,6 +16,36 @@ When you upgrade:
 
 ### Added
 
+- TypeScript and Python (since 0.7.0): one function with overload
+  signatures (`export function f(...): ...;` in TypeScript, `@overload`
+  in Python — bare, dotted or imported under another name) is a single
+  symbol, at the implementation's line; with signatures only (`.d.ts`,
+  `declare`, `.pyi` stubs, ambient blocks) it is one symbol at the first
+  signature. Same-named functions in other scopes, classes or Python
+  `if`/`else` branches are not overloads and stay separate.
+- TypeScript and JavaScript (since 0.7.0): a module-level `const` whose
+  value is a call to a plain name whose first argument is a function
+  written inline is a function, whatever the wrapper is
+  called; the fixed wrapper list keeps covering dotted callees and
+  identifier arguments. A method call on a value (`lista.map(fn)`) and
+  a function that comes after another argument (`relations(table, fn)`)
+  or nested inside an argument object do not count.
+- TypeScript and JavaScript (since 0.7.0): `import { b }` from a file
+  with `export { a as b }` is a firm use of `a` — also for
+  `export { a as default }` and through files that re-export `b`.
+- `--init` no longer narrows `project.root` to `src/`/`app/`/`lib/`/`source`
+  when measured code lives outside it (since 0.7.0): it took a folder holding
+  at least half the files, and the rest was never measured. Now the folder
+  is the root only when every counted file is inside it — tests, examples,
+  tooling, generated, external and excluded files do not count, and neither
+  does loose root configuration (`setup.py`, `conftest.py`, `*.config.ts`);
+  otherwise the root stays `.` and the note `--init` already prints says how
+  many files are inside, how many would be left outside, and one example.
+  Existing configurations are not rewritten: with `root = "app"` by hand,
+  `--orient` on a target that names an existing file outside that root now
+  says the file exists, names the configured root, and that it was not
+  measured — and so does a file under the root that `[exclude]` keeps out,
+  naming the rule. `--impact` answers are unchanged.
 - TypeScript and JavaScript (since 0.7.0): a name imported from a package
   that is certainly external — a Node.js builtin (`node:fs`, `fs`, `path`,
   subpaths included) or a package declared in a `package.json` of the
@@ -26,6 +56,16 @@ When you upgrade:
   the project. This covers named, renamed, default and namespace
   imports, `require` and re-exports; in every other case resolution is
   exactly as before.
+- The `--impact` answer now fits whole and says what code it covers (since
+  0.7.0): the MCP form is still one JSON document, but each product row is one
+  compact line with no indent inside it, `product_files` (every reached product
+  file, paths only, sorted) comes right after the symbol header, and the
+  non-product side is summarized as its total plus the `other_files` routes —
+  text and `--json` keep every row. Every impact answer (text, `--json`, MCP)
+  carries one `scope` block: the measured root, how many files were indexed
+  per language, and whether the project declares its tests in `[areas]`; when
+  it does not, the block says tests may appear as product. No file reached,
+  state or mass changes.
 - `--orient <file>::<symbol> --impact` (since 0.7.0) now answers what breaks if
   that function changes: every file that reaches it directly or indirectly,
   following exactly the firm uses `--orient` lists (module-level constants
@@ -103,6 +143,13 @@ When you upgrade:
   keep their firm resolution. In TypeScript, an object-literal key
   (`{ ok: true }`) is no longer a use either; the shorthand (`{ ok }`)
   still is.
+- TypeScript and JavaScript (since 0.7.0): `tsconfig.json`/`jsconfig.json`
+  are now read as TypeScript reads them: `//` and `/* */` comments,
+  trailing commas and a leading BOM no longer discard every `paths`
+  alias, and `extends` also accepts a list (TypeScript 5), with the
+  last entry that defines each field winning after the file itself. A
+  config file that exists but still cannot be read says so once on
+  stderr, naming the file and that its aliases were not applied.
 - A lazily loaded component (`dynamic(() => import("./Badge").then((m) => m.Badge))`,
   `lazy(...)` likewise) is now a firm use of the imported module's export even
   when the local constant receiving it has the same name (since 0.7.0): `m.X`

@@ -167,7 +167,12 @@ reading the code.
   `mcview --orient <file>::<symbol> --impact` (since 0.7.0), or `mcview_orient`
   with `impact: true`, follows the firm uses transitively (`via` rows included)
   and lists every file that reaches the symbol, product first, one row per file
-  on its shortest path. It follows executing code, so a file that only uses a
+  on its shortest path. Right after the header comes `product_files` (paths
+  only, sorted; since 0.7.0), and the answer carries one `scope` block: the
+  measured root, files indexed per language, and whether tests are declared in
+  `[areas]` — if not, tests may appear as product. In the MCP the non-product
+  side is summarized as its total plus `other_files` routes (no row per file);
+  text and `--json` keep every row. It follows executing code, so a file that only uses a
   derived type does not appear; ambiguous uses in files it does not list are
   counted under `not assured` and never followed: check those files yourself.
 - **No path found is not "no path".** If `--sequence A --to B` finds nothing,

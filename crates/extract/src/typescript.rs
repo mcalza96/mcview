@@ -196,7 +196,11 @@ fn ligan_field(kind: &str) -> Option<&'static str> {
 
 /// `ts.py:_WRAP_FUNCTION`: calls that wrap a function and return a function.
 /// T-RUST-19J retorno 2: entra `unstable_cache` (el `cache` de datos de
-/// Next; el `cfg = buildConfig(…)` de paridad sigue fuera a propósito).
+/// Next). T-RUST-19FF: la lista fija ya no es la única vía — ver
+/// [`is_functional`]: una llamada a un nombre simple con una función
+/// escrita ahí mismo como argumento directo también cuenta, sea cual
+/// sea el nombre de la envoltura, pero solo en una constante de módulo
+/// con identificador simple (retorno T-RUST-19FF).
 const WRAP_FUNCTION: &[&str] = &[
     "memo",
     "forwardRef",
@@ -223,9 +227,58 @@ fn declared_name(node: Node, src: &str) -> Option<String> {
         .map(|n| text(n, src).to_owned())
 }
 
-/// `ts.py:_walk`: preorder, children left to right.
+/// T-RUST-19FF (retorno, punto 2): ¿el declarador es una constante de
+/// **módulo**? Su declaración directa cuelga del `program`, sola o bajo
+/// un `export_statement` de nivel superior. Dentro de una función (o de
+/// cualquier otro bloque) no lo es.
+fn es_constante_de_modulo(node: Node) -> bool {
+    let Some(decl) = node.parent() else {
+        return false;
+    };
+    if !matches!(decl.kind(), "lexical_declaration" | "variable_declaration") {
+        return false;
+    }
+    match decl.parent() {
+        Some(p) if p.kind() == "program" => true,
+        Some(p) if p.kind() == "export_statement" => {
+            p.parent().map(|g| g.kind() == "program").unwrap_or(false)
+        }
+        _ => false,
+    }
+}
+
 /// `ts.py:_is_functional`.
+///
+/// T-RUST-19FF (punto 2): además de la lista fija [`WRAP_FUNCTION`], una
+/// llamada a un **nombre simple** (el callee es un `identifier` pelado,
+/// sin punto) que recibe una función **escrita ahí mismo** como primer
+/// argumento vuelve función a la constante, sea cual sea el nombre de la
+/// envoltura (`export const camel = memoizar((s) => …)`). La regla de
+/// forma descarta las dos trampas corrientes:
+/// - un método de un valor (`const n = lista.map((x) => …)`): el callee
+///   es un `member_expression`, no un nombre simple — no cuenta (salvo
+///   que el último segmento esté en la lista fija, como `React.memo`);
+/// - una función dentro de un objeto argumento
+///   (`const srv = crear({ alIniciar: () => … })`): no es argumento
+///   directo de la llamada, así que tampoco cuenta;
+/// - una función después de otro argumento
+///   (`const r = relations(tabla, (h) => …)`): configura un valor, no
+///   es lo envuelto — tampoco cuenta.
+///
+/// Retorno T-RUST-19FF: la vía genérica vale **solo** para una constante
+/// de módulo (exportada o no) cuyo nombre es un identificador simple, no
+/// un patrón. Una constante local conserva la conducta de `main`: dentro
+/// de una función, `const total = useMemo(() => …, [x])` es un valor, y
+/// `const { result } = renderHook(() => …)` nunca crea un símbolo con el
+/// texto del patrón. La vía de [`WRAP_FUNCTION`] no cambia, tampoco
+/// dentro de funciones.
 fn is_functional(node: Node, src: &str) -> bool {
+    fn es_funcion_escrita(n: Node) -> bool {
+        matches!(
+            n.kind(),
+            "arrow_function" | "function_expression" | "function"
+        )
+    }
     let Some(v) = node.child_by_field_name("value") else {
         return false;
     };
@@ -235,22 +288,136 @@ fn is_functional(node: Node, src: &str) -> bool {
             let Some(f) = v.child_by_field_name("function") else {
                 return false;
             };
-            let last = text(f, src).rsplit('.').next().unwrap_or("");
-            if !WRAP_FUNCTION.contains(&last) {
-                return false;
-            }
             let Some(args) = v.child_by_field_name("arguments") else {
                 return false;
             };
-            children_of(args).iter().any(|h| {
-                matches!(
-                    h.kind(),
-                    "arrow_function" | "function_expression" | "function" | "identifier"
-                )
-            })
+            let hijos = children_of(args);
+            let funcion_primera = hijos
+                .iter()
+                .find(|h| h.is_named() && h.kind() != "comment")
+                .is_some_and(|h| es_funcion_escrita(*h));
+            // Vía histórica: nombre de la lista fija (con punto vale el
+            // último segmento) y cualquier argumento función o
+            // identificador (`memo(G)`).
+            let last = text(f, src).rsplit('.').next().unwrap_or("");
+            if WRAP_FUNCTION.contains(&last)
+                && hijos
+                    .iter()
+                    .any(|h| es_funcion_escrita(*h) || h.kind() == "identifier")
+            {
+                return true;
+            }
+            // Vía T-RUST-19FF (retorno): nombre simple + función escrita
+            // ahí mismo como primer argumento, solo para una constante
+            // de módulo con identificador simple (nunca un patrón).
+            let nombre_simple = node
+                .child_by_field_name("name")
+                .map(|n| n.kind() == "identifier")
+                .unwrap_or(false);
+            f.kind() == "identifier"
+                && funcion_primera
+                && nombre_simple
+                && es_constante_de_modulo(node)
         }
         _ => false,
     }
+}
+
+/// T-RUST-19FF (punto 1): ids de nodo de las **firmas** de sobrecarga que
+/// no son símbolo propio. En cada contenedor de sentencias (`program`,
+/// `statement_block`), una racha de declaraciones de función **seguidas**
+/// (hermanas directas, tras desenvolver `export`/`declare`), con el mismo
+/// nombre y **al menos una firma sin cuerpo** (`function_signature`), es
+/// una sola función: si la racha trae cuerpo, quedan los cuerpos (la
+/// implementación) y se suprimen las firmas; si solo hay firmas (`.d.ts`,
+/// `declare`, bloque ambiental), queda la primera. Dos funciones del
+/// mismo nombre en contenedores distintos (otro ámbito, otra clase, ramas
+/// de un `if`) nunca se juntan, y dos cuerpos seguidos sin firmas tampoco
+/// (redeclaración corriente, no sobrecarga).
+fn firmas_sobrecarga_suprimidas(root: Node, src: &str) -> BTreeSet<usize> {
+    fn desenvolver(mut n: Node) -> Node {
+        loop {
+            if !matches!(n.kind(), "export_statement" | "ambient_declaration") {
+                return n;
+            }
+            match n
+                .child_by_field_name("declaration")
+                // `declare function …`: el `ambient_declaration` no siempre
+                // expone el campo `declaration`; su único hijo nombrado es
+                // la firma.
+                .or_else(|| children_of(n).into_iter().find(|h| h.is_named()))
+            {
+                Some(d) => n = d,
+                None => return n,
+            }
+        }
+    }
+    let mut suprimidas = BTreeSet::new();
+    for cont in crate::walk_nodes(root) {
+        if !matches!(cont.kind(), "program" | "statement_block" | "class_body") {
+            continue;
+        }
+        // Rachas de hermanas con nombre: (nodo, ¿sin cuerpo?) por sentencia.
+        let mut racha: Vec<(usize, bool)> = Vec::new();
+        let mut nombre_racha: Option<String> = None;
+        let cerrar = |racha: &mut Vec<(usize, bool)>, suprimidas: &mut BTreeSet<usize>| {
+            if racha.is_empty() {
+                return;
+            }
+            let hay_cuerpo = racha.iter().any(|(_, sin_cuerpo)| !sin_cuerpo);
+            let hay_firma = racha.iter().any(|(_, sin_cuerpo)| *sin_cuerpo);
+            if !hay_firma {
+                racha.clear();
+                return;
+            }
+            if hay_cuerpo {
+                for (id, sin_cuerpo) in racha.iter() {
+                    if *sin_cuerpo {
+                        suprimidas.insert(*id);
+                    }
+                }
+            } else {
+                for (id, _) in racha.iter().skip(1) {
+                    suprimidas.insert(*id);
+                }
+            }
+            racha.clear();
+        };
+        for hija in children_of(cont) {
+            if !hija.is_named() {
+                continue;
+            }
+            let decl = desenvolver(hija);
+            let es_funcion = declares_kind(decl.kind()) == Some("function");
+            let nombre = if es_funcion {
+                declared_name(decl, src).filter(|s| !s.is_empty())
+            } else {
+                None
+            };
+            match nombre {
+                Some(nm) if nombre_racha.as_deref() == Some(nm.as_str()) => {
+                    racha.push((
+                        decl.id(),
+                        decl.child_by_field_name("body").is_none(),
+                    ));
+                }
+                Some(nm) => {
+                    cerrar(&mut racha, &mut suprimidas);
+                    nombre_racha = Some(nm);
+                    racha.push((
+                        decl.id(),
+                        decl.child_by_field_name("body").is_none(),
+                    ));
+                }
+                None => {
+                    cerrar(&mut racha, &mut suprimidas);
+                    nombre_racha = None;
+                }
+            }
+        }
+        cerrar(&mut racha, &mut suprimidas);
+    }
+    suprimidas
 }
 
 /// T-RUST-18V: inner text of a plain `string` node (`"x"`, `'x'`), quotes
@@ -874,6 +1041,55 @@ fn default_exported_name(node: Node, src: &str) -> Option<String> {
         }
     }
     without_token
+}
+
+/// T-RUST-19FF (punto 3): pares (exportado, local) de esta
+/// `export_statement` sin `source`: `export { a as b }` → (`b`, `a`).
+/// El alias `default` no entra (vive en `default_exports`, igual que en
+/// [`named_exported_names`]); sin alias no hay par (el nombre exportado
+/// ya es el local). Guardas espejo de `named_exported_names`.
+fn export_aliases_de(node: Node, src: &str) -> Vec<(String, String)> {
+    if node.kind() != "export_statement" {
+        return Vec::new();
+    }
+    if node.child_by_field_name("source").is_some() {
+        return Vec::new();
+    }
+    if children_of(node)
+        .iter()
+        .any(|k| !k.is_named() && k.kind() == "default")
+    {
+        return Vec::new();
+    }
+    let mut out: Vec<(String, String)> = Vec::new();
+    for h in children_of(node) {
+        if !h.is_named() || h.kind() != "export_clause" {
+            continue;
+        }
+        for spec in children_of(h) {
+            if spec.kind() != "export_specifier" {
+                continue;
+            }
+            let Some(local) = spec
+                .child_by_field_name("name")
+                .map(|nm| text(nm, src).to_owned())
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let Some(alias) = spec
+                .child_by_field_name("alias")
+                .map(|a| text(a, src).to_owned())
+                .filter(|s| !s.is_empty() && s != "default" && *s != local)
+            else {
+                continue;
+            };
+            if !out.iter().any(|(exp, _)| exp == &alias) {
+                out.push((alias, local));
+            }
+        }
+    }
+    out
 }
 
 /// T-RUST-18T (retorno M-474): the names this `export_statement` exports BY
@@ -2508,6 +2724,9 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         }
     }
 
+    // T-RUST-19FF (punto 1): firmas de sobrecarga suprimidas antes del
+    // inventario (quedan el cuerpo, o la primera firma si no hay cuerpo).
+    let firmas_suprimidas = firmas_sobrecarga_suprimidas(root, src);
     // Inventory, walk order first (`ts.py:_build` step 1).
     let mut symbols_walk: Vec<SymbolFact> = Vec::new();
     let mut por_nodo: BTreeMap<(u32, String), Node> = BTreeMap::new();
@@ -2529,6 +2748,9 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         let Some(name) = declared_name(n, src).filter(|s| !s.is_empty()) else {
             continue;
         };
+        if firmas_suprimidas.contains(&n.id()) {
+            continue;
+        }
         let line = (n.start_position().row + 1) as u32;
         let end = (n.end_position().row + 1) as u32;
         por_nodo.insert((line, name.clone()), n);
@@ -2580,6 +2802,8 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     // T-RUST-18T (retorno M-474): what this file exports by name, in walk
     // order (the homonym view only counts exported, non-default functions).
     let mut named_exports: Vec<String> = Vec::new();
+    // T-RUST-19FF (punto 3): exportado → local (`export { a as b }`).
+    let mut export_aliases: BTreeMap<String, String> = BTreeMap::new();
     // T-RUST-18V: relative specs this file indexes with a non-literal key
     // (`controller[name]` where `controller` is an imported module). Only
     // then do same-file text literals count as uses of that module's
@@ -3079,6 +3303,9 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                         named_exports.push(nm);
                     }
                 }
+                for (exp, local) in export_aliases_de(n, src) {
+                    export_aliases.entry(exp).or_insert(local);
+                }
             }
             _ => {}
         }
@@ -3149,6 +3376,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         blocks: Vec::new(),
         default_exports,
         named_exports,
+        export_aliases,
         strings: Vec::new(),
         is_module: modulo,
         imports: importes,
@@ -3194,6 +3422,8 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
     let mut importes: BTreeMap<String, ImportBinding> = BTreeMap::new();
     let mut ambiente: BTreeSet<String> = BTreeSet::new();
     let mut reexps: Vec<Reexport> = Vec::new();
+    // T-RUST-19FF (punto 3): los alias de export de las islas, como el resto.
+    let mut export_aliases: BTreeMap<String, String> = BTreeMap::new();
     let mut esperas: Vec<FunctionWaits> = Vec::new();
     let mut bordes: Vec<SuspenseBoundary> = Vec::new();
     let mut const_tables: Vec<ConstTable> = Vec::new();
@@ -3214,6 +3444,9 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         }
         ambiente.extend(std::mem::take(&mut facts.ambient));
         reexps.extend(std::mem::take(&mut facts.reexports));
+        for (exp, local) in std::mem::take(&mut facts.export_aliases) {
+            export_aliases.entry(exp).or_insert(local);
+        }
         // T-RUST-19H: las esperas y los bordes se heredan de las islas con
         // sus líneas corridas a coordenadas del archivo (los pasos van
         // adentro). Sin directiva: las islas no traen prólogo de archivo.
@@ -3282,6 +3515,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         blocks: Vec::new(),
         default_exports: Vec::new(),
         named_exports: Vec::new(),
+        export_aliases,
         strings: Vec::new(),
         is_module: modulo,
         imports: importes,

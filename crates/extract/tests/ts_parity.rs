@@ -183,6 +183,19 @@ fn nested_component_and_inline_type_are_symbols_with_inherited_scope() {
                 // T-RUST-04Q: only the Rust row resolves modules.
                 module: String::new(),
             },
+            // T-RUST-19FF (punto 2): `cfg = buildConfig(() => 1)` es
+            // llamada a un nombre simple con una función escrita ahí
+            // mismo: la envoltura ya no necesita estar en la lista fija.
+            // Esta aserción cambia porque el punto 2 manda ese cambio;
+            // el golden de arriba no se movió.
+            SymbolFact {
+                name: "cfg".to_owned(),
+                kind: "function".to_owned(),
+                line: 7,
+                end: 7,
+                // T-RUST-04Q: only the Rust row resolves modules.
+                module: String::new(),
+            },
             SymbolFact {
                 name: "outer".to_owned(),
                 kind: "function".to_owned(),
@@ -192,7 +205,7 @@ fn nested_component_and_inline_type_are_symbols_with_inherited_scope() {
                 module: String::new(),
             },
         ],
-        "cfg (call wrap outside _WRAP_FUNCTION) is not a symbol"
+        "cfg (simple-name wrap with an inline function) is a symbol since 0.7.0"
     );
     assert_eq!(
         facts.locales,

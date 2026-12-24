@@ -158,6 +158,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         // T-RUST-18M: fila Rust, sin default-exports.
         default_exports: Vec::new(),
         named_exports: Vec::new(),
+        export_aliases: BTreeMap::new(),
         strings: Vec::new(),
         // T-RUST-19C: solo la fila TypeScript distingue módulos, enlaces
         // y ambientes.
@@ -225,6 +226,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         // T-RUST-18M: fila Rust, sin default-exports.
         default_exports: Vec::new(),
         named_exports: Vec::new(),
+        export_aliases: BTreeMap::new(),
         strings: Vec::new(),
         // T-RUST-19C: solo la fila TypeScript distingue módulos, enlaces
         // y ambientes.

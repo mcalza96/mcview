@@ -74,7 +74,7 @@ pub fn enlace_archivo_dentro(root_canon: Option<&Path>, path: &Path, es_enlace: 
 pub fn avisar_enlaces_omitidos(omitidos: usize) {
     if omitidos > 0 {
         eprintln!(
-            "warning: {omitidos} source file(s) omitted: symbolic link target outside the project root"
+            "warning: {omitidos} source file(s) omitted: symbolic link target missing or outside the project root"
         );
     }
 }

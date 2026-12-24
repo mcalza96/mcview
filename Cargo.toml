@@ -4,7 +4,7 @@ members = ["crates/facts", "crates/graph", "crates/views", "crates/extract", "cr
 
 [workspace.package]
 edition = "2021"
-version = "0.5.0"
+version = "0.6.0"
 
 # Tests and debug builds parse real code through tree-sitter (C) and other
 # dependencies; unoptimized, they made the suite about 4x slower (cargo test

@@ -214,43 +214,104 @@ fn by_module(graph: &Graph, cfg: &ProjectConfig, name: &str) -> ResolvedTarget {
     }
 }
 
-/// El selector de un target calificado: `ruta::símbolo` o `ruta:línea`.
+/// El selector de un target calificado (T-RUST-19EW): `ruta::símbolo`,
+/// `ruta:símbolo`, `ruta:línea`, `ruta:línea:símbolo` (el id exacto) o
+/// `ruta#símbolo`. Las variantes que comparten selección se distinguen
+/// solo donde la salida histórica las distinguía (paso 0.5).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QualifiedTarget<'a> {
     Symbol { path: &'a str, symbol: &'a str },
+    SingleSymbol { path: &'a str, symbol: &'a str },
+    HashSymbol { path: &'a str, symbol: &'a str },
     Line { path: &'a str, line: u32 },
+    Id {
+        path: &'a str,
+        line: u32,
+        symbol: &'a str,
+    },
 }
 
-/// Parsea `ruta::símbolo` (doble dos puntos) o `ruta:línea` (un entero).
-/// `Tipo::método` sin archivo no resuelve en el paso calificado: la ruta no
-/// existe y el target sigue su curso como nombre. `file:símbolo` de un solo
-/// dos puntos no entra aquí (paso 0.5).
+/// Parsea las formas calificadas de T-RUST-19EW, de la más específica a
+/// la más general: primero el id `ruta:línea:símbolo` (un entero entre
+/// dos puntos simples), después `ruta::símbolo`, `ruta#símbolo`,
+/// `ruta:línea` y por último `ruta:símbolo` de un solo dos puntos. El
+/// parseo es desde la derecha: en `C:\repo\a.rs:10:f` la unidad no es un
+/// selector y la ruta conserva su dos puntos. `Tipo::método` sin archivo
+/// parsea como `ruta::símbolo`, no matchea ningún archivo y el target
+/// sigue su curso como nombre.
 pub fn parse_qualified_target(target: &str) -> Option<QualifiedTarget<'_>> {
     let t = target.trim().trim_end_matches('/');
+    let es_selector = |s: &str| {
+        !s.is_empty()
+            && !s.bytes().all(|b| b.is_ascii_digit())
+            && !s.contains('/')
+            && !s.contains('\\')
+            && !s.contains('#')
+    };
+    if let Some((head, symbol)) = t.rsplit_once(':') {
+        if es_selector(symbol) {
+            if let Some((path, linea)) = head.rsplit_once(':') {
+                if !path.is_empty()
+                    && !path.ends_with(':')
+                    && !linea.is_empty()
+                    && linea.bytes().all(|b| b.is_ascii_digit())
+                {
+                    if let Ok(line) = linea.parse() {
+                        return Some(QualifiedTarget::Id { path, line, symbol });
+                    }
+                }
+            }
+        }
+    }
     if let Some((path, symbol)) = t.rsplit_once("::") {
         if !path.is_empty() && !symbol.is_empty() {
             return Some(QualifiedTarget::Symbol { path, symbol });
         }
     }
+    if let Some((path, symbol)) = t.rsplit_once('#') {
+        if !path.is_empty()
+            && !symbol.is_empty()
+            && !symbol.contains('/')
+            && !symbol.contains('\\')
+            && !symbol.contains(':')
+        {
+            return Some(QualifiedTarget::HashSymbol { path, symbol });
+        }
+    }
     let (path, selector) = t.rsplit_once(':')?;
-    if path.is_empty() || selector.is_empty() || !selector.bytes().all(|b| b.is_ascii_digit()) {
+    if path.is_empty() || selector.is_empty() || path.ends_with(':') {
         return None;
     }
-    Some(QualifiedTarget::Line {
+    if selector.bytes().all(|b| b.is_ascii_digit()) {
+        return Some(QualifiedTarget::Line {
+            path,
+            line: selector.parse().ok()?,
+        });
+    }
+    if !es_selector(selector) {
+        return None;
+    }
+    Some(QualifiedTarget::SingleSymbol {
         path,
-        line: selector.parse().ok()?,
+        symbol: selector,
     })
 }
 
 /// Los símbolos de la ruta que el selector elige: por nombre, o por línea
-/// (el span que la contiene, el más ajustado). Orden de grafo.
+/// (el span que la contiene, el más ajustado). Orden de grafo. Para el id
+/// `ruta:línea:símbolo` manda el id exacto; si la línea ya no calza vale
+/// el único `símbolo` de la ruta, y con varios el que contiene la línea
+/// (el más ajustado si hay más de uno conteniéndola); si ninguno, vacío
+/// y el llamador sigue hasta el error, nunca adivina (T-RUST-19EW).
 fn select_qualified<'g>(
     graph: &'g Graph,
     q: &QualifiedTarget<'_>,
 ) -> Vec<&'g crate::graph::Symbol> {
-    let norm = |p: &str| p.strip_prefix("./").unwrap_or(p).to_owned();
+    let norm = |p: &str| p.strip_prefix("./").unwrap_or(p).replace('\\', "/");
     match q {
-        QualifiedTarget::Symbol { path, symbol } => {
+        QualifiedTarget::Symbol { path, symbol }
+        | QualifiedTarget::SingleSymbol { path, symbol }
+        | QualifiedTarget::HashSymbol { path, symbol } => {
             let path = norm(path);
             graph
                 .symbols
@@ -264,6 +325,30 @@ fn select_qualified<'g>(
                 .symbols
                 .iter()
                 .filter(|s| s.file == path && s.line <= *line && *line <= s.end)
+                .collect();
+            if let Some(min) = inside.iter().map(|s| s.end.saturating_sub(s.line)).min() {
+                inside.retain(|s| s.end.saturating_sub(s.line) == min);
+            }
+            inside
+        }
+        QualifiedTarget::Id { path, line, symbol } => {
+            let path = norm(path);
+            let named: Vec<&crate::graph::Symbol> = graph
+                .symbols
+                .iter()
+                .filter(|s| s.file == path && s.name == *symbol)
+                .collect();
+            let exact: Vec<&crate::graph::Symbol> =
+                named.iter().filter(|s| s.line == *line).copied().collect();
+            if !exact.is_empty() {
+                return exact;
+            }
+            if named.len() == 1 {
+                return named;
+            }
+            let mut inside: Vec<&crate::graph::Symbol> = named
+                .into_iter()
+                .filter(|s| s.line <= *line && *line <= s.end)
                 .collect();
             if let Some(min) = inside.iter().map(|s| s.end.saturating_sub(s.line)).min() {
                 inside.retain(|s| s.end.saturating_sub(s.line) == min);
@@ -323,6 +408,62 @@ fn similar_names(graph: &Graph, cfg: &ProjectConfig, obj: &str) -> Vec<String> {
     scored.into_iter().map(|(_, c)| c).collect()
 }
 
+/// La línea de ejemplo válido del error de T-RUST-19EW, en inglés como
+/// toda la salida visible.
+pub(crate) const VALID_FORMS_LINE: &str = "  valid forms (since 0.7.0): name, path::symbol, \
+     path:symbol, path:line, path:line:symbol, path#symbol";
+
+/// `(ruta, símbolo)` de un target calificado, con la ruta normalizada
+/// a la forma del grafo; el símbolo es `""` en la forma `ruta:línea`.
+fn qualified_parts(obj: &str) -> Option<(String, String)> {
+    let norm = |p: &str| p.strip_prefix("./").unwrap_or(p).replace('\\', "/");
+    match parse_qualified_target(obj)? {
+        QualifiedTarget::Symbol { path, symbol }
+        | QualifiedTarget::SingleSymbol { path, symbol }
+        | QualifiedTarget::HashSymbol { path, symbol } => {
+            Some((norm(path), symbol.to_owned()))
+        }
+        QualifiedTarget::Line { path, .. } => Some((norm(path), String::new())),
+        QualifiedTarget::Id { path, symbol, .. } => Some((norm(path), symbol.to_owned())),
+    }
+}
+
+/// Los nombres parecidos a `symbol` entre los definidos en `file`
+/// (T-RUST-19EW); sin símbolo tipeado, o sin parecidos, los nombres del
+/// archivo en orden, hasta ocho.
+fn names_in_file(graph: &Graph, file: &str, symbol: &str) -> Vec<String> {
+    let pool: BTreeSet<String> = graph
+        .symbols
+        .iter()
+        .filter(|s| s.file == file)
+        .map(|s| s.name.clone())
+        .collect();
+    if symbol.is_empty() || symbol.bytes().all(|b| b.is_ascii_digit()) {
+        return pool.into_iter().take(8).collect();
+    }
+    let typed = fold(symbol);
+    let typed_len = typed.chars().count();
+    let mut scored: Vec<(usize, String)> = pool
+        .iter()
+        .filter_map(|cand| {
+            let folded = fold(cand);
+            let len = folded.chars().count();
+            if len.abs_diff(typed_len) > 6 {
+                return None;
+            }
+            let d = mcview_facts::edit_distance(&typed, &folded);
+            let close = (d <= 2 && d * 3 <= typed_len.max(len)) || (d <= 6 && d * 4 < typed_len);
+            close.then_some((d, cand.clone()))
+        })
+        .collect();
+    if scored.is_empty() {
+        return pool.into_iter().take(8).collect();
+    }
+    scored.sort();
+    scored.truncate(3);
+    scored.into_iter().map(|(_, c)| c).collect()
+}
+
 /// `path` without a leading `\\?\` verbatim prefix, when what follows is
 /// a drive path (`C:/...`): the `\\?\` form and the plain form name the
 /// same file on Windows and must compare equal here.
@@ -377,7 +518,16 @@ fn translate_target_path(
         Some(QualifiedTarget::Symbol { path, symbol }) => {
             (path.to_owned(), format!("::{symbol}"))
         }
+        Some(QualifiedTarget::SingleSymbol { path, symbol }) => {
+            (path.to_owned(), format!(":{symbol}"))
+        }
+        Some(QualifiedTarget::HashSymbol { path, symbol }) => {
+            (path.to_owned(), format!("#{symbol}"))
+        }
         Some(QualifiedTarget::Line { path, line }) => (path.to_owned(), format!(":{line}")),
+        Some(QualifiedTarget::Id { path, line, symbol }) => {
+            (path.to_owned(), format!(":{line}:{symbol}"))
+        }
         None => {
             let (arch, simbolo) = split_surface_target(obj);
             let es_file_symbol = !arch.is_empty()
@@ -435,8 +585,10 @@ pub fn resolve(graph: &Graph, cfg: &ProjectConfig, target: &str) -> ResolveOutco
 }
 
 /// `views/orient.py:resolve`: a declared module, a path, or a symbol name,
-/// tried in that order — surfaces first, then `ruta::símbolo`/`ruta:línea`,
-/// `file:symbol`, module (exact, then prefix), path, symbol name, seam
+/// tried in that order — surfaces first, then the qualified forms of
+/// T-RUST-19EW (`ruta::símbolo`, `ruta:símbolo`, `ruta:línea`,
+/// `ruta:línea:símbolo`, `ruta#símbolo`), `file:symbol`, module (exact,
+/// then prefix), path, symbol name, seam
 /// literal. Nothing is guessed: if nothing resolves, the candidates come
 /// back in the error. As a last attempt (T-ONB-04), an existing file
 /// path under the indexed root typed from the project root, the cwd or
@@ -523,38 +675,50 @@ fn resolve_inner(
         // Declared but nothing under it resolved: fall through, as Python.
     }
 
-    // 0.4 — `ruta::símbolo` / `ruta:línea`: la ruta elige la definición,
-    // sea producto o externa (T-RUST-19DL). Un `Tipo::método` sin archivo
-    // no matchea y sigue su curso como nombre.
-    if let Some(q) = parse_qualified_target(obj) {
-        let selected = select_qualified(graph, &q);
-        if !selected.is_empty() {
-            let ids: BTreeSet<String> = selected.iter().map(|s| s.id.clone()).collect();
-            let files: BTreeSet<String> = selected.iter().map(|s| s.file.clone()).collect();
-            let choices: Vec<SymbolChoice> = selected
-                .iter()
-                .map(|s| SymbolChoice {
-                    file: s.file.clone(),
-                    name: s.name.clone(),
-                    line: s.line,
-                    product: !cfg.is_external(&s.file),
-                })
-                .collect();
-            return ResolveOutcome::Target(ResolvedTarget {
-                kind: "symbol".to_owned(),
-                name: obj.to_owned(),
-                files: files.into_iter().collect(),
-                symbol_ids: Some(ids.into_iter().collect()),
-                seam: None,
-                choices,
-                excluded: Vec::new(),
-            });
+    // 0.4 — las formas calificadas de T-RUST-19EW: la ruta elige la
+    // definición, sea producto o externa (T-RUST-19DL). Un `Tipo::método`
+    // sin archivo no matchea y sigue su curso como nombre. La ruta exacta
+    // gana (T-RUST-19EW): un archivo cuyo nombre trae `#` o `:` no se
+    // parte como selector. `ruta:símbolo` conserva la salida del paso
+    // 0.5 (sin `choices`), que es la que `--sequence` siempre listó.
+    let obj_slash = obj.replace('\\', "/");
+    let exact_file = files_all.contains(obj) || files_all.contains(obj_slash.as_str());
+    if !exact_file {
+        if let Some(q) = parse_qualified_target(obj) {
+            let selected = select_qualified(graph, &q);
+            if !selected.is_empty() {
+                let ids: BTreeSet<String> = selected.iter().map(|s| s.id.clone()).collect();
+                let files: BTreeSet<String> = selected.iter().map(|s| s.file.clone()).collect();
+                let choices: Vec<SymbolChoice> =
+                    if matches!(q, QualifiedTarget::SingleSymbol { .. }) {
+                        Vec::new()
+                    } else {
+                        selected
+                            .iter()
+                            .map(|s| SymbolChoice {
+                                file: s.file.clone(),
+                                name: s.name.clone(),
+                                line: s.line,
+                                product: !cfg.is_external(&s.file),
+                            })
+                            .collect()
+                    };
+                return ResolveOutcome::Target(ResolvedTarget {
+                    kind: "symbol".to_owned(),
+                    name: obj.to_owned(),
+                    files: files.into_iter().collect(),
+                    symbol_ids: Some(ids.into_iter().collect()),
+                    seam: None,
+                    choices,
+                    excluded: Vec::new(),
+                });
+            }
         }
     }
 
     // 0.5 — `file.py:symbol`, a first-class target form.
     let (arch_obj, simbolo_obj) = split_surface_target(obj);
-    if !arch_obj.is_empty() {
+    if !arch_obj.is_empty() && !exact_file {
         let ids: BTreeSet<String> = graph
             .symbols
             .iter()
@@ -709,6 +873,23 @@ fn resolve_inner(
     if !similares.is_empty() {
         let nombres: Vec<String> = similares.iter().map(|s| display(s)).collect();
         error.push_str(&format!("\n  did you mean: {}", nombres.join(", ")));
+    }
+    // T-RUST-19EW: un intento calificado que no resuelve muestra un
+    // ejemplo de forma válida y, si el archivo existe, los nombres
+    // parecidos de ese archivo. Un nombre pelado conserva su error
+    // exacto histórico.
+    if parse_qualified_target(obj).is_some() || obj.contains("::") || obj.contains('#') {
+        error.push_str(&format!("\n{VALID_FORMS_LINE}"));
+        if let Some((file, symbol)) = qualified_parts(obj) {
+            if files_all.contains(file.as_str()) {
+                let nombres = names_in_file(graph, &file, &symbol);
+                if !nombres.is_empty() {
+                    let listados: Vec<String> =
+                        nombres.iter().map(|s| display(s)).collect();
+                    error.push_str(&format!("\n  in {}: {}", display(&file), listados.join(", ")));
+                }
+            }
+        }
     }
     ResolveOutcome::Error(ResolveError {
         error,
@@ -1749,4 +1930,158 @@ where
             None => Vec::new(),
         },
     })
+}
+
+#[cfg(test)]
+mod tests_19ew {
+    use super::*;
+    use crate::graph::Symbol;
+
+    fn sym19(id: &str, name: &str, file: &str, line: u32, end: u32) -> Symbol {
+        Symbol {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            kind: "function".to_owned(),
+            file: file.to_owned(),
+            line,
+            end,
+        }
+    }
+
+    fn grafo19() -> Graph {
+        Graph {
+            symbols: vec![
+                sym19("src/a.rs:1:objetivo", "objetivo", "src/a.rs", 1, 5),
+                sym19("src/c.rs:5:handle", "handle", "src/c.rs", 5, 7),
+                sym19("src/c.rs:11:handle", "handle", "src/c.rs", 11, 13),
+                sym19("src/x:1:y", "y", "src/x", 1, 2),
+                sym19("src/x#y:1:z", "z", "src/x#y", 1, 2),
+                sym19("a.rs:1:Tipo::metodo", "Tipo::metodo", "a.rs", 1, 3),
+                sym19("C:/repo/a.rs:10:f", "f", "C:/repo/a.rs", 10, 12),
+            ],
+            ..Graph::default()
+        }
+    }
+
+    fn ids19(graph: &Graph, target: &str) -> Option<Vec<String>> {
+        match resolve(graph, &ProjectConfig::default(), target) {
+            ResolveOutcome::Target(d) => Some(
+                d.symbol_ids
+                    .unwrap_or_else(|| ids_of_choices(graph, &d.choices).into_iter().collect()),
+            ),
+            ResolveOutcome::Error(_) => None,
+        }
+    }
+
+    #[test]
+    fn parseo_de_las_seis_formas_y_la_unidad_windows() {
+        assert_eq!(parse_qualified_target("objetivo"), None);
+        assert_eq!(
+            parse_qualified_target("src/a.rs::objetivo"),
+            Some(QualifiedTarget::Symbol { path: "src/a.rs", symbol: "objetivo" })
+        );
+        assert_eq!(
+            parse_qualified_target("src/a.rs:objetivo"),
+            Some(QualifiedTarget::SingleSymbol { path: "src/a.rs", symbol: "objetivo" })
+        );
+        assert_eq!(
+            parse_qualified_target("src/a.rs:1"),
+            Some(QualifiedTarget::Line { path: "src/a.rs", line: 1 })
+        );
+        assert_eq!(
+            parse_qualified_target("src/a.rs:1:objetivo"),
+            Some(QualifiedTarget::Id { path: "src/a.rs", line: 1, symbol: "objetivo" })
+        );
+        assert_eq!(
+            parse_qualified_target("src/a.rs#objetivo"),
+            Some(QualifiedTarget::HashSymbol { path: "src/a.rs", symbol: "objetivo" })
+        );
+        assert_eq!(
+            parse_qualified_target(r"C:\repo\a.rs:10:f"),
+            Some(QualifiedTarget::Id { path: r"C:\repo\a.rs", line: 10, symbol: "f" })
+        );
+        assert_eq!(
+            parse_qualified_target("C:/repo/a.rs#f"),
+            Some(QualifiedTarget::HashSymbol { path: "C:/repo/a.rs", symbol: "f" })
+        );
+        assert_eq!(parse_qualified_target("C:/repo/a.rs"), None);
+    }
+
+    #[test]
+    fn la_unidad_no_es_un_selector_y_resuelve_por_las_seis() {
+        let g = grafo19();
+        let esperado = Some(vec!["C:/repo/a.rs:10:f".to_owned()]);
+        for forma in [
+            "f",
+            "C:/repo/a.rs::f",
+            "C:/repo/a.rs:f",
+            "C:/repo/a.rs:10",
+            "C:/repo/a.rs:10:f",
+            r"C:\repo\a.rs:10:f",
+            "C:/repo/a.rs#f",
+        ] {
+            // El nombre pelado `f` también vive en `C:/repo/a.rs` en este
+            // grafo mínimo: todas las formas fijan el mismo id.
+            assert_eq!(ids19(&g, forma), esperado, "{forma}");
+        }
+    }
+
+    #[test]
+    fn tipo_metodo_sin_ruta_sigue_resolviendo_como_nombre() {
+        let g = grafo19();
+        assert_eq!(
+            ids19(&g, "Tipo::metodo"),
+            Some(vec!["a.rs:1:Tipo::metodo".to_owned()])
+        );
+    }
+
+    #[test]
+    fn el_archivo_exacto_con_numeral_gana_como_ruta() {
+        let g = grafo19();
+        match resolve(&g, &ProjectConfig::default(), "src/x#y") {
+            ResolveOutcome::Target(d) => {
+                assert_eq!(d.kind, "path");
+                assert_eq!(d.files, vec!["src/x#y".to_owned()]);
+            }
+            ResolveOutcome::Error(e) => panic!("debió resolver como archivo: {e:?}"),
+        }
+    }
+
+    #[test]
+    fn linea_vieja_uno_vale_varios_el_que_contiene_ninguno_error() {
+        let g = grafo19();
+        assert_eq!(
+            ids19(&g, "src/a.rs:999:objetivo"),
+            Some(vec!["src/a.rs:1:objetivo".to_owned()])
+        );
+        assert_eq!(
+            ids19(&g, "src/c.rs:6:handle"),
+            Some(vec!["src/c.rs:5:handle".to_owned()])
+        );
+        assert_eq!(
+            ids19(&g, "src/c.rs:11:handle"),
+            Some(vec!["src/c.rs:11:handle".to_owned()])
+        );
+        assert_eq!(ids19(&g, "src/c.rs:999:handle"), None);
+        match resolve(&g, &ProjectConfig::default(), "src/c.rs:999:handle") {
+            ResolveOutcome::Error(e) => {
+                assert!(e.error.starts_with("did not resolve: src/c.rs:999:handle"), "{}", e.error);
+                assert!(e.error.contains("path::symbol"), "{}", e.error);
+                assert!(e.error.contains("in src/c.rs:"), "{}", e.error);
+                assert!(e.error.contains("handle"), "{}", e.error);
+            }
+            ResolveOutcome::Target(d) => panic!("debió dar error: {d:?}"),
+        }
+    }
+
+    #[test]
+    fn error_de_nombre_pelado_conserva_su_primera_linea_exacta() {
+        let g = grafo19();
+        match resolve(&g, &ProjectConfig::default(), "nada") {
+            ResolveOutcome::Error(e) => {
+                assert_eq!(e.error.lines().next().unwrap(), "did not resolve: nada");
+            }
+            ResolveOutcome::Target(d) => panic!("debió dar error: {d:?}"),
+        }
+    }
 }

@@ -7,7 +7,7 @@
       "properties": {
         "target": {
           "type": "string",
-          "description": "A declared module, a file/directory path, a symbol name (`path::symbol` or `path:line` pins one definition), or a seam literal (a table, an RPC, a route, a tool name)."
+          "description": "A declared module, a file/directory path, a symbol name, or a seam literal (a table, an RPC, a route, a tool name). Accepted forms (since 0.7.0): `name`, `path::symbol`, `path:symbol`, `path:line`, `path:line:symbol`, `path#symbol`."
         },
         "flow": {
           "type": "boolean",
@@ -41,11 +41,11 @@
       "properties": {
         "target": {
           "type": "string",
-          "description": "Entry point: a symbol name, `path::symbol` or `path:line` to pin one definition, `file:symbol` for one exact symbol, a file or a declared module. Use «project▸target» to cross repositories («project▸file:symbol» for one exact symbol there)."
+          "description": "Entry point: a symbol name, a file or a declared module. Accepted forms (since 0.7.0): `name`, `path::symbol`, `path:symbol`, `path:line`, `path:line:symbol`, `path#symbol`. Use «project▸target» to cross repositories («project▸file:symbol» for one exact symbol there)."
         },
         "to": {
           "type": "string",
-          "description": "Destination. With it, nothing on a path to the destination is pruned by mass — which is usually the step that explains how the result is assembled."
+          "description": "Destination. Accepted forms (since 0.7.0): `name`, `path::symbol`, `path:symbol`, `path:line`, `path:line:symbol`, `path#symbol`. With it, nothing on a path to the destination is pruned by mass — which is usually the step that explains how the result is assembled."
         },
         "all": {
           "type": "boolean",
@@ -338,7 +338,7 @@
       "properties": {
         "target": {
           "type": "string",
-          "description": "Optional. A declared module, a file/directory path, or a symbol name. Omit (or all=true) for the whole project."
+          "description": "Optional. A declared module, a file/directory path, or a symbol name. Accepted forms (since 0.7.0): `name`, `path::symbol`, `path:symbol`, `path:line`, `path:line:symbol`, `path#symbol`. Omit (or all=true) for the whole project."
         },
         "all": {
           "type": "boolean",
@@ -394,7 +394,7 @@
       "properties": {
         "target": {
           "type": "string",
-          "description": "A function: its exact id (src/lib.rs:42:caller) or a bare name defined exactly once."
+          "description": "A function. Accepted forms (since 0.7.0): `name`, `path::symbol`, `path:symbol`, `path:line`, `path:line:symbol`, `path#symbol`. A name defined more than once is an error listing the exact ids."
         },
         "project": {
           "type": "string",

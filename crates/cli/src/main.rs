@@ -182,6 +182,7 @@ Orienting yourself:
   mcview --sequence TARGET [--depth N] [--all [--weak] [--full]] [--runtime] [--html|--mermaid [sequence|map]]   what an entry reaches, step by step
   mcview --sequence TARGET --to TARGET [--decisions [--no-collapse]]   everything leading to the destination, and nothing else
   mcview --calls FUNC [--json]          where each call of a function goes, and how it was resolved
+  TARGET forms (since 0.7.0): name, path::symbol, path:symbol, path:line, path:line:symbol, path#symbol — accepted by --orient, --sequence (entry and --to), --duplicates and --calls
   mcview --status STATUS [--limit N] [--procedencia]   symbols in one liveness grade
   mcview --exists FILE [--lang ID]    does this already exist, by name or by shape?
   mcview --route NAME [--html]        what a message crosses between two workspace points

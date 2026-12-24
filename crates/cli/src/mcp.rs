@@ -619,8 +619,8 @@ fn tool_calls(server: &mut Project, args: &Map<String, Value>) -> Result<Value, 
     // Load the call-sites entry on demand, before the snapshot clone;
     // other tools snapshot the main graph without it (19BE rework).
     let _ = server.index.call_sites();
-    let (vgraph, _rank, _pcfg) = server.snapshot();
-    match mcview_views::calls::calls_for(&vgraph, &target) {
+    let (vgraph, _rank, pcfg) = server.snapshot();
+    match mcview_views::calls::calls_for(&vgraph, &pcfg, &target) {
         Ok(r) => Ok(serde_json::to_value(&r).unwrap_or(Value::Null)),
         Err(e) => Err(CallErr::Tool(obj(vec![
             ("error", Value::String(e)),

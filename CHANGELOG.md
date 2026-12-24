@@ -34,6 +34,15 @@ When you upgrade:
   file and the full block before applying. Without the option, `AGENTS.md`
   is not touched. `mcview setup --remove` removes the block again (and
   deletes `AGENTS.md` if it only held the block).
+- Every query that names a function — `--orient`, `--sequence` (entry
+  and `--to`), `--duplicates` and `--calls`, plus their MCP tools —
+  accepts the same six forms (since 0.7.0): `name`, `path::symbol`,
+  `path:symbol`, `path:line`, `path:line:symbol` and `path#symbol`.
+  `--calls` now resolves through the shared resolver (an ambiguous name
+  is still an error listing the exact ids), an exact id whose line has
+  moved still resolves by name within its file, and an unresolved
+  qualified target shows a valid-form example plus similar names from
+  that file.
 
 ### Changed
 

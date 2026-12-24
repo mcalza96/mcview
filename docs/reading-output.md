@@ -98,15 +98,16 @@ function named in its value; which entry actually runs is not worked out.
 Point `--orient` at one symbol with `--impact` (since 0.7.0) and the answer is only
 the chain: every file that reaches that symbol, directly or indirectly, following
 exactly those firm uses — `via` rows included. One row per file, on its shortest
-path, with the file, line and symbol it arrives through, the symbol it uses next
+path (from product code when any reaches it), with the file, line and symbol it arrives through, the symbol it uses next
 toward the target, `via` when there is one, and the distance. Product files come
 first; tests and other non-product files go apart with their own total, and the
 chain does not continue through a test. The list is complete — no cap, no trimming
 — in text, in `--json` under `impact`, and through `mcview_orient` with
 `impact: true`. A module-level use adds its file and ends that branch. What the
-chain cannot assure comes last, only when there is something to say: the ambiguous
-uses found on the way (named, never followed) and the files where a branch ended at
-a module-level use while other files import that file. It follows executing code,
+chain cannot assure comes last, only when there is something to say, and only about
+files the list does not already hold: ambiguous uses found on the way (never followed)
+and files where a branch ended at a module-level use while other files import that
+file. Those two warnings name the first few files and always give the total. It follows executing code,
 so a file that only uses a derived type does not appear: no firm use carries it
 there. The target's own file can appear as a row, marked `(same file)`. A name
 shared by several symbols gets one chain per symbol, never mixed.

@@ -1512,9 +1512,10 @@ pub struct SymbolTarget {
 /// since 0.7.0): the file, the line and symbol it arrives through,
 /// the symbol it uses next on the way to the target (`uses`, in
 /// `uses_file`), an optional `via`, and the distance. One row per
-/// file, on its shortest path. `same_file` marks the target's own
-/// file (never hidden); `module_ref` marks a module-level arrival,
-/// where the branch ends.
+/// file, on its shortest path from product code when there is one.
+/// `same_file` marks the target's own file (never hidden);
+/// `module_ref` marks a module-level arrival, where the branch ends.
+/// Both flags are omitted from JSON when false.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ImpactRow {
     pub file: String,
@@ -1527,7 +1528,7 @@ pub struct ImpactRow {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub via: String,
     pub distance: usize,
-    pub product: bool,
+    #[serde(default, skip_serializing_if = "es_falso")]
     pub same_file: bool,
     #[serde(default, skip_serializing_if = "es_falso")]
     pub module_ref: bool,
@@ -1543,16 +1544,48 @@ pub struct ImpactModuleEnd {
     /// The symbol the module-level use reaches.
     pub uses: String,
     pub uses_file: String,
-    /// Other files importing `file` (strong module references to a
-    /// symbol defined there), in order.
+    /// How many other files import `file` (strong module references
+    /// to a symbol defined there) and are not listed as reached.
+    pub importers_total: usize,
+    /// The first [`MAX_IMPACT_IMPORTERS`] of them, in order.
     pub importers: Vec<String>,
+}
+
+/// Importers named per module-terminated branch (since 0.7.0).
+pub const MAX_IMPACT_IMPORTERS: usize = 5;
+
+/// Files named for ambiguous uses per chain (since 0.7.0).
+pub const MAX_IMPACT_AMBIGUOUS: usize = 10;
+
+/// A file NOT listed as reached that holds ambiguous uses of
+/// something on the chain (T-RUST-19EZ, since 0.7.0): its first line
+/// to look at, and how many uses it has.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImpactDoubt {
+    pub file: String,
+    pub line: u32,
+    /// Symbol holding that first use; empty at module level.
+    pub symbol: String,
+    pub uses: usize,
+}
+
+/// Ambiguous uses the chain did not follow (T-RUST-19EZ, since
+/// 0.7.0), only in files the chain does not already list: a file that
+/// is listed is known to be reached, so a doubt there adds nothing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImpactDoubts {
+    pub uses_total: usize,
+    pub files_total: usize,
+    /// The first [`MAX_IMPACT_AMBIGUOUS`] files, product first.
+    pub files: Vec<ImpactDoubt>,
 }
 
 /// The impact chain of ONE symbol (T-RUST-19EZ, since 0.7.0): every
 /// file that reaches it directly or indirectly, product first and
 /// the rest apart with its own total, plus what the chain could not
 /// assure (ambiguous uses on the way and module-terminated branches
-/// that other files import). Both warning lists are omitted from
+/// that other files import). The reached files are complete; the
+/// warnings are capped and carry their totals. Both are omitted from
 /// JSON when empty: nothing to warn about, nothing printed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SymbolImpact {
@@ -1565,8 +1598,8 @@ pub struct SymbolImpact {
     pub other_total: usize,
     pub product: Vec<ImpactRow>,
     pub other: Vec<ImpactRow>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ambiguous_uses: Vec<SymbolUse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ambiguous: Option<ImpactDoubts>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub module_terminated: Vec<ImpactModuleEnd>,
 }
@@ -2094,13 +2127,49 @@ where
     test_sym(&s.file, s.line, &s.name) || cfg.area_of(&s.file) == "test"
 }
 
+/// The ambiguous uses in files the chain does not list, one entry per
+/// file, product files first ([`ImpactDoubts`]); `None` without any.
+fn dudas_fuera_de_la_lista(
+    mut usos: Vec<SymbolUse>,
+    ya_listado: &dyn Fn(&str, bool) -> bool,
+) -> Option<ImpactDoubts> {
+    usos.retain(|u| !ya_listado(&u.file, u.product));
+    let uses_total = usos.len();
+    let mut por_archivo: BTreeMap<String, Vec<SymbolUse>> = BTreeMap::new();
+    for u in usos {
+        por_archivo.entry(u.file.clone()).or_default().push(u);
+    }
+    let mut files: Vec<(bool, ImpactDoubt)> = por_archivo
+        .into_iter()
+        .filter_map(|(file, us)| {
+            let uses = us.len();
+            // The use to look at first: product code before the rest.
+            let u = us.into_iter().min_by(|a, b| {
+                b.product
+                    .cmp(&a.product)
+                    .then_with(|| a.line.cmp(&b.line))
+                    .then_with(|| a.symbol.cmp(&b.symbol))
+            })?;
+            let duda = ImpactDoubt { file, line: u.line, symbol: u.symbol, uses };
+            Some((u.product, duda))
+        })
+        .collect();
+    // Stable: files keep their order inside each group.
+    files.sort_by_key(|(de_producto, _)| !de_producto);
+    let files_total = files.len();
+    let files: Vec<ImpactDoubt> =
+        files.into_iter().take(MAX_IMPACT_AMBIGUOUS).map(|(_, d)| d).collect();
+    (files_total > 0).then_some(ImpactDoubts { uses_total, files_total, files })
+}
+
 /// The impact chain of every symbol `target` resolves to
 /// (T-RUST-19EZ, since 0.7.0): who reaches each symbol, directly or
 /// indirectly, following exactly the firm uses of [`symbol_targets`]
 /// (module-level constants included, flagged `via`). The reverse
 /// index is built once and walked breadth-first per symbol, so the
-/// row shown for a file is its shortest path to the target, ties
-/// broken by the index order. A module-level use adds its file and
+/// row shown for a file is its shortest path to the target — from
+/// product code when any reaches it, so an inline test never hides
+/// the product code of its file — ties broken by the index order. A module-level use adds its file and
 /// ends that branch; a test symbol is listed and not traversed;
 /// ambiguous uses are named, never followed. A file or module
 /// target is an error: the chain is per symbol.
@@ -2283,23 +2352,26 @@ where
                     line: c.line,
                     uses: c.uses.clone(),
                     uses_file: c.uses_file.clone(),
+                    importers_total: imps.len(),
                     importers: imps,
                 });
             }
         }
-        // One row per reached file: the shortest path wins; at the
-        // same distance a product row beats a non-product one, then
-        // file line and names settle it in a fixed order.
+        // One row per reached file: product code wins over any other
+        // arrival whatever its distance (an inline test that calls the
+        // target directly must not hide the product code of its file),
+        // then the shortest path, then line and names in a fixed order.
         let mut por_archivo: BTreeMap<String, Vec<ImpactCand>> = BTreeMap::new();
         for c in cands {
             por_archivo.entry(c.file.clone()).or_default().push(c);
         }
-        let mut rows: Vec<ImpactRow> = Vec::new();
+        let mut product: Vec<ImpactRow> = Vec::new();
+        let mut other: Vec<ImpactRow> = Vec::new();
         for (file, mut cs) in por_archivo {
             cs.sort_by(|a, b| {
-                a.distance
-                    .cmp(&b.distance)
-                    .then_with(|| b.product.cmp(&a.product))
+                b.product
+                    .cmp(&a.product)
+                    .then_with(|| a.distance.cmp(&b.distance))
                     .then_with(|| a.line.cmp(&b.line))
                     .then_with(|| a.symbol.cmp(&b.symbol))
                     .then_with(|| a.uses_file.cmp(&b.uses_file))
@@ -2308,7 +2380,8 @@ where
                     .then_with(|| a.module_ref.cmp(&b.module_ref))
             });
             let c = cs.into_iter().next().expect("non-empty bucket");
-            rows.push(ImpactRow {
+            let lista = if c.product { &mut product } else { &mut other };
+            lista.push(ImpactRow {
                 file: file.clone(),
                 line: c.line,
                 symbol: c.symbol,
@@ -2316,22 +2389,27 @@ where
                 uses_file: c.uses_file,
                 via: c.via,
                 distance: c.distance,
-                product: c.product,
                 same_file: file == tsym.file,
                 module_ref: c.module_ref,
             });
         }
-        rows.sort_by(|a, b| {
-            a.distance
-                .cmp(&b.distance)
-                .then_with(|| a.file.cmp(&b.file))
-                .then_with(|| a.line.cmp(&b.line))
-                .then_with(|| a.symbol.cmp(&b.symbol))
-                .then_with(|| a.uses.cmp(&b.uses))
-                .then_with(|| a.via.cmp(&b.via))
-        });
-        let (product, other): (Vec<ImpactRow>, Vec<ImpactRow>) =
-            rows.into_iter().partition(|r| r.product);
+        for lista in [&mut product, &mut other] {
+            lista.sort_by(|a, b| a.distance.cmp(&b.distance).then_with(|| a.file.cmp(&b.file)));
+        }
+        // A listed file is already known to be reached. The exception is
+        // a product file listed only through a test: its product code
+        // may still be behind the doubt, so the doubt is kept.
+        let en_producto: BTreeSet<&str> = product.iter().map(|r| r.file.as_str()).collect();
+        let en_otros: BTreeSet<&str> = other.iter().map(|r| r.file.as_str()).collect();
+        let ya_listado = |file: &str, de_producto: bool| {
+            en_producto.contains(file) || (!de_producto && en_otros.contains(file))
+        };
+        for end in &mut module_terminated {
+            end.importers.retain(|f| !ya_listado(f, cfg.is_product(f)));
+            end.importers_total = end.importers.len();
+            end.importers.truncate(MAX_IMPACT_IMPORTERS);
+        }
+        module_terminated.retain(|end| end.importers_total > 0);
         let mut seen_amb: BTreeSet<(String, String, u32, String, bool)> = BTreeSet::new();
         ambiguous_seen.retain(|u| {
             seen_amb.insert((
@@ -2342,13 +2420,7 @@ where
                 u.module_ref,
             ))
         });
-        ambiguous_seen.sort_by(|a, b| {
-            a.file
-                .cmp(&b.file)
-                .then_with(|| a.line.cmp(&b.line))
-                .then_with(|| a.symbol.cmp(&b.symbol))
-                .then_with(|| a.via.cmp(&b.via))
-        });
+        let ambiguous = dudas_fuera_de_la_lista(ambiguous_seen, &ya_listado);
         out.push(SymbolImpact {
             symbol: tsym.name.clone(),
             file: tsym.file.clone(),
@@ -2359,7 +2431,7 @@ where
             other_total: other.len(),
             product,
             other,
-            ambiguous_uses: ambiguous_seen,
+            ambiguous,
             module_terminated,
         });
     }

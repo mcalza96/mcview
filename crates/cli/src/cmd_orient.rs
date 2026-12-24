@@ -576,7 +576,6 @@ fn impacto_linea(r: &mcview_views::orient::ImpactRow) -> String {
     } else {
         display(&r.symbol)
     };
-    let marca = if r.product { "[product]" } else { "[other]" };
     let via = if r.via.is_empty() {
         String::new()
     } else {
@@ -589,7 +588,7 @@ fn impacto_linea(r: &mcview_views::orient::ImpactRow) -> String {
         display(&r.file)
     };
     format!(
-        "← {quien}  {donde} {marca}{via}{mismo} → uses {} (distance {})",
+        "← {quien}  {donde}{via}{mismo} → uses {} (distance {})",
         display(&r.uses),
         r.distance
     )
@@ -623,29 +622,30 @@ fn print_impact(impacts: &[mcview_views::orient::SymbolImpact]) {
                 println!("    {}", impacto_linea(r));
             }
         }
-        if !imp.ambiguous_uses.is_empty() || !imp.module_terminated.is_empty() {
+        if imp.ambiguous.is_some() || !imp.module_terminated.is_empty() {
             println!("  not assured:");
-            if !imp.ambiguous_uses.is_empty() {
+            if let Some(dudas) = &imp.ambiguous {
                 println!(
-                    "    ambiguous uses on the way ({}): not followed",
-                    imp.ambiguous_uses.len()
+                    "    {} ambiguous uses, not followed, in {} files not listed above:",
+                    dudas.uses_total, dudas.files_total
                 );
-                for u in &imp.ambiguous_uses {
-                    let quien = if u.module_ref {
+                for d in &dudas.files {
+                    let quien = if d.symbol.is_empty() {
                         "(module-level)".to_owned()
                     } else {
-                        display(&u.symbol)
+                        display(&d.symbol)
                     };
-                    if u.line > 0 {
-                        println!(
-                            "      ← {}  {}:{}",
-                            quien,
-                            display(&u.file),
-                            u.line
-                        );
+                    let donde = if d.line > 0 {
+                        format!("{}:{}", display(&d.file), d.line)
                     } else {
-                        println!("      ← {}  {}", quien, display(&u.file));
-                    }
+                        display(&d.file)
+                    };
+                    let cuantos =
+                        if d.uses > 1 { format!(" ({} uses)", d.uses) } else { String::new() };
+                    println!("      ? {quien}  {donde}{cuantos}");
+                }
+                if dudas.files_total > dudas.files.len() {
+                    println!("      … and {} more files", dudas.files_total - dudas.files.len());
                 }
             }
             for end in &imp.module_terminated {
@@ -656,12 +656,13 @@ fn print_impact(impacts: &[mcview_views::orient::SymbolImpact]) {
                 };
                 let importers: Vec<String> =
                     end.importers.iter().map(|f| display(f)).collect();
+                let resto = end.importers_total - end.importers.len();
+                let mas = if resto > 0 { format!(" … and {resto} more") } else { String::new() };
                 println!(
-                    "    branch ends at a module-level use in {} (uses {}); \
-                     other files import {}: {}",
-                    donde,
+                    "    branch ends at a module-level use in {donde} (uses {}); \
+                     {} files not listed above import it: {}{mas}",
                     display(&end.uses),
-                    display(&end.file),
+                    end.importers_total,
                     importers.join(", ")
                 );
             }

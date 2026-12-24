@@ -44,13 +44,15 @@ degrades to `no disponible`, never to a nonzero exit.
 function changes: every file that reaches it directly or indirectly, in a single short
 answer — the symbol header and the chain, nothing else. It follows exactly the firm
 uses `--orient` lists (module-level constants included, flagged `via`): one row per
-reached file on its shortest path, product first and tests and other non-product files
+reached file on its shortest path (from product code when any reaches it), product first and tests and other non-product files
 apart with their own total, the complete list with no cap in text, `--json` and the MCP
 (`mcview_orient` with `impact: true` gives the same chain). A module-level use adds its
 file and ends that branch; the chain does not continue through a test; ambiguous uses
 are not followed. When something cannot be assured it says so in a `not assured`
-section, with names and lines: how many ambiguous uses it found on the way, and in
-which files a branch ended at a module-level use while other files import that file.
+section, only about files the list does not already hold: how many ambiguous uses it
+found on the way and in which files, and where a branch ended at a module-level use
+while other files import that file. Those two warnings name the first few files and
+always give the total.
 It follows executing code: a file that only uses a derived type does not appear,
 because no firm use carries it there. A file or module target is rejected: the chain
 is per symbol, so ask with a symbol.

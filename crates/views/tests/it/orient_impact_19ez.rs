@@ -10,7 +10,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mcview_views::graph::{Graph, Symbol, ViaUse};
-use mcview_views::orient::{impact, orient, SymbolImpact, DEFAULT_TOP};
+use mcview_views::orient::{
+    impact, orient, SymbolImpact, DEFAULT_TOP, MAX_IMPACT_AMBIGUOUS, MAX_IMPACT_IMPORTERS,
+};
 use mcview_views::ProjectConfig;
 
 fn simbolo(id: &str, file: &str, name: &str, line: u32, end: u32) -> Symbol {
@@ -135,7 +137,7 @@ fn la_cadena_directa_e_indirecta_trae_distancia_y_paso_siguiente() {
     assert!(!filas(imp).iter().any(|(f, _, _)| *f == "src/objetivo.rs"), "{imp:?}");
     // Nothing to warn about: both warning lists are omitted from JSON.
     let v = serde_json::to_value(imp).expect("serializes");
-    assert!(v.get("ambiguous_uses").is_none(), "{v}");
+    assert!(v.get("ambiguous").is_none(), "{v}");
     assert!(v.get("module_terminated").is_none(), "{v}");
     assert!(v["product"].as_array().unwrap()[0].get("via").is_none(), "{v}");
 }
@@ -217,8 +219,9 @@ fn via_y_modulo_se_siguen_y_lo_ambiguo_se_nombra_sin_seguirlo() {
     // Ambiguous is named, never followed: neither debil nor encima rows.
     assert!(!got.iter().any(|(f, _, _)| *f == "src/debil.rs"), "{got:?}");
     assert!(!got.iter().any(|(f, _, _)| *f == "src/encima.rs"), "{got:?}");
-    assert_eq!(imp.ambiguous_uses.len(), 1, "{imp:?}");
-    let amb = &imp.ambiguous_uses[0];
+    let dudas = imp.ambiguous.as_ref().expect("the doubt is named");
+    assert_eq!((dudas.uses_total, dudas.files_total), (1, 1), "{imp:?}");
+    let amb = &dudas.files[0];
     assert_eq!(
         (amb.symbol.as_str(), amb.file.as_str(), amb.line),
         ("debil", "src/debil.rs", 6),
@@ -509,7 +512,7 @@ fn un_simbolo_sin_usuarios_trae_la_cadena_vacia() {
     assert_eq!(imp.product_total, 0, "{imp:?}");
     assert_eq!(imp.other_total, 0, "{imp:?}");
     assert!(imp.product.is_empty() && imp.other.is_empty(), "{imp:?}");
-    assert!(imp.ambiguous_uses.is_empty() && imp.module_terminated.is_empty(), "{imp:?}");
+    assert!(imp.ambiguous.is_none() && imp.module_terminated.is_empty(), "{imp:?}");
 }
 
 #[test]
@@ -568,4 +571,97 @@ fn el_archivo_del_objetivo_tambien_sale_marcado() {
         .expect("fuera row");
     assert!(!fuera_row.same_file, "{fuera_row:?}");
     assert_eq!(fuera_row.distance, 2, "{fuera_row:?}");
+}
+
+#[test]
+fn una_prueba_en_linea_no_esconde_el_codigo_de_producto_de_su_archivo() {
+    // src/ambos.rs reaches the target at distance 1 through its inline
+    // test and at distance 2 through its product code: it is a product
+    // file, and the row says so.
+    let objetivo = "src/objetivo.rs:1:objetivo";
+    let medio = "src/medio.rs:3:medio";
+    let real = "src/ambos.rs:3:real";
+    let prueba = "src/ambos.rs:20:prueba";
+    let pares = [(medio, objetivo), (real, medio), (prueba, objetivo)];
+    let g = Graph {
+        symbols: vec![
+            simbolo(objetivo, "src/objetivo.rs", "objetivo", 1, 5),
+            simbolo(medio, "src/medio.rs", "medio", 3, 6),
+            simbolo(real, "src/ambos.rs", "real", 3, 6),
+            simbolo(prueba, "src/ambos.rs", "prueba", 20, 24),
+        ],
+        strong_edges: aristas(&pares),
+        edges: aristas(&pares),
+        ..Default::default()
+    };
+    let levels = niveles(&[("ALIVE_PRODUCT", objetivo)]);
+    let es_test = |_: &str, _: u32, name: &str| name == "prueba";
+    let imp = &cadena(&g, &cfg19(), &levels, &es_test, "src/objetivo.rs::objetivo")[0];
+    assert_eq!((imp.product_total, imp.other_total), (2, 0), "{imp:?}");
+    let ambos = &imp.product[1];
+    assert_eq!(
+        (ambos.file.as_str(), ambos.symbol.as_str(), ambos.distance),
+        ("src/ambos.rs", "real", 2),
+        "{ambos:?}"
+    );
+}
+
+#[test]
+fn las_advertencias_solo_nombran_archivos_no_listados_con_tope_y_total() {
+    // `usa` reaches the target firmly and also holds a doubt; 13 more
+    // files hold only doubts (2 uses each), and 8 files import the one
+    // where a branch ends at module level, `usa` among them.
+    let objetivo = "src/objetivo.rs:1:objetivo";
+    let usa = "src/usa.rs:3:usa";
+    let en_mente = "src/mente.rs:9:en_mente";
+    let mut symbols = vec![
+        simbolo(objetivo, "src/objetivo.rs", "objetivo", 1, 5),
+        simbolo(usa, "src/usa.rs", "usa", 3, 6),
+        simbolo("src/usa.rs:9:duda", "src/usa.rs", "duda", 9, 12),
+        simbolo(en_mente, "src/mente.rs", "en_mente", 9, 12),
+    ];
+    let firmes = vec![(usa.to_owned(), objetivo.to_owned())];
+    let mut todas = firmes.clone();
+    todas.push(("src/usa.rs:9:duda".to_owned(), objetivo.to_owned()));
+    let mut modulos: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    modulos.insert("src/mente.rs".to_owned(), vec![objetivo.to_owned()]);
+    modulos.insert("src/usa.rs".to_owned(), vec![en_mente.to_owned()]);
+    for i in 10..23 {
+        let file = format!("src/duda{i}.rs");
+        for (n, line) in [("uno", 3), ("dos", 9)] {
+            let id = format!("{file}:{line}:{n}");
+            symbols.push(simbolo(&id, &file, n, line, line + 3));
+            todas.push((id, objetivo.to_owned()));
+        }
+        if i < 17 {
+            modulos.insert(file, vec![en_mente.to_owned()]);
+        }
+    }
+    let par = |v: &[(String, String)]| {
+        aristas(&v.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect::<Vec<_>>())
+    };
+    let g = Graph {
+        symbols,
+        strong_edges: par(&firmes),
+        edges: par(&todas),
+        module_refs: modulos.clone(),
+        strong_module_refs: modulos,
+        ..Default::default()
+    };
+    let levels = niveles(&[("ALIVE_PRODUCT", objetivo)]);
+    let imp = &sin_tests(&g, &levels, "src/objetivo.rs::objetivo")[0];
+    let dudas = imp.ambiguous.as_ref().expect("doubts outside the list");
+    assert_eq!((dudas.uses_total, dudas.files_total), (26, 13), "{dudas:?}");
+    assert_eq!(dudas.files.len(), MAX_IMPACT_AMBIGUOUS, "{dudas:?}");
+    let primera = &dudas.files[0];
+    assert_eq!(
+        (primera.file.as_str(), primera.line, primera.symbol.as_str(), primera.uses),
+        ("src/duda10.rs", 3, "uno", 2),
+        "{primera:?}"
+    );
+    assert!(dudas.files.iter().all(|d| d.file != "src/usa.rs"), "already listed: {dudas:?}");
+    assert_eq!(imp.module_terminated.len(), 1, "{imp:?}");
+    let end = &imp.module_terminated[0];
+    assert_eq!(end.importers_total, 7, "src/usa.rs is already listed: {end:?}");
+    assert_eq!(end.importers.len(), MAX_IMPACT_IMPORTERS, "{end:?}");
 }

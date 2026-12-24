@@ -168,8 +168,8 @@ reading the code.
   with `impact: true`, follows the firm uses transitively (`via` rows included)
   and lists every file that reaches the symbol, product first, one row per file
   on its shortest path. It follows executing code, so a file that only uses a
-  derived type does not appear; ambiguous uses are named under `not assured`
-  and never followed.
+  derived type does not appear; ambiguous uses in files it does not list are
+  counted under `not assured` and never followed: check those files yourself.
 - **No path found is not "no path".** If `--sequence A --to B` finds nothing,
   run `mcview --orient B` on the destination: its users with firm evidence
   are the callers, and you walk backwards from there.

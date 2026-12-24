@@ -135,19 +135,21 @@ fn ts_fixture_mcview_toml_loads() {
     // The fixture ships only its .ts sources: a versioned mcview.toml nested
     // inside the tool is what python's check_portability forbids (a copied
     // tool must not carry another project's config). So the fixture's toml
-    // is written to a temp dir here — same in-code pattern check_portability
-    // uses for its own test project — pointing root at the fixture tree.
-    let fixture = repo_root().join("crates/facts/tests/ts_fixture");
+    // is written into a temp copy of the tree, where its root is: without
+    // git, root has to stay inside the toml's folder (T-SEG-05).
+    let origen = repo_root().join("crates/facts/tests/ts_fixture");
     let dir = temp_dir("ts-fixture-config");
-    let path = dir.join("mcview.toml");
+    let fixture = dir.to_path_buf();
+    std::fs::create_dir_all(fixture.join("src")).unwrap();
+    for e in std::fs::read_dir(origen.join("src")).unwrap().flatten() {
+        std::fs::copy(e.path(), fixture.join("src").join(e.file_name())).unwrap();
+    }
+    let path = fixture.join("mcview.toml");
     write(
         &path,
-        &format!(
-            "[project]\nname = \"ts_fixture\"\nroot = '{}'\nlanguage = \"typescript\"\n\n\
-             [roots]\ndirs = [\"src/main.ts\"]\nproduct_dirs = [\"src/main.ts\"]\n\n\
-             [modules]\n\"Fixture\" = [\"src/\"]\n",
-            fixture.display()
-        ),
+        "[project]\nname = \"ts_fixture\"\nroot = '.'\nlanguage = \"typescript\"\n\n\
+         [roots]\ndirs = [\"src/main.ts\"]\nproduct_dirs = [\"src/main.ts\"]\n\n\
+         [modules]\n\"Fixture\" = [\"src/\"]\n",
     );
     let cfg = Config::load(&path).expect("load fixture toml");
 
@@ -159,7 +161,6 @@ fn ts_fixture_mcview_toml_loads() {
     assert_eq!(cfg.module_of("src/main.ts"), "Fixture");
     assert!(cfg.is_root_dir("src/main.ts"));
     assert!(!cfg.is_root_dir("src/util.ts"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

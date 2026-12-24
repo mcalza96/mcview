@@ -1364,17 +1364,19 @@ fn build_exists_index(
     fn walk(
         dir: &Path,
         root: &Path,
+        root_canon: Option<&Path>,
         cfg: &FactsConfig,
         excluded: &[regex::Regex],
         excludes: &mut mcview_facts::DirExcludes,
         lang: &str,
         out: &mut Vec<(String, PathBuf)>,
+        omitted_outside_links: &mut usize,
     ) {
         let entries = match std::fs::read_dir(dir) {
             Ok(e) => e,
             Err(_) => return,
         };
-        let mut files: Vec<PathBuf> = Vec::new();
+        let mut files: Vec<(PathBuf, bool)> = Vec::new();
         let mut dirs: Vec<PathBuf> = Vec::new();
         for entry in entries.flatten() {
             let path = entry.path();
@@ -1384,10 +1386,11 @@ fn build_exists_index(
                     dirs.push(path);
                 }
             } else {
-                files.push(path);
+                let es_enlace = entry.file_type().is_ok_and(|t| t.is_symlink());
+                files.push((path, es_enlace));
             }
         }
-        for path in files {
+        for (path, es_enlace) in files {
             // T-RUST-19CJ: only files of the candidate's language; shapes of
             // two languages are not comparable.
             if mcview_extract::language_for_path(&path).map(|l| l.id) != Some(lang) {
@@ -1400,16 +1403,44 @@ fn build_exists_index(
             if excluded.iter().any(|rx| rx.is_match(&rel)) {
                 continue;
             }
+            // T-SEG-05: la misma regla que `collect::walk`.
+            if es_enlace && !mcview_facts::enlace_archivo_dentro(root_canon, &path, true) {
+                *omitted_outside_links += 1;
+                continue;
+            }
             out.push((rel, path));
         }
         for d in dirs {
-            walk(&d, root, cfg, excluded, excludes, lang, out);
+            walk(
+                &d,
+                root,
+                root_canon,
+                cfg,
+                excluded,
+                excludes,
+                lang,
+                out,
+                omitted_outside_links,
+            );
         }
     }
     let mut files = Vec::new();
+    let mut omitted_outside_links = 0usize;
+    let root_canon = mcview_facts::worktree::canon(root);
     let mut excludes = cfg.dir_excludes();
-    walk(root, root, cfg, excluded, &mut excludes, lang, &mut files);
+    walk(
+        root,
+        root,
+        root_canon.as_deref(),
+        cfg,
+        excluded,
+        &mut excludes,
+        lang,
+        &mut files,
+        &mut omitted_outside_links,
+    );
     excludes.warn_unmatched();
+    mcview_facts::avisar_enlaces_omitidos(omitted_outside_links);
     let use_cache = !mcview_extract::cache::cache_disabled();
     // Una ranura por archivo: el memo, si lo hay, y las entradas listas. El
     // memo se invalida con la misma clave que los hechos (más el código que

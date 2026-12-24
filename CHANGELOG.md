@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+When you upgrade:
+
+- `project.root` in `mcview.toml` without a git repository has to stay
+  inside the folder that holds `mcview.toml` (`.` or a subfolder).
+  Point it there: a root outside that folder is now rejected instead
+  of being read and given a `.mcview/` of its own.
+
+### Changed
+
+- A source file that is a symbolic link to a target outside the project
+  root is no longer indexed; the warning counts how many were omitted.
+  Links whose target stays inside the project are indexed as before.
+
 ## [0.6.0] - 2026-12-23
 
 A security fix: update before opening a repository you do not trust. Linux on

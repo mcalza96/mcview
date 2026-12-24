@@ -1432,6 +1432,7 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
         blocks: Vec::new(),
         default_exports: Vec::new(),
         named_exports,
+        export_aliases: BTreeMap::new(),
         strings: Vec::new(),
         is_module: false,
         imports,

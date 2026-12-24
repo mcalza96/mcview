@@ -1270,6 +1270,53 @@ pub fn public_functions(graph: &Graph, files: &BTreeSet<String>) -> Vec<PublicFu
     out
 }
 
+/// One use of a symbol target (T-RUST-19EV): who references it. `line` is
+/// the call site when the graph kept one inside the caller, else the
+/// caller's definition line; a module-level reference (`module_ref`) has
+/// no calling symbol, carries `line: 0` and is listed only when no symbol
+/// of that file is. `product` is the same cut
+/// [`es_producto`] applies to firm users (a module reference asks
+/// [`origen_es_producto`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SymbolUse {
+    /// Calling symbol's name; empty for a module-level reference.
+    pub symbol: String,
+    pub file: String,
+    pub line: u32,
+    pub product: bool,
+    /// The caller lives in the target symbol's own file. Shown apart in
+    /// text; it still counts in `firm_users` (see `firm_users_of_symbols`).
+    pub same_file: bool,
+    /// Omitted from JSON when false: an ordinary symbol-to-symbol use.
+    #[serde(default, skip_serializing_if = "es_falso")]
+    pub module_ref: bool,
+}
+
+/// The brief of ONE symbol target (T-RUST-19EV): the symbol itself, its
+/// liveness state and who uses it — firm uses first and complete here,
+/// ambiguous ones apart. One entry per symbol when the name matches
+/// several definitions, each with only its own uses.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SymbolTarget {
+    pub symbol: String,
+    pub file: String,
+    pub line: u32,
+    pub end_line: u32,
+    /// Liveness level (`levels`): the first of DEAD_CANDIDATE,
+    /// ALIVE_PRODUCT_WEAK, ALIVE_NOT_PRODUCT, ALIVE_BY_NESTING,
+    /// ALIVE_PRODUCT that lists the symbol; `unknown` when none does
+    /// (external code the levels never grade).
+    pub state: String,
+    /// Distinct files with a firm use here; for a single-symbol target
+    /// this is the brief's `firm_users` by construction.
+    pub firm_users: usize,
+    pub firm_users_production: usize,
+    /// Firm uses, complete: external files first, then same-file ones.
+    pub uses: Vec<SymbolUse>,
+    /// Ambiguous uses (weak edges only), apart and not counted above.
+    pub ambiguous_uses: Vec<SymbolUse>,
+}
+
 /// The complete brief for a target (`views/orient.py:orient`'s dict).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OrientBrief {
@@ -1329,6 +1376,179 @@ pub struct OrientBrief {
     /// fuera porque el nombre también existe en producto.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub excluded: Vec<String>,
+    /// T-RUST-19EV (since 0.7.0): for a symbol target, one entry per
+    /// symbol with its state and its own firm and ambiguous uses. Empty
+    /// (and omitted from JSON) for a file, module or seam target, whose
+    /// sections below keep describing the file or module as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub symbol_targets: Vec<SymbolTarget>,
+}
+
+/// Liveness state of one symbol id: the first level in the priority
+/// below that lists it (dead and weak win over the stronger grades, as in
+/// `diff::levels`), `unknown` when no level lists it.
+fn symbol_state(levels: &BTreeMap<String, Vec<String>>, id: &str) -> String {
+    for level in [
+        "DEAD_CANDIDATE",
+        "ALIVE_PRODUCT_WEAK",
+        "ALIVE_NOT_PRODUCT",
+        "ALIVE_BY_NESTING",
+        "ALIVE_PRODUCT",
+    ] {
+        if levels.get(level).is_some_and(|ids| ids.iter().any(|i| i == id)) {
+            return level.to_owned();
+        }
+    }
+    for (level, ids) in levels {
+        if ids.iter().any(|i| i == id) {
+            return level.clone();
+        }
+    }
+    "unknown".to_owned()
+}
+
+/// One [`SymbolTarget`] per id in `ids` (T-RUST-19EV): state plus its own
+/// uses. Firm uses mirror `firm_users_of_symbols` exactly — strong edges
+/// from another symbol (recursion excluded) and strong module references
+/// — so the distinct files here count the brief's `firm_users`, with the
+/// same product cut; same-file uses ride along flagged `same_file`.
+/// Ambiguous uses are the weak leftovers: `edges`/`module_refs` entries
+/// with no firm counterpart. Ordering is external files first, then
+/// same-file, each by file, line and symbol.
+fn symbol_targets<F>(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    levels: &BTreeMap<String, Vec<String>>,
+    test_sym: &F,
+    ids: &BTreeSet<String>,
+) -> Vec<SymbolTarget>
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
+    let idx = graph.index();
+    let index: BTreeMap<&str, &crate::graph::Symbol> =
+        graph.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+    let ordena = |uses: &mut Vec<SymbolUse>| {
+        uses.sort_by(|a, b| {
+            a.same_file
+                .cmp(&b.same_file)
+                .then_with(|| a.file.cmp(&b.file))
+                .then_with(|| a.line.cmp(&b.line))
+                .then_with(|| a.symbol.cmp(&b.symbol))
+        });
+    };
+    // A file's module-level reference is usually the import of a use the
+    // list already names: it stays only when it adds a file or a product
+    // cut, so the counts by file do not move.
+    let sin_imports = |uses: &mut Vec<SymbolUse>| {
+        let named: BTreeSet<(String, bool)> = uses
+            .iter()
+            .filter(|u| !u.module_ref)
+            .map(|u| (u.file.clone(), u.product))
+            .collect();
+        uses.retain(|u| !u.module_ref || !named.contains(&(u.file.clone(), u.product)));
+    };
+    ids.iter()
+        .filter_map(|id| {
+            let s = idx.get(id)?;
+            let singleton: BTreeSet<String> = [id.clone()].into_iter().collect();
+            let mut uses: Vec<SymbolUse> = Vec::new();
+            for (origin, destinations) in &graph.strong_edges {
+                if origin == id || !destinations.iter().any(|d| d == id) {
+                    continue;
+                }
+                let Some(o) = idx.get(origin) else {
+                    continue;
+                };
+                uses.push(SymbolUse {
+                    symbol: o.name.clone(),
+                    file: o.file.clone(),
+                    line: call_site_with(graph, &idx, origin, id).unwrap_or(o.line),
+                    product: es_producto(cfg, o, test_sym),
+                    same_file: o.file == s.file,
+                    module_ref: false,
+                });
+            }
+            for (origin, destinations) in &graph.strong_module_refs {
+                if !destinations.iter().any(|d| d == id) {
+                    continue;
+                }
+                uses.push(SymbolUse {
+                    symbol: String::new(),
+                    file: origin.clone(),
+                    line: 0,
+                    product: origen_es_producto(graph, &index, cfg, origin, &singleton, test_sym),
+                    same_file: *origin == s.file,
+                    module_ref: true,
+                });
+            }
+            sin_imports(&mut uses);
+            ordena(&mut uses);
+            let mut ambiguous: Vec<SymbolUse> = Vec::new();
+            for (origin, destinations) in &graph.edges {
+                if origin == id || !destinations.iter().any(|d| d == id) {
+                    continue;
+                }
+                if graph
+                    .strong_edges
+                    .get(origin)
+                    .is_some_and(|ds| ds.iter().any(|d| d == id))
+                {
+                    continue;
+                }
+                let Some(o) = idx.get(origin) else {
+                    continue;
+                };
+                ambiguous.push(SymbolUse {
+                    symbol: o.name.clone(),
+                    file: o.file.clone(),
+                    line: call_site_with(graph, &idx, origin, id).unwrap_or(o.line),
+                    product: es_producto(cfg, o, test_sym),
+                    same_file: o.file == s.file,
+                    module_ref: false,
+                });
+            }
+            for (origin, destinations) in &graph.module_refs {
+                if !destinations.iter().any(|d| d == id) {
+                    continue;
+                }
+                if graph
+                    .strong_module_refs
+                    .get(origin)
+                    .is_some_and(|ds| ds.iter().any(|d| d == id))
+                {
+                    continue;
+                }
+                ambiguous.push(SymbolUse {
+                    symbol: String::new(),
+                    file: origin.clone(),
+                    line: 0,
+                    product: cfg.is_product(origin),
+                    same_file: *origin == s.file,
+                    module_ref: true,
+                });
+            }
+            sin_imports(&mut ambiguous);
+            ordena(&mut ambiguous);
+            let firm_files: BTreeSet<&str> = uses.iter().map(|u| u.file.as_str()).collect();
+            let firm_prod: BTreeSet<&str> = uses
+                .iter()
+                .filter(|u| u.product)
+                .map(|u| u.file.as_str())
+                .collect();
+            Some(SymbolTarget {
+                symbol: s.name.clone(),
+                file: s.file.clone(),
+                line: s.line,
+                end_line: s.end,
+                state: symbol_state(levels, id),
+                firm_users: firm_files.len(),
+                firm_users_production: firm_prod.len(),
+                uses,
+                ambiguous_uses: ambiguous,
+            })
+        })
+        .collect()
 }
 
 /// The complete brief for a target. Everything expensive (rank, levels,
@@ -1522,5 +1742,11 @@ where
             Vec::new()
         },
         excluded: qualified_choices(graph, &target_node.excluded),
+        // T-RUST-19EV: la ficha de un símbolo empieza por el símbolo; un
+        // archivo o módulo no lleva esta sección (vacía y omitida).
+        symbol_targets: match &target_symbols {
+            Some(ids) => symbol_targets(graph, cfg, levels, test_sym, ids),
+            None => Vec::new(),
+        },
     })
 }

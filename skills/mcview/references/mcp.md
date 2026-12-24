@@ -11,7 +11,7 @@ than one project; otherwise it works on the directory where it started.
 
 | Tool | Arguments | Answers |
 |---|---|---|
-| `mcview_orient` | `target` (required), `flow`, `twins`, `project`, `projectPath` | Card of the area: mass, cohesion, life, who uses it, dependencies, entries, guards, reach and one concrete path. It is the FIRST one you call. `flow: true` adds the route (how you get in, what it crosses, where it reaches). `twins` costs an order of magnitude: turn it on when writing. |
+| `mcview_orient` | `target` (required), `flow`, `twins`, `impact`, `project`, `projectPath` | Card of the area: mass, cohesion, life, who uses it, dependencies, entries, guards, reach and one concrete path. It is the FIRST one you call. `flow: true` adds the route (how you get in, what it crosses, where it reaches). `twins` costs an order of magnitude: turn it on when writing. `impact: true` on a symbol target (since 0.7.0) answers only what breaks if that function changes: the complete firm chain that reaches it. |
 | `mcview_process` | `target` (required; `project▸point` crosses repos), `to`, `all`, `runtime`, `depth`, `project`, `projectPath` | What happens and in what order. `to` does not prune; `all` gives the SET (incompatible with `to`); `runtime` marks what was seen; `depth` defaults to `4`. |
 | `mcview_route` | `name`, `projectPath` | The DAG holding every path between two workspace points, exact chokepoints and crossings between repos. Without `name` it lists the declared ones. |
 | `mcview_blueprint` | `project`, `projectPath` | Nodes, edges with both counts, doors and cuts, with `responsibility` empty: that field is your work. Contract: do not add a node or an edge that is not here. |

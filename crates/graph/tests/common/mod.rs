@@ -5,7 +5,7 @@
 
 use mcview_facts::{Config, RefSite, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// La guarda vive una sola vez en `mcview_golden::tmp_test` (T-RUST-19ES
 /// rework ronda 2); acá solo se reexporta y se fija el prefijo de carpeta
@@ -173,3 +173,11 @@ pub fn config(surfaces: Vec<(&str, Vec<String>)>) -> Config {
 }
 
 
+
+/// Como `config`, pero con la raíz del proyecto en `root` (p. ej. el
+/// directorio temporal que guarda el `tsconfig.json` del fixture).
+pub fn config_en(root: &Path, surfaces: Vec<(&str, Vec<String>)>) -> Config {
+    let mut cfg = config(surfaces);
+    cfg.root = root.to_path_buf();
+    cfg
+}

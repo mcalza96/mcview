@@ -13,7 +13,10 @@
 //! * reference sites for `identifier`, `type_identifier`,
 //!   `nested_type_identifier`, `property_identifier` (weight
 //!   `ATTRIBUTE_WEIGHT`, non-lexical), `shorthand_property_identifier` and
-//!   JSX element names, in walk order;
+//!   JSX element names, in walk order — plus, since T-RUST-19EX, one firm
+//!   site per export named by an `import("<literal>").then(cb)` callback,
+//!   with the literal in `path` and the generic by-name site of that same
+//!   `m.X` suppressed;
 //! * one skeleton per function symbol (`ts.py:skeleton` over the body's
 //!   top-level statements via `ts.py:_shape`), so `duplicates::analyze`
 //!   has shapes to queue (T-RUST-18L).
@@ -961,6 +964,253 @@ fn import_result_pattern(call: Node) -> Option<Node> {
     (name.kind() == "object_pattern").then_some(name)
 }
 
+/// T-RUST-19EX: el patrón del objeto que recibe el primer parámetro de una
+/// función (`arrow_function` con o sin paréntesis, `function_expression`):
+/// el identificador pelado, el `object_pattern` de la desestructuración o
+/// nada (sin parámetro, o un `...rest`, que no es el módulo).
+fn patron_de_parametros(cb: Node) -> Option<Node> {
+    let params = cb
+        .child_by_field_name("parameter")
+        .or_else(|| cb.child_by_field_name("parameters"))?;
+    match params.kind() {
+        "identifier" | "object_pattern" => Some(params),
+        "formal_parameters" => {
+            for h in children_of(params) {
+                match h.kind() {
+                    "required_parameter" | "optional_parameter" => {
+                        return h.child_by_field_name("pattern");
+                    }
+                    "identifier" | "object_pattern" => return Some(h),
+                    // Un `...rest` como primer parámetro no es el módulo.
+                    "rest_pattern" => return None,
+                    _ => {}
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// T-RUST-19EX: nombres que ligan los parámetros de una función (el mismo
+/// recorrido de patrones de `names_of_pattern`, para la sombra de `m`).
+fn nombres_ligados_de_funcion(f: Node, src: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let Some(params) = f
+        .child_by_field_name("parameter")
+        .or_else(|| f.child_by_field_name("parameters"))
+    else {
+        return out;
+    };
+    if params.kind() == "formal_parameters" {
+        for h in children_of(params) {
+            match h.kind() {
+                "required_parameter" | "optional_parameter" => {
+                    if let Some(pat) = h.child_by_field_name("pattern") {
+                        out.extend(names_of_pattern(pat, src));
+                    }
+                }
+                "rest_pattern" => {
+                    for c in children_of(h) {
+                        out.extend(names_of_pattern(c, src));
+                    }
+                }
+                _ => out.extend(names_of_pattern(h, src)),
+            }
+        }
+    } else {
+        out.extend(names_of_pattern(params, src));
+    }
+    out
+}
+
+/// T-RUST-19EX: `true` cuando el cuerpo de `raiz` (sin entrar a funciones
+/// anidadas: abren su propio ámbito) declara `nombre` (declarador de
+/// variable o declaración con nombre): ese `nombre` sombreado ya no es el
+/// parámetro del callback. Es conservador a propósito: un `const m` en un
+/// bloque interno tapa también los usos fuera del bloque, nunca al revés.
+fn declara_nombre_en_cuerpo(raiz: Node, nombre: &str, src: &str) -> bool {
+    let mut pila: Vec<Node> = children_of(raiz);
+    while let Some(n) = pila.pop() {
+        if n.kind() == "variable_declarator" {
+            if let Some(pat) = n.child_by_field_name("name") {
+                if names_of_pattern(pat, src).contains(nombre) {
+                    return true;
+                }
+            }
+        }
+        if declares_kind(n.kind()).is_some()
+            && declared_name(n, src).as_deref() == Some(nombre)
+        {
+            return true;
+        }
+        if opens_other_scope(n.kind()) {
+            continue;
+        }
+        pila.extend(children_of(n));
+    }
+    false
+}
+
+/// T-RUST-19EX: recoge los `param.X` dentro del callback `cb` que sí nombran
+/// al módulo (sin sombra intermedia: parámetro de una función anidada,
+/// declaración en el cuerpo, `catch` o `for-in/of` que liguen `param`). Cada
+/// uso deja el nombre del export, el nodo del miembro, si es llamada, y los
+/// ids del objeto y la propiedad cuyo sitio genérico queda suprimido.
+fn recoge_miembros_del_modulo<'a>(
+    cb: Node<'a>,
+    param: &str,
+    src: &str,
+    usos: &mut Vec<(String, Node<'a>, bool)>,
+    suprimir: &mut Vec<usize>,
+) {
+    let tapado_inicial = declara_nombre_en_cuerpo(cb, param, src);
+    // (nodo, tapado, es_la_raiz): la raíz es el propio callback, cuyo
+    // parámetro es el módulo buscado, no una sombra.
+    let mut pila: Vec<(Node, bool, bool)> = vec![(cb, tapado_inicial, true)];
+    while let Some((n, tapado, es_raiz)) = pila.pop() {
+        let mut tapado = tapado;
+        if !es_raiz {
+            if opens_other_scope(n.kind())
+                && (nombres_ligados_de_funcion(n, src).contains(param)
+                    || declara_nombre_en_cuerpo(n, param, src))
+            {
+                tapado = true;
+            } else if n.kind() == "catch_clause" {
+                if let Some(pat) = n.child_by_field_name("parameter") {
+                    if names_of_pattern(pat, src).contains(param) {
+                        tapado = true;
+                    }
+                }
+            } else if n.kind() == "for_in_statement" {
+                if let Some(pat) = n.child_by_field_name("left") {
+                    if names_of_pattern(pat, src).contains(param) {
+                        tapado = true;
+                    }
+                }
+            }
+        }
+        if !tapado && n.kind() == "member_expression" {
+            if let Some(obj) = n.child_by_field_name("object") {
+                if obj.kind() == "identifier" && text(obj, src) == param {
+                    if let Some(prop) = n.child_by_field_name("property") {
+                        if prop.kind() == "property_identifier" {
+                            let nombre = text(prop, src).to_owned();
+                            if !nombre.is_empty() {
+                                let es_llamada = n.parent().is_some_and(|p| {
+                                    matches!(p.kind(), "call_expression" | "new_expression")
+                                        && p.child_by_field_name("function")
+                                            .is_some_and(|f| f.id() == n.id())
+                                });
+                                usos.push((nombre, n, es_llamada));
+                                suprimir.push(obj.id());
+                                suprimir.push(prop.id());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for h in children_of(n).into_iter().rev() {
+            pila.push((h, tapado, false));
+        }
+    }
+}
+
+/// T-RUST-19EX: entradas de un patrón de objeto de parámetro: el nombre
+/// exportado y el nodo de la entrada (`{ X }`, `{ X: Y }`, `{ X = … }`). Un
+/// `...rest` no nombra ningún export.
+fn entradas_patron_objeto<'a>(
+    patron: Node<'a>,
+    src: &str,
+    out: &mut Vec<(String, Node<'a>)>,
+) {
+    match patron.kind() {
+        "shorthand_property_identifier_pattern" => {
+            let nombre = text(patron, src).to_owned();
+            if !nombre.is_empty() {
+                out.push((nombre, patron));
+            }
+        }
+        "pair_pattern" => {
+            if let Some(k) = patron.child_by_field_name("key") {
+                let nombre = if k.kind() == "string" {
+                    string_value(k, src).unwrap_or_default()
+                } else {
+                    text(k, src).to_owned()
+                };
+                if !nombre.is_empty() {
+                    out.push((nombre, k));
+                }
+            }
+        }
+        "assignment_pattern" | "object_assignment_pattern" => {
+            if let Some(izq) = patron.child_by_field_name("left") {
+                entradas_patron_objeto(izq, src, out);
+            }
+        }
+        "object_pattern" => {
+            for h in children_of(patron) {
+                entradas_patron_objeto(h, src, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// T-RUST-19EX: usos firmes de `import("<literal>").then(cb)` — el patrón de
+/// `dynamic()`/`lazy()` de Next y React, también pelado. Con `m` como primer
+/// parámetro, cada `m.X` del callback nombra el export `X` del módulo del
+/// literal (formas `m.X`, `({ default: m.X })` y el cuerpo con `return`);
+/// con `({ X }) => …`, la propia entrada del patrón lo nombra. Devuelve el
+/// literal, los usos (nombre, nodo, es_llamada) y los ids de los nodos cuyo
+/// sitio genérico por nombre queda suprimido. Sin literal, sin `.then`
+/// directo sobre el `import()`, o con otro primer argumento del callback:
+/// nada (como hoy).
+fn usos_import_then<'a>(
+    call: Node<'a>,
+    src: &str,
+) -> Option<(String, Vec<(String, Node<'a>, bool)>, Vec<usize>)> {
+    if call.kind() != "call_expression" {
+        return None;
+    }
+    let f = call.child_by_field_name("function")?;
+    if f.kind() != "member_expression" {
+        return None;
+    }
+    let prop = f.child_by_field_name("property")?;
+    if text(prop, src) != "then" {
+        return None;
+    }
+    let objeto = f.child_by_field_name("object")?;
+    let lit = dynamic_import_literal(objeto, src)?;
+    let args = call.child_by_field_name("arguments")?;
+    let cb = args.named_child(0)?;
+    if !matches!(
+        cb.kind(),
+        "arrow_function" | "function_expression" | "function"
+    ) {
+        return None;
+    }
+    let patron = patron_de_parametros(cb)?;
+    let mut usos: Vec<(String, Node, bool)> = Vec::new();
+    let mut suprimir: Vec<usize> = Vec::new();
+    if patron.kind() == "identifier" {
+        let param = text(patron, src).to_owned();
+        if param.is_empty() {
+            return None;
+        }
+        recoge_miembros_del_modulo(cb, &param, src, &mut usos, &mut suprimir);
+    } else if patron.kind() == "object_pattern" {
+        let mut entradas: Vec<(String, Node)> = Vec::new();
+        entradas_patron_objeto(patron, src, &mut entradas);
+        for (nombre, nodo) in entradas {
+            usos.push((nombre, nodo, false));
+        }
+    }
+    Some((lit, usos, suprimir))
+}
+
 /// `ts.py:_reach_of`.
 fn reach_of<'a>(node: Node<'a>) -> Node<'a> {
     if node.kind() == "variable_declarator" {
@@ -1689,6 +1939,23 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             }
         }
     }
+    // T-RUST-19EX: usos firmes de `import("<literal>").then(cb)` por nodo de
+    // la llamada `.then`, y los ids de objeto/propiedad cuyos sitios
+    // genéricos por nombre se suprimen (competerían con la constante
+    // homónima que recibe el componente y volverían la arista ambigua).
+    let mut then_usos: BTreeMap<usize, (String, Vec<(String, Node, bool)>)> = BTreeMap::new();
+    let mut genericos_suprimidos: BTreeSet<usize> = BTreeSet::new();
+    for &n in &nodes {
+        if n.kind() != "call_expression" {
+            continue;
+        }
+        if let Some((lit, usos, suprimir)) = usos_import_then(n, src) {
+            genericos_suprimidos.extend(suprimir);
+            if !usos.is_empty() {
+                then_usos.insert(n.id(), (lit, usos));
+            }
+        }
+    }
     // T-RUST-19BE (rework): a site is a call only when the node is the
     // callee of a call/new expression (bare identifier or the member
     // expression carrying a property); type and field reads are not.
@@ -1774,6 +2041,11 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     for &n in &nodes {
         match n.kind() {
             "identifier" => {
+                // T-RUST-19EX: el `m` de un `m.X` ya cubierto por el sitio
+                // firme con ruta no deja además el sitio genérico por nombre.
+                if genericos_suprimidos.contains(&n.id()) {
+                    continue;
+                }
                 let own_declaration = n
                     .parent()
                     .is_some_and(|p| declares_kind(p.kind()).is_some());
@@ -1797,13 +2069,20 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     add_tipo(n, 1.0, true, &mut ref_sites); // tipo: nunca llamada (19BE rework)
                 }
             }
-            "property_identifier" => add(
-                n,
-                ATTRIBUTE_WEIGHT,
-                false,
-                propiedad_llamada(n),
-                &mut ref_sites,
-            ),
+            "property_identifier" => {
+                // T-RUST-19EX: la propiedad de un `m.X` cubierto por el sitio
+                // firme con ruta no deja el sitio de atributo genérico.
+                if genericos_suprimidos.contains(&n.id()) {
+                    continue;
+                }
+                add(
+                    n,
+                    ATTRIBUTE_WEIGHT,
+                    false,
+                    propiedad_llamada(n),
+                    &mut ref_sites,
+                )
+            }
             // T-RUST-18V: `m["x"]` is `m.x` spelled with a literal: the same
             // attribute-weight, non-lexical site, resolved by the same
             // by-name pass. Only plain `string` indexes count; anything
@@ -1905,8 +2184,8 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     // await import("spec")` es arista a `f` del módulo que
                     // `spec` nombra (relativo léxico o por tsconfig, como el
                     // estático). El `import()` con plantilla o sin literal
-                    // sigue sin sitio, y el `.then(m => m.f())` queda fuera
-                    // (ligar el parámetro del `then` no es barato).
+                    // sigue sin sitio. El `.then(m => m.f())` directo sobre
+                    // el `import()` lo cubre T-RUST-19EX (abajo).
                     if let Some(pat) = import_result_pattern(n) {
                         for h in children_of(pat) {
                             if h.kind() == "shorthand_property_identifier_pattern" {
@@ -1921,6 +2200,25 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                                 });
                             }
                         }
+                    }
+                }
+                // T-RUST-19EX: `import("<literal>").then(cb)` — cada uso del
+                // callback deja un sitio no léxico con el export nombrado y
+                // el literal en `path` (relativo o alias: el grafo resuelve
+                // el módulo y busca solo ese export, fail-closed si no
+                // existe). Es un uso firme de la constante que contiene el
+                // patrón, se llame como se llame.
+                if let Some((lit, usos)) = then_usos.get(&n.id()) {
+                    for (nombre, nodo, es_llamada) in usos {
+                        ref_sites.push(RefSite {
+                            is_call: *es_llamada,
+                            line: (nodo.start_position().row + 1) as u32,
+                            name: nombre.clone(),
+                            fuerza: 1.0,
+                            lexico: false,
+                            path: lit.clone(),
+                            origin: String::new(),
+                        });
                     }
                 }
             }

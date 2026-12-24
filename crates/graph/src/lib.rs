@@ -4228,7 +4228,7 @@ struct TsCtx {
     /// T-RUST-19FA: nombres de todos los `package.json` del proyecto
     /// (escaneo del disco bajo el tope la primera vez que hace falta):
     /// un paquete con nombre propio nunca es externo.
-    nombres_paquetes: Option<BTreeSet<String>>,
+    nombres_paquetes: Option<std::rc::Rc<BTreeSet<String>>>,
     /// T-RUST-19FA: memo (dir del llamante, paquete) → externo cierto.
     externos: BTreeMap<(String, String), bool>,
     /// T-RUST-19FJ: paquetes propios del proyecto por `name` (escaneo
@@ -4236,7 +4236,12 @@ struct TsCtx {
     /// entradas declaradas listas para sondar. Dos `package.json` con
     /// el mismo `name` conviven en la lista y la resolución queda
     /// ambigua (sin destino).
-    paquetes: Option<BTreeMap<String, Vec<PaquetePropio>>>,
+    paquetes: Option<std::rc::Rc<BTreeMap<String, Vec<PaquetePropio>>>>,
+    /// T-RUST-19FJ: archivo → importado → destinos ya seguidos por la
+    /// cadena de reexportes ([`destinos_por_cadena`]). Los símbolos y los
+    /// reexportes no cambian mientras se resuelve, y un barril grande se
+    /// consulta una vez por sitio que lo usa.
+    cadenas: BTreeMap<String, BTreeMap<String, Vec<String>>>,
 }
 
 /// T-RUST-19FJ: un `package.json` propio del proyecto, ya destilado a lo
@@ -4443,6 +4448,7 @@ impl TsCtx {
             resoluciones: BTreeMap::new(),
             declaradas: BTreeMap::new(),
             nombres_paquetes: None,
+            cadenas: BTreeMap::new(),
             externos: BTreeMap::new(),
             paquetes: None,
         }
@@ -4605,9 +4611,9 @@ impl TsCtx {
     /// construcción; fuera `node_modules`, `target` y carpetas ocultas.
     /// Sale del disco —no de los hechos de esta construcción— para que
     /// el grafo por partes dé lo mismo que el completo.
-    fn nombres_de_paquetes(&mut self) -> BTreeSet<String> {
+    fn nombres_de_paquetes(&mut self) -> std::rc::Rc<BTreeSet<String>> {
         if let Some(nombres) = &self.nombres_paquetes {
-            return nombres.clone();
+            return std::rc::Rc::clone(nombres);
         }
         let mut nombres: BTreeSet<String> = BTreeSet::new();
         let mut pila: Vec<std::path::PathBuf> = vec![self.tope.clone()];
@@ -4634,7 +4640,8 @@ impl TsCtx {
                 }
             }
         }
-        self.nombres_paquetes = Some(nombres.clone());
+        let nombres = std::rc::Rc::new(nombres);
+        self.nombres_paquetes = Some(std::rc::Rc::clone(&nombres));
         nombres
     }
 
@@ -4645,9 +4652,12 @@ impl TsCtx {
     /// (espacio del tope) y las entradas crudas a sondar: las del
     /// `exports` principal (o el objeto de condiciones) seguidas de
     /// `main`/`module`/`types`, y las de cada subruta `./…` declarada.
-    fn paquetes_propios(&mut self) -> BTreeMap<String, Vec<PaquetePropio>> {
+    ///
+    /// Se comparte con `Rc`: se consulta una vez por especificador y
+    /// copiar el mapa entero duplicaba el tiempo de construcción.
+    fn paquetes_propios(&mut self) -> std::rc::Rc<BTreeMap<String, Vec<PaquetePropio>>> {
         if let Some(p) = &self.paquetes {
-            return p.clone();
+            return std::rc::Rc::clone(p);
         }
         let mut mapa: BTreeMap<String, Vec<PaquetePropio>> = BTreeMap::new();
         let mut pila: Vec<std::path::PathBuf> = vec![self.tope.clone()];
@@ -4732,7 +4742,8 @@ impl TsCtx {
                 }
             }
         }
-        self.paquetes = Some(mapa.clone());
+        let mapa = std::rc::Rc::new(mapa);
+        self.paquetes = Some(std::rc::Rc::clone(&mapa));
         mapa
     }
 
@@ -5619,6 +5630,19 @@ fn enlazar_constantes_19ey(
     // del archivo que la usa; el dueño sale del índice (sus locales
     // tapan al nombre, como en cualquier sitio léxico).
     let mut via_uses: BTreeMap<String, Vec<ViaUse>> = BTreeMap::new();
+    // T-RUST-19FJ: una constante exportada por un paquete propio se usa
+    // en cientos de sitios; su definición y su expansión se buscan una
+    // vez por (archivo, nombre).
+    let mut definidas: BTreeMap<(String, String), Option<(String, String)>> = BTreeMap::new();
+    let mut expandidas: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+    let mut definir = |g: &Graph, ts: &mut Option<&mut TsCtx>, sig: String, nombre: &str| {
+        definidas
+            .entry((sig, nombre.to_owned()))
+            .or_insert_with_key(|(sig, nombre)| {
+                const_destino_19ey(g, &tablas, ts, sig, nombre, 0, &mut BTreeSet::new())
+            })
+            .clone()
+    };
     for (rel, facts) in facts_by_file {
         for uso in &facts.const_uses {
             let owner = idx.owner(rel, uso.line as i64);
@@ -5634,15 +5658,7 @@ fn enlazar_constantes_19ey(
             }
             let destino_const = if !uso.spec.is_empty() {
                 resolver_spec_ts(rel, &uso.spec, g, ts).and_then(|sig| {
-                    const_destino_19ey(
-                        g,
-                        &tablas,
-                        ts,
-                        &sig,
-                        &uso.name,
-                        0,
-                        &mut BTreeSet::new(),
-                    )
+                    definir(g, ts, sig, &uso.name)
                 })
             } else if tablas.get(rel).is_some_and(|m| m.contains_key(&uso.name)) {
                 Some((rel.clone(), uso.name.clone()))
@@ -5650,15 +5666,7 @@ fn enlazar_constantes_19ey(
                 imports.get(rel).and_then(|m| m.get(&uso.name)).cloned()
             {
                 resolver_spec_ts(rel, &spec, g, ts).and_then(|sig| {
-                    const_destino_19ey(
-                        g,
-                        &tablas,
-                        ts,
-                        &sig,
-                        &importado,
-                        0,
-                        &mut BTreeSet::new(),
-                    )
+                    definir(g, ts, sig, &importado)
                 })
             } else {
                 None
@@ -5666,24 +5674,29 @@ fn enlazar_constantes_19ey(
             let Some((dfile, dname)) = destino_const else {
                 continue;
             };
-            let mut targets: BTreeSet<String> = BTreeSet::new();
-            let mut vistos: BTreeSet<(String, String)> = BTreeSet::new();
-            expandir_constante_19ey(
-                g,
-                idx,
-                &tablas,
-                &imports,
-                ts,
-                &dfile,
-                &dname,
-                &mut vistos,
-                &mut targets,
-            );
+            let targets = expandidas
+                .entry((dfile, dname))
+                .or_insert_with_key(|(dfile, dname)| {
+                    let mut targets: BTreeSet<String> = BTreeSet::new();
+                    let mut vistos: BTreeSet<(String, String)> = BTreeSet::new();
+                    expandir_constante_19ey(
+                        g,
+                        idx,
+                        &tablas,
+                        &imports,
+                        ts,
+                        dfile,
+                        dname,
+                        &mut vistos,
+                        &mut targets,
+                    );
+                    targets
+                });
             let (origin, symbol) = match owner {
                 Some(o) => (idx.sym_key(o).to_owned(), idx.name(o).to_owned()),
                 None => (String::new(), String::new()),
             };
-            for sid in targets {
+            for sid in targets.iter() {
                 let fila = ViaUse {
                     origin: origin.clone(),
                     symbol: symbol.clone(),
@@ -5691,7 +5704,7 @@ fn enlazar_constantes_19ey(
                     line: uso.line,
                     via: uso.name.clone(),
                 };
-                let lista = via_uses.entry(sid).or_default();
+                let lista = via_uses.entry(sid.clone()).or_default();
                 if !lista.contains(&fila) {
                     lista.push(fila);
                 }
@@ -5710,7 +5723,34 @@ fn enlazar_constantes_19ey(
 /// (todos los nombrados, nunca default) y `export * as ns`. Con tope de
 /// profundidad y sin ciclos. Vacío cuando el barrel no lo reexporta: el
 /// llamante no debe caer al pase global (fail-closed).
+///
+/// Con contexto, el resultado se recuerda por (archivo, importado).
 fn destinos_por_cadena(
+    g: &Graph,
+    idx: &ResolveIndex,
+    ts: &mut Option<&mut TsCtx>,
+    primero: &str,
+    importado: &str,
+) -> Vec<String> {
+    if let Some(hit) = ts
+        .as_deref()
+        .and_then(|c| c.cadenas.get(primero))
+        .and_then(|m| m.get(importado))
+    {
+        return hit.clone();
+    }
+    let destinos = seguir_cadena(g, idx, ts, primero, importado);
+    if let Some(c) = ts.as_deref_mut() {
+        c.cadenas
+            .entry(primero.to_owned())
+            .or_default()
+            .insert(importado.to_owned(), destinos.clone());
+    }
+    destinos
+}
+
+/// El recorrido de [`destinos_por_cadena`], sin memoria.
+fn seguir_cadena(
     g: &Graph,
     idx: &ResolveIndex,
     ts: &mut Option<&mut TsCtx>,

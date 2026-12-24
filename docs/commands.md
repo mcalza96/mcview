@@ -60,6 +60,12 @@ section, only about files the list does not already hold: how many ambiguous use
 found on the way and in which files, and where a branch ended at a module-level use
 while other files import that file. Those two warnings name the first few files and
 always give the total.
+Since 0.7.0 each product row also carries `uses_line`/`uses_text` — the real line where
+the arriving symbol uses the next one and its text cut to 120 characters — and the answer
+an `evidence` block: firm steps followed by class (direct, `via` constants, module-level)
+and the ambiguous uses of every symbol on the chain, zero stated as zero and split into
+listed files vs the `not assured` remainder. The MCP warning says only what no block can
+count: names built at runtime and plugins loaded by name.
 It follows executing code: a file that only uses a derived type does not appear,
 because no firm use carries it there. A file or module target is rejected: the chain
 is per symbol, so ask with a symbol.

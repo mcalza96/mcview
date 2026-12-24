@@ -172,9 +172,17 @@ reading the code.
   measured root, files indexed per language, and whether tests are declared in
   `[areas]` — if not, tests may appear as product. In the MCP the non-product
   side is summarized as its total plus `other_files` routes (no row per file);
-  text and `--json` keep every row. It follows executing code, so a file that only uses a
+  text and `--json` keep every row. Each product row also carries its proof
+  (since 0.7.0): `uses_line`/`uses_text`, the real use line and its text cut to
+  120 chars — a function passed as an argument proofs the argument line — and
+  the answer carries an `evidence` block (since 0.7.0): steps followed by class
+  (direct, `via` constants, module-level) and the ambiguous uses of every
+  symbol on the chain, zero stated as zero, split into listed files vs the
+  `not assured` remainder. It follows executing code, so a file that only uses a
   derived type does not appear; ambiguous uses in files it does not list are
   counted under `not assured` and never followed: check those files yourself.
+  Names built at runtime and plugins loaded by name never reach the graph:
+  absence from the chain is not proof of no use.
 - **No path found is not "no path".** If `--sequence A --to B` finds nothing,
   run `mcview --orient B` on the destination: its users with firm evidence
   are the callers, and you walk backwards from there.

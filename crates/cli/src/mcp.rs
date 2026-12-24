@@ -47,7 +47,7 @@ const CAVEAT_PRIMITIVES: &str = "A deviation is a REIMPLEMENTATION CANDIDATE, no
 const CAVEAT_COHESION: &str = "Cohesion below 0.15 does not mean 'split it': it means it is not a unit, it is crosscutting infrastructure. It is computed over the complete graph; `--hierarchy` measures it without hubs and gives a different number.";
 const ORIENT_ERROR_CAVEAT: &str = "The target did not resolve, and nothing was guessed: a silently mis-resolved target returns a brief about something else.";
 const CAVEAT_LATENCY: &str = "Structure, not execution: there are no timings. A seam is a pattern declared in `[latency]` (a glob with `*`), not an observed call. An `await` inside an `if` shows up even if it never runs; a dynamically built seam is invisible. Edges are UNAMBIGUOUS (`strong_edges`) up to the depth cap: what is ambiguous never descends.";
-const CAVEAT_IMPACT: &str = "Impact follows firm uses only, module-level constants included (`via`): ambiguous uses in files not listed are counted under `ambiguous` and never followed, and a branch that ends at a module-level use while unlisted files import that file is named under `module_terminated`. The files reached are complete; only those two warnings are capped, with their totals. It follows executing code: a file that only uses a derived type does not appear.";
+const CAVEAT_IMPACT: &str = "Impact follows firm uses only: `evidence` counts the steps followed by class and the ambiguous uses of every symbol on the chain, and where those doubts can be looked at is named under `ambiguous` and `module_terminated`, never followed. What no block here can count is what mcview never sees: names built at runtime, plugins loaded by name, or a file that only uses a derived type — so absence from the chain is not proof of no use.";
 const CAVEAT_DIFF: &str = "Typed signals, never a single score: a composite number is unfalsifiable. Only `net_symbols` is validated against history; change heat and concentration are NOT validated. A 0 can also mean 'not measured' if the change touches an excluded area.";
 const ROUTE_LIST_CAVEAT: &str = "Pick one by name. Routes are declared because the junctions between repositories are strings, not calls.";
 
@@ -1217,6 +1217,41 @@ fn compact_json(v: &Value) -> String {
     serde_json::to_string(v).unwrap_or_default()
 }
 
+/// One compact `product` impact row for the MCP text (T-RUST-19FB,
+/// T-RUST-19FC): braces inside string values — a proof line from
+/// the source carries them — are `\uXXXX`-escaped, so the row line
+/// keeps exactly one structural `{` and a line reader can always
+/// tell where a row starts. The parsed JSON value is unchanged.
+fn compact_impact_row(v: &Value) -> String {
+    let raw = compact_json(v);
+    let mut out = String::with_capacity(raw.len());
+    let mut in_string = false;
+    let mut escaped = false;
+    for c in raw.chars() {
+        if in_string && !escaped && c == '{' {
+            out.push_str("\\u007b");
+            continue;
+        }
+        if in_string && !escaped && c == '}' {
+            out.push_str("\\u007d");
+            continue;
+        }
+        out.push(c);
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+        } else if c == '"' {
+            in_string = true;
+        }
+    }
+    out
+}
+
 /// One `impact` symbol rendered for the MCP text (T-RUST-19FB,
 /// since 0.7.0): the header fields, then `product_files`, then one
 /// compact `product` row per line with no indent inside the row;
@@ -1271,7 +1306,7 @@ fn impact_symbol_text(imp: &Value) -> String {
     } else {
         let rows: Vec<String> = product
             .iter()
-            .map(|r| format!("        {}", compact_json(r)))
+            .map(|r| format!("        {}", compact_impact_row(r)))
             .collect();
         entries.push(format!("\"product\": [\n{}\n      ]", rows.join(",\n")));
     }

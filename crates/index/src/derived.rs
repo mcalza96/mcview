@@ -50,6 +50,10 @@ pub(crate) fn to_project_config(cfg: &FactsConfig) -> ProjectConfig {
         root_dirs: cfg.root_dirs.clone(),
         product_dirs: cfg.product_dirs.clone(),
         external_dirs: cfg.external_dirs.clone(),
+        // T-RUST-19FD: the [exclude] rules travel to the views so an
+        // unresolved target naming an existing excluded file can say so.
+        excluded_patterns: cfg.excluded_patterns.clone(),
+        ignored_dirs: cfg.ignored_dirs.iter().cloned().collect(),
         modules: cfg.modules.clone(),
         areas: cfg.areas.clone(),
         surfaces: cfg.surfaces.clone(),

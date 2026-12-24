@@ -121,6 +121,16 @@ of `dirs` it declares the new `[roots] go_packages` key, one entry per package f
 no recursion (`go_packages = [".", "doc"]`), and the exported names of those packages —
 methods included — are its public API; nothing under `internal/` is API.
 
+`--init` also proposes `project.root` (since 0.7.0): it is `src/`, `app/`, `lib/` or `source/`
+only when *every* counted source file lives there. Tests, examples, tooling (`scripts/` and
+company), generated, external and excluded files do not count — and neither does loose root
+configuration (`setup.py`, `conftest.py`, `*.config.ts`) — but one counted file outside does:
+then the root stays `.` and the note says how many files are inside, how many would be left
+outside, and one example. A hand-written `root = "app"` is never rewritten; instead, asking
+(`--orient`, CLI and MCP) for a file that exists outside it now says so — the file exists, the
+root is `app`, and it was not measured — and a file under the root that `[exclude]` keeps out
+names the rule that keeps it out.
+
 Checked against a config a human had written by hand for a 740-file backend, `--init` derived the
 two large root classes exactly (169 tools, 171 routes) and the same 6,186 symbols. What it could
 not decide it flagged as candidates, and the whole census difference was those flagged roots.

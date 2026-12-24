@@ -16,6 +16,19 @@ When you upgrade:
 
 ### Added
 
+- `--init` no longer narrows `project.root` to `src/`/`app/`/`lib/`/`source`
+  when measured code lives outside it (since 0.7.0): it took a folder holding
+  at least half the files, and the rest was never measured. Now the folder
+  is the root only when every counted file is inside it — tests, examples,
+  tooling, generated, external and excluded files do not count, and neither
+  does loose root configuration (`setup.py`, `conftest.py`, `*.config.ts`);
+  otherwise the root stays `.` and the note `--init` already prints says how
+  many files are inside, how many would be left outside, and one example.
+  Existing configurations are not rewritten: with `root = "app"` by hand,
+  `--orient` on a target that names an existing file outside that root now
+  says the file exists, names the configured root, and that it was not
+  measured — and so does a file under the root that `[exclude]` keeps out,
+  naming the rule. `--impact` answers are unchanged.
 - TypeScript and JavaScript (since 0.7.0): a name imported from a package
   that is certainly external — a Node.js builtin (`node:fs`, `fs`, `path`,
   subpaths included) or a package declared in a `package.json` of the

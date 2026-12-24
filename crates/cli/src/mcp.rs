@@ -189,8 +189,11 @@ struct Project {
     index: Index,
 }
 
-fn build_project(cfg: FactsConfig) -> Result<Project, String> {
-    let index = Index::from_config(cfg.clone())?;
+fn build_project(cfg: FactsConfig, cfg_path: &str) -> Result<Project, String> {
+    // T-RUST-19FD: con la ruta del toml el índice sabe cuál es la raíz
+    // del proyecto frente a `project.root`, y el error de `--orient`
+    // por MCP puede decir que un archivo existe fuera de ella.
+    let index = Index::from_config_at(cfg.clone(), Path::new(cfg_path))?;
     Ok(Project {
         fresh_cfg: cfg,
         index,
@@ -284,7 +287,7 @@ impl Server {
             _ => false,
         };
         if !hit {
-            let project = build_project(cfg).map_err(CallErr::Fail)?;
+            let project = build_project(cfg, cfg_path).map_err(CallErr::Fail)?;
             self.cache.insert(cfg_path.to_owned(), (stamp, project));
         }
         Ok(&mut self.cache.get_mut(cfg_path).expect("just inserted").1)

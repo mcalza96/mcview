@@ -1085,7 +1085,7 @@ fn refresh_in_background(index: &Index) {
 }
 
 /// Whether `p` is one of the orientation files mcview writes itself:
-/// `<16 hex>.json` (T-SEG-04: the prune never takes all of `hooks/orient`).
+/// `<16 hex>.json` (T-SEG-04).
 fn es_json_de_orient(p: &Path) -> bool {
     let Some(nombre) = p.file_name().map(|n| n.to_string_lossy().into_owned()) else {
         return false;

@@ -132,7 +132,7 @@ pub fn envejecer(path: &Path) {
         .expect("envejecer");
 }
 
-/// El contenido de una carpeta víctima: `(ruta relativa, bytes)` de cada
+/// El contenido de una carpeta: `(ruta relativa, bytes)` de cada
 /// archivo, en orden. Comparar antes y después prueba byte a byte y que
 /// no apareció nada nuevo.
 pub fn contenido(dir: &Path) -> Vec<(String, Vec<u8>)> {

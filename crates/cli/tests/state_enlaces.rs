@@ -1,7 +1,6 @@
-//! T-SEG-04: un enlace simbólico dentro de `.mcview/` no lleva a mcview
-//! fuera del repositorio. La víctima vive fuera del repo, con archivos
-//! viejos; tras el hook, `--orient`, `--exists`, `--diff` y `--reindex`
-//! queda byte a byte igual y no aparece nada nuevo. En Windows, si el
+//! T-SEG-04: el estado de mcview vive en carpetas reales bajo `.mcview/`.
+//! Con un enlace en esa ruta, mcview trabaja sin caché: responde igual y
+//! la carpeta externa queda byte a byte como estaba. En Windows, si el
 //! sistema no permite crear enlaces, el test se salta y lo dice.
 
 mod common;
@@ -21,8 +20,8 @@ fn proyecto(name: &str) -> Dir {
     d
 }
 
-fn victima(base: &Path, archivos: &[(&str, &str)]) -> PathBuf {
-    let v = base.join("victima");
+fn externa(base: &Path, archivos: &[(&str, &str)]) -> PathBuf {
+    let v = base.join("externa");
     std::fs::create_dir_all(&v).unwrap();
     for (rel, contenido) in archivos {
         let p = v.join(rel);
@@ -51,54 +50,76 @@ fn sesion_start() -> serde_json::Value {
     })
 }
 
-/// `.mcview/hooks/orient` → carpeta: la poda borraba todo lo de más de
-/// 7 días de la carpeta destino.
+/// `hooks/orient` alcanzada por un enlace.
 #[test]
-fn hooks_orient_enlace_no_borra_la_victima() {
+fn hooks_orient_enlace_no_toca_la_externa() {
     let base = fixture("seg04-orient");
     let repo = proyecto("seg04-orient");
-    let victima = victima(
+    let externa = externa(
         &base,
         &[("viejo.json", "no tocar"), ("nota.txt", "tampoco")],
     );
-    let antes = contenido(&victima);
+    let antes = contenido(&externa);
     let orient = repo.join(".mcview/hooks/orient");
     std::fs::create_dir_all(orient.parent().unwrap()).unwrap();
     let _ = std::fs::remove_dir_all(&orient);
-    if !enlace_o_salto(&victima, &orient) {
+    if !enlace_o_salto(&externa, &orient) {
         return;
     }
     let (out, err) = hook_con_stderr(&repo, sesion_start());
     assert!(out.contains("mcview is set up"), "el hook responde igual: {out}");
     assert!(!err.contains("symbolic link"), "el hook no avisa en su contexto: {err}");
-    assert_eq!(contenido(&victima), antes, "la víctima quedó byte a byte igual");
+    assert_eq!(contenido(&externa), antes, "la carpeta externa quedó byte a byte igual");
 }
 
-/// `.mcview/hooks/refresh.stamp` → archivo: se sobrescribía con la marca.
+/// Un punto de unión de Windows no necesita permisos especiales: aquí el
+/// test nunca se salta.
+#[cfg(windows)]
 #[test]
-fn refresh_stamp_enlace_no_sobrescribe_la_victima() {
+fn hooks_orient_punto_de_union_no_toca_la_externa() {
+    let base = fixture("seg04-union");
+    let repo = proyecto("seg04-union");
+    let externa = externa(&base, &[("0123456789abcdef.json", "{}"), ("nota.txt", "queda")]);
+    let antes = contenido(&externa);
+    let orient = repo.join(".mcview").join("hooks").join("orient");
+    std::fs::create_dir_all(orient.parent().unwrap()).unwrap();
+    let _ = std::fs::remove_dir_all(&orient);
+    let st = Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&orient)
+        .arg(&externa)
+        .output()
+        .unwrap();
+    assert!(st.status.success(), "mklink: {}", String::from_utf8_lossy(&st.stderr));
+    let (out, _) = hook_con_stderr(&repo, sesion_start());
+    assert!(out.contains("mcview is set up"), "el hook responde igual: {out}");
+    assert_eq!(contenido(&externa), antes, "la carpeta externa quedó byte a byte igual");
+}
+
+/// `hooks/refresh.stamp` como enlace.
+#[test]
+fn refresh_stamp_enlace_no_toca_la_externa() {
     let base = fixture("seg04-stamp");
     let repo = proyecto("seg04-stamp");
-    let victima = victima(&base, &[("stamp.txt", "original")]);
-    let antes = contenido(&victima);
+    let externa = externa(&base, &[("stamp.txt", "original")]);
+    let antes = contenido(&externa);
     let stamp = repo.join(".mcview/hooks/refresh.stamp");
     std::fs::create_dir_all(stamp.parent().unwrap()).unwrap();
     let _ = std::fs::remove_file(&stamp);
-    if !enlace_o_salto(&victima.join("stamp.txt"), &stamp) {
+    if !enlace_o_salto(&externa.join("stamp.txt"), &stamp) {
         return;
     }
     let (out, _) = hook_con_stderr(&repo, sesion_start());
     assert!(out.contains("mcview is set up"), "el hook responde igual: {out}");
-    assert_eq!(contenido(&victima), antes, "la víctima quedó byte a byte igual");
+    assert_eq!(contenido(&externa), antes, "la carpeta externa quedó byte a byte igual");
 }
 
-/// `.mcview/hooks` → carpeta: la poda borraba `*.seen`/`*.since`/
-/// `*.caveat`/`*.created` viejos y escribía los suyos ahí.
+/// `hooks` alcanzada por un enlace.
 #[test]
-fn hooks_enlace_no_toca_la_victima() {
+fn hooks_enlace_no_toca_la_externa() {
     let base = fixture("seg04-hooks");
     let repo = proyecto("seg04-hooks");
-    let victima = victima(
+    let externa = externa(
         &base,
         &[
             ("sesion.seen", "app/a.py\n"),
@@ -107,33 +128,31 @@ fn hooks_enlace_no_toca_la_victima() {
             ("sesion.created", "app/b.py\n"),
         ],
     );
-    let antes = contenido(&victima);
+    let antes = contenido(&externa);
     let hooks = repo.join(".mcview/hooks");
     let _ = std::fs::remove_dir_all(&hooks);
-    if !enlace_o_salto(&victima, &hooks) {
+    if !enlace_o_salto(&externa, &hooks) {
         return;
     }
     let (out, _) = hook_con_stderr(&repo, sesion_start());
     assert!(out.contains("mcview is set up"), "el hook responde igual: {out}");
-    assert_eq!(contenido(&victima), antes, "la víctima quedó byte a byte igual");
+    assert_eq!(contenido(&externa), antes, "la carpeta externa quedó byte a byte igual");
 }
 
-/// El caso del hook con un `git clone` real del repositorio hostil: el
-/// enlace relativo `../../victima` viene en el clon, y basta abrir la
-/// sesión (`SessionStart`) para que la poda lo alcance.
+/// Lo mismo con un enlace relativo versionado, en un `git clone`.
 #[test]
-fn hook_en_repo_clonado_con_enlace_no_toca_la_victima() {
+fn hook_en_repo_clonado_con_enlace_no_toca_la_externa() {
     let base = fixture("seg04-clon");
-    let hostil = proyecto("seg04-clon-hostil");
-    let victima = victima(
+    let origen = proyecto("seg04-clon-origen");
+    let externa = externa(
         &base,
         &[("sesion.seen", "app/a.py\n"), ("sesion.since", "123")],
     );
-    let antes = contenido(&victima);
-    let hooks = hostil.join(".mcview/hooks");
+    let antes = contenido(&externa);
+    let hooks = origen.join(".mcview/hooks");
     std::fs::create_dir_all(hooks.parent().unwrap()).unwrap();
     let _ = std::fs::remove_dir_all(&hooks);
-    if !enlace_o_salto(Path::new("../../victima"), &hooks) {
+    if !enlace_o_salto(Path::new("../../externa"), &hooks) {
         return;
     }
     let git = |dir: &Path, args: &[&str]| {
@@ -148,49 +167,48 @@ fn hook_en_repo_clonado_con_enlace_no_toca_la_victima() {
             String::from_utf8_lossy(&st.stderr)
         );
     };
-    git(&hostil, &["init", "-q"]);
-    git(&hostil, &["add", "-A"]);
-    git(&hostil, &["add", "-f", ".mcview"]);
+    git(&origen, &["init", "-q"]);
+    git(&origen, &["add", "-A"]);
+    git(&origen, &["add", "-f", ".mcview"]);
     git(
-        &hostil,
-        &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "hostil"],
+        &origen,
+        &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "origen"],
     );
     let clon = base.join("clon");
-    git(&base, &["clone", "-q", hostil.to_string_lossy().as_ref(), clon.to_string_lossy().as_ref()]);
+    git(&base, &["clone", "-q", origen.to_string_lossy().as_ref(), clon.to_string_lossy().as_ref()]);
     if !clon.join(".mcview/hooks").is_symlink() {
         eprintln!("skipped: the clone did not preserve the symbolic link");
         return;
     }
     let (out, _) = hook_con_stderr(&clon, sesion_start());
     assert!(out.contains("mcview is set up"), "el hook responde igual: {out}");
-    assert_eq!(contenido(&victima), antes, "la víctima quedó byte a byte igual");
+    assert_eq!(contenido(&externa), antes, "la carpeta externa quedó byte a byte igual");
 }
 
-/// `.mcview/exists` → carpeta: el `gc` de `--reindex` borraba los `*.ent`.
+/// `exists` alcanzada por un enlace.
 #[test]
-fn exists_enlace_no_borra_memos_de_la_victima() {
+fn exists_enlace_no_toca_la_externa() {
     let base = fixture("seg04-exists");
     let repo = proyecto("seg04-exists");
-    let victima = victima(
+    let externa = externa(
         &base,
         &[("viejo.ent", "memo"), ("otro.ent", "memo2"), ("nota.txt", "queda")],
     );
-    let antes = contenido(&victima);
+    let antes = contenido(&externa);
     let exists = repo.join(".mcview/exists");
     let _ = std::fs::remove_dir_all(&exists);
-    if !enlace_o_salto(&victima, &exists) {
+    if !enlace_o_salto(&externa, &exists) {
         return;
     }
     let (code, out, err) = run(&repo, &["--reindex"]);
     assert_eq!(code, 0, "stdout: {out}\nstderr: {err}");
     assert!(out.contains("index:"), "{out}");
-    assert_eq!(contenido(&victima), antes, "la víctima quedó byte a byte igual");
+    assert_eq!(contenido(&externa), antes, "la carpeta externa quedó byte a byte igual");
 }
 
-/// `.mcview/diff-base` → carpeta: guardar el snapshot dejaba solo los
-/// `*.snap` más nuevos de la carpeta destino.
+/// `diff-base` alcanzada por un enlace.
 #[test]
-fn diff_base_enlace_no_deja_solo_los_snap_de_la_victima() {
+fn diff_base_enlace_no_toca_la_externa() {
     let base = fixture("seg04-diff");
     let repo = proyecto("seg04-diff");
     // Un commit real para que `--diff HEAD` guarde su snapshot.
@@ -210,21 +228,21 @@ fn diff_base_enlace_no_deja_solo_los_snap_de_la_victima() {
         snaps.push((format!("snap{i}.snap"), format!("snap-{i}")));
     }
     let refs: Vec<(&str, &str)> = snaps.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
-    let victima = victima(&base, &refs);
-    let antes = contenido(&victima);
+    let externa = externa(&base, &refs);
+    let antes = contenido(&externa);
     let diff_base = repo.join(".mcview/diff-base");
     let _ = std::fs::remove_dir_all(&diff_base);
-    if !enlace_o_salto(&victima, &diff_base) {
+    if !enlace_o_salto(&externa, &diff_base) {
         return;
     }
     let (code, out, err) = run(&repo, &["--diff", "HEAD"]);
     assert_eq!(code, 0, "stdout: {out}\nstderr: {err}");
-    assert_eq!(contenido(&victima), antes, "la víctima quedó byte a byte igual");
+    assert_eq!(contenido(&externa), antes, "la carpeta externa quedó byte a byte igual");
 }
 
-/// `.mcview` → carpeta: cualquier comando escribía la caché ahí.
+/// `.mcview` misma como enlace.
 #[test]
-fn mcview_enlace_no_escribe_en_la_victima_y_avisa_una_vez() {
+fn mcview_enlace_no_escribe_en_la_externa_y_avisa_una_vez() {
     let base = fixture("seg04-raiz");
     let d = fixture("seg04-raiz-repo");
     write(&d, "app/a.py", "def alfa():\n    return 1\n");
@@ -232,10 +250,10 @@ fn mcview_enlace_no_escribe_en_la_victima_y_avisa_una_vez() {
     assert_eq!(code, 0, "{err}");
     let (code, sin_enlace, err) = run(&d, &["--orient", "app/a.py", "--no-twins"]);
     assert_eq!(code, 0, "{err}");
-    let victima = base.join("victima");
-    std::fs::create_dir_all(&victima).unwrap();
+    let externa = base.join("externa");
+    std::fs::create_dir_all(&externa).unwrap();
     std::fs::remove_dir_all(d.join(".mcview")).unwrap();
-    if !enlace_o_salto(&victima, &d.join(".mcview")) {
+    if !enlace_o_salto(&externa, &d.join(".mcview")) {
         return;
     }
     let (code, out, err) = run(&d, &["--orient", "app/a.py", "--no-twins"]);
@@ -246,10 +264,10 @@ fn mcview_enlace_no_escribe_en_la_victima_y_avisa_una_vez() {
         1,
         "avisa una vez en stderr, en inglés: {err}"
     );
-    assert!(contenido(&victima).is_empty(), "no escribió nada en la víctima");
+    assert!(contenido(&externa).is_empty(), "no escribió nada en la carpeta externa");
     let (code, out, err) = run(&d, &["--reindex"]);
     assert_eq!(code, 0, "stdout: {out}\nstderr: {err}");
-    assert!(contenido(&victima).is_empty(), "reindex tampoco escribió ahí");
+    assert!(contenido(&externa).is_empty(), "reindex tampoco escribió ahí");
 }
 
 /// La poda de `hooks/orient` borra solo lo que mcview escribe ahí
@@ -297,18 +315,29 @@ fn proyecto_por_enlace_sigue_igual() {
 #[test]
 fn ninguna_escritura_bajo_mcview_sin_la_regla() {
     let root = repo_root();
-    let archivos = [
-        "crates/facts/src/config.rs",
-        "crates/cli/src/cmd_hook.rs",
-        "crates/cli/src/cmd_setup_remove.rs",
-        "crates/extract/src/cache.rs",
-        "crates/index/src/lib.rs",
-        "crates/index/src/collect.rs",
-        "crates/index/src/derived.rs",
-    ];
+    // Todo archivo de producción que nombra la carpeta de estado.
+    let mut archivos = Vec::new();
+    let mut pendientes = vec![root.join("crates")];
+    while let Some(dir) = pendientes.pop() {
+        for p in std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()) {
+            let rel = p.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+            if p.is_dir() {
+                if !rel.ends_with("/tests") && !rel.ends_with("/target") {
+                    pendientes.push(p);
+                }
+            } else if rel.contains("/src/") && rel.ends_with(".rs") {
+                let src = std::fs::read_to_string(&p).unwrap();
+                if src.contains("\".mcview\"") || src.contains("cache_dir(") {
+                    archivos.push(rel);
+                }
+            }
+        }
+    }
+    archivos.sort();
+    assert!(archivos.len() >= 7, "archivos de estado: {archivos:?}");
     let mut encontrados = 0;
     let mut violaciones = Vec::new();
-    for rel in archivos {
+    for rel in &archivos {
         let src = std::fs::read_to_string(root.join(rel)).unwrap();
         // Solo producción: se corta donde empieza `mod tests`.
         let corte = src.find("mod tests").map(|p| {

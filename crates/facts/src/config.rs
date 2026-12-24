@@ -62,27 +62,11 @@ pub fn take_state_link_seen() -> bool {
     STATE_LINK_SEEN.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
 
-fn es_enlace(m: &std::fs::Metadata) -> bool {
-    if m.file_type().is_symlink() {
-        return true;
-    }
-    // Windows junction: a reparse point that `is_symlink` does not report.
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        m.file_attributes() & 0x400 != 0
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
-}
-
 /// T-SEG-04, la única regla de estado: una ruta bajo `.mcview/` es
 /// válida solo si ningún componente, desde `.mcview` hasta el último
-/// (archivo incluido), es un enlace simbólico (en Windows, tampoco un
-/// punto de unión). Un componente que todavía no existe no invalida:
-/// lo creará `create_dir_all` como carpeta real. Fuera de `.mcview/`
+/// (archivo incluido), es un enlace simbólico. En Windows `is_symlink`
+/// cubre también el punto de unión y no confunde una carpeta de
+/// OneDrive. Un componente que todavía no existe no invalida: lo creará `create_dir_all` como carpeta real. Fuera de `.mcview/`
 /// la regla no mira (un proyecto alcanzado por un enlace funciona
 /// igual). Al fallar, deja el aviso registrado para la CLI.
 pub fn state_path_ok(path: &Path) -> bool {
@@ -103,7 +87,7 @@ pub fn state_path_ok(path: &Path) -> bool {
     }
     for p in &prefijos {
         if let Ok(m) = std::fs::symlink_metadata(p) {
-            if es_enlace(&m) {
+            if m.file_type().is_symlink() {
                 STATE_LINK_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);
                 return false;
             }
@@ -786,7 +770,7 @@ mod tests {
     fn state_path_ok_rechaza_enlaces_desde_mcview_hacia_adentro() {
         let root = raiz_temp("seg04");
         let fuera = raiz_temp("seg04-fuera");
-        std::fs::write(fuera.join("x.txt"), "víctima").expect("víctima");
+        std::fs::write(fuera.join("x.txt"), "externo").expect("externo");
         #[cfg(unix)]
         let enlace = |target: &Path, link: &Path| std::os::unix::fs::symlink(target, link);
         #[cfg(windows)]
@@ -813,8 +797,8 @@ mod tests {
         assert!(!state_path_ok(&root.join(".mcview/cache")));
         assert!(create_state_dir(&root.join(".mcview/cache")).is_err());
         assert_eq!(
-            std::fs::read_to_string(fuera.join("x.txt")).expect("víctima"),
-            "víctima"
+            std::fs::read_to_string(fuera.join("x.txt")).expect("externo"),
+            "externo"
         );
         assert!(!fuera.join("cache").exists(), "no creó nada al otro lado");
         // Archivo final enlace, con `.mcview` real.

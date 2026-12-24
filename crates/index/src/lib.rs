@@ -328,6 +328,16 @@ impl Index {
         Index::build(cfg, fingerprint, true, true, None)
     }
 
+    /// Open from an already-loaded config that came from `config_path`
+    /// (T-RUST-19FD): the toml's folder becomes the project root the
+    /// views compare against, so a target outside `project.root` can
+    /// be explained even when the index is built without reopening
+    /// the file (the MCP server).
+    pub fn from_config_at(cfg: Config, config_path: &Path) -> Result<Index, String> {
+        let fingerprint = collect::sha256_hex(format!("{:?}", cfg).as_bytes());
+        Index::build(cfg, fingerprint, true, true, Some(config_path))
+    }
+
     fn build(
         cfg: Config,
         config_fingerprint: String,

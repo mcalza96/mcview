@@ -44,6 +44,18 @@ pub struct ProjectConfig {
     /// bare name prefers its product definition (T-RUST-19DL).
     #[serde(default)]
     pub external_dirs: Vec<String>,
+    /// `[exclude].patterns` verbatim (T-RUST-19FD): matched against the
+    /// path relative to the configured root when an unresolved target
+    /// names an existing file, to name the cause. Empty in pure-graph
+    /// uses, as declared.
+    #[serde(default)]
+    pub excluded_patterns: Vec<String>,
+    /// `[exclude].dirs` plus the project defaults, verbatim
+    /// (`Config::ignored_dirs`, T-RUST-19FD): same use as
+    /// [`Self::excluded_patterns`]. Empty means nothing declared and no
+    /// defaults carried over.
+    #[serde(default)]
+    pub ignored_dirs: Vec<String>,
     #[serde(default)]
     pub modules: BTreeMap<String, Vec<String>>,
     #[serde(default)]

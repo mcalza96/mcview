@@ -89,6 +89,13 @@ When you upgrade:
 
 ### Fixed
 
+- TypeScript and JavaScript (since 0.7.0): `tsconfig.json`/`jsconfig.json`
+  are now read as TypeScript reads them: `//` and `/* */` comments,
+  trailing commas and a leading BOM no longer discard every `paths`
+  alias, and `extends` also accepts a list (TypeScript 5), with the
+  last entry that defines each field winning after the file itself. A
+  config file that exists but still cannot be read says so once on
+  stderr, naming the file and that its aliases were not applied.
 - A lazily loaded component (`dynamic(() => import("./Badge").then((m) => m.Badge))`,
   `lazy(...)` likewise) is now a firm use of the imported module's export even
   when the local constant receiving it has the same name (since 0.7.0): `m.X`

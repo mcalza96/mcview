@@ -95,6 +95,10 @@ its setup has no `PreCompact`; Grok's compaction never fires `SessionStart`, so 
 `PostCompact`. Grok shows a `SessionStart` reply to you, not to the model, so there the read, edit
 and shell hooks add the context. The opencode plugin appends the orientation to the result of the
 read, edit or shell command (opencode plugin API v2) and, after a compaction, orients each file
-again; it has no session start, so it adds neither the guide nor the line that names the files
-already oriented, and does not refresh the index in the background. If the opencode service does
+again. On opencode 2.6.4 and later it also adds the session-start guide: the plugin asks
+`mcview hook` for its `SessionStart` reply once per session and adds that same text to the system
+prompt of every request (asking again could change the text and break the model cache), which
+also lets the binary refresh the index in the background. It does not add the line that names the
+files already oriented after a compaction; on an opencode without the `context` hook it adds no
+guide and the rest of the plugin still works. If the opencode service does
 not see your shell's `PATH`, set `MCVIEW_BIN` to the binary's path.

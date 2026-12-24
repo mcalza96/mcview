@@ -14,6 +14,14 @@ When you upgrade:
   Point it there: a root outside that folder is now rejected instead
   of being read and given a `.mcview/` of its own.
 
+### Added
+
+- The opencode plugin now adds the session-start guide to every request of
+  a session (asked once per session, on opencode 2.6.4 and later): the same
+  orientation-before-writing guidance Claude Code gets at `SessionStart`.
+  On an opencode without the `context` hook the plugin adds no guide and
+  keeps working as before.
+
 ### Changed
 
 - A source file that is a symbolic link to a target outside the project

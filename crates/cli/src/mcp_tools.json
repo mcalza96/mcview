@@ -185,7 +185,7 @@
   },
   {
     "name": "mcview_status",
-    "description": "Is this code dead, or alive only through a test or an ambiguous name? Symbols at one grade of liveness. 'Alive' is not a boolean: ALIVE_PRODUCT_WEAK (alive only through an ambiguous name) and ALIVE_NOT_PRODUCT (reachable, but never from a product root — a test, a script, or a directory declared in `dirs` and left out of `product_dirs`) are where entropy lives. DEAD_CANDIDATE is a hypothesis, never a deletion order.",
+    "description": "Is this code dead, or alive only through a test or an ambiguous name? Symbols at one grade of liveness. 'Alive' is not a boolean: ALIVE_PRODUCT_WEAK (alive only through an ambiguous name) and ALIVE_NOT_PRODUCT (reachable, but never from a product root — a test, a script, or a directory declared in `dirs` and left out of `product_dirs`) are where entropy lives. DEAD_CANDIDATE is a hypothesis, never a deletion order. NO_DIRECT_USE (since 0.7.0): a query, not a level — functions with no firm direct use.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -196,7 +196,8 @@
             "ALIVE_PRODUCT_WEAK",
             "ALIVE_NOT_PRODUCT",
             "ALIVE_BY_NESTING",
-            "DEAD_CANDIDATE"
+            "DEAD_CANDIDATE",
+            "NO_DIRECT_USE"
           ],
           "description": "Omit for the census summary of all levels."
         },

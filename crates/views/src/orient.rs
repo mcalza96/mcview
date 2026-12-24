@@ -2362,6 +2362,186 @@ where
         .collect()
 }
 
+/// Direct-use tally of one symbol (T-RUST-19FI, since 0.7.0): the firm
+/// evidence [`reverse_firm_uses`] lists, cut to direct symbol-to-symbol
+/// uses — a module reference (an import or a re-export) and an indirect
+/// `via` use never count as direct — plus the ambiguous uses
+/// [`reverse_ambiguous_uses`] keeps apart. A use from the symbol itself
+/// (recursion) is already gone from both reverse indexes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UseTally {
+    /// Firm direct uses from product code.
+    pub direct_product: usize,
+    /// Firm direct uses whose origin is a test (decorator scope, a test
+    /// name or file, or the `test` area).
+    pub direct_test: usize,
+    /// Ambiguous uses (weak edges and weak module references alike).
+    pub ambiguous: usize,
+    /// First firm indirect (`via`) use from product code, as
+    /// `(file, line)`: proof the name is written somewhere, never a
+    /// direct use.
+    pub via_first: Option<(String, u32)>,
+}
+
+/// Tallies the direct uses of every id in `ids` in one pass over the
+/// graph (T-RUST-19FI, since 0.7.0), counting over the same edges
+/// `--orient` lists its firm and ambiguous uses from — no second
+/// resolver, and no per-use listing built just to count it: the
+/// module-reference trim (`sin_imports_uses`) is applied to the
+/// ambiguous count, and a use from the symbol itself (recursion)
+/// never counts. `test_sym` answers the decorator scope (`#[test]` /
+/// `#[cfg(test)]`), as everywhere else; a test origin also matches by
+/// name, file or area here, so a test living in a product file counts
+/// as a test even when the caller only passes the decorator scope.
+pub fn use_tally<F>(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    test_sym: &F,
+    ids: &BTreeSet<String>,
+) -> BTreeMap<String, UseTally>
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Clase {
+        Producto,
+        Test,
+        Otro,
+    }
+    let idx = graph.index();
+    let mut clases: BTreeMap<&str, Clase> = BTreeMap::new();
+    for s in &graph.symbols {
+        let clase = if test_sym(&s.file, s.line, &s.name)
+            || crate::signals::es_test(&s.name, &s.file)
+            || cfg.area_of(&s.file) == "test"
+        {
+            Clase::Test
+        } else if es_producto(cfg, s, test_sym) {
+            Clase::Producto
+        } else {
+            Clase::Otro
+        };
+        clases.entry(s.id.as_str()).or_insert(clase);
+    }
+    let mut out: BTreeMap<String, UseTally> = BTreeMap::new();
+    for id in ids {
+        out.insert(id.clone(), UseTally::default());
+    }
+    let buscados: &BTreeSet<String> = ids;
+    // Firm direct uses: strong symbol-to-symbol edges (a module
+    // reference is an import/re-export, never a direct use).
+    for (origin, destinations) in &graph.strong_edges {
+        let Some(clase) = clases.get(origin.as_str()).copied() else {
+            continue;
+        };
+        if clase == Clase::Otro {
+            continue;
+        }
+        let mut vistos: Vec<&str> = Vec::new();
+        for dest in destinations {
+            if dest == origin
+                || !buscados.contains(dest.as_str())
+                || vistos.contains(&dest.as_str())
+            {
+                continue;
+            }
+            vistos.push(dest.as_str());
+            let tally = out.get_mut(dest).expect("dest sondeado en ids");
+            match clase {
+                Clase::Producto => tally.direct_product += 1,
+                Clase::Test => tally.direct_test += 1,
+                Clase::Otro => {}
+            }
+        }
+    }
+    // Indirect firm uses through a module-level constant: proof the
+    // name is written somewhere, never a direct use.
+    for (dest, filas) in &graph.via_uses {
+        let Some(tally) = out.get_mut(dest) else {
+            continue;
+        };
+        for vu in filas {
+            if !vu.origin.is_empty() && vu.origin == *dest {
+                continue;
+            }
+            let producto = if !vu.origin.is_empty() {
+                idx.get(vu.origin.as_str())
+                    .map(|o| es_producto(cfg, o, test_sym))
+                    .unwrap_or(false)
+            } else {
+                cfg.is_product(&vu.file)
+            };
+            if producto {
+                let sitio = (vu.file.clone(), vu.line);
+                if tally
+                    .via_first
+                    .as_ref()
+                    .is_none_or(|previo| sitio < *previo)
+                {
+                    tally.via_first = Some(sitio);
+                }
+            }
+        }
+    }
+    // Ambiguous uses: weak edges with no firm counterpart, trimmed of
+    // the module references a named use already covers — the same
+    // count `symbol_targets` lists apart.
+    let mut nombrados: BTreeMap<&str, BTreeSet<(String, bool)>> = BTreeMap::new();
+    for (origin, destinations) in &graph.edges {
+        let Some(o) = idx.get(origin.as_str()) else {
+            continue;
+        };
+        let producto = es_producto(cfg, o, test_sym);
+        let mut vistos: Vec<&str> = Vec::new();
+        for dest in destinations {
+            if dest == origin
+                || !buscados.contains(dest.as_str())
+                || vistos.contains(&dest.as_str())
+            {
+                continue;
+            }
+            vistos.push(dest.as_str());
+            if graph
+                .strong_edges
+                .get(origin)
+                .is_some_and(|ds| ds.iter().any(|d| d == dest))
+            {
+                continue;
+            }
+            out.get_mut(dest).expect("dest sondeado en ids").ambiguous += 1;
+            nombrados
+                .entry(dest.as_str())
+                .or_default()
+                .insert((o.file.clone(), producto));
+        }
+    }
+    for (origin, destinations) in &graph.module_refs {
+        let producto = cfg.is_product(origin);
+        let mut vistos: Vec<&str> = Vec::new();
+        for dest in destinations {
+            if !buscados.contains(dest.as_str()) || vistos.contains(&dest.as_str()) {
+                continue;
+            }
+            vistos.push(dest.as_str());
+            if graph
+                .strong_module_refs
+                .get(origin)
+                .is_some_and(|ds| ds.iter().any(|d| d == dest))
+            {
+                continue;
+            }
+            if nombrados
+                .get(dest.as_str())
+                .is_some_and(|set| set.contains(&(origin.clone(), producto)))
+            {
+                continue;
+            }
+            out.get_mut(dest).expect("dest sondeado en ids").ambiguous += 1;
+        }
+    }
+    out
+}
+
 /// A [`SymbolImpact`] candidate row before the one-row-per-file cut:
 /// a reached symbol, a module-level use, or a use whose origin id the
 /// graph does not carry as a symbol.

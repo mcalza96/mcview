@@ -15,6 +15,7 @@
 | Does this already exist? | `--exists <file>` | `mcview_exists` |
 | Where does the system go? | `--map` | `mcview_map` |
 | What code is unused? | `--status DEAD_CANDIDATE` | `mcview_status` |
+| What does nothing in product code call directly (even if a test does)? | `--status NO_DIRECT_USE` (since 0.7.0) | `mcview_status` (`level: "NO_DIRECT_USE"`) |
 | Where does structural debt pile up, and did this change add any? | `--debt [--since <ref>]` | — |
 | Does this connection still hold? | `--locks` · `--propose <a> <b>` | `mcview_locks` |
 | How do my repositories join? | `--seams` · `--bridges` | `mcview_seams` |
@@ -39,6 +40,20 @@ wait shows up even when it never runs, and only unambiguous edges descend.
 the last commit per variant plus which copy fell behind. On a shallow clone
 — or with no git at all — the field says why it is missing: any git failure
 degrades to `no disponible`, never to a nonzero exit.
+
+`--status NO_DIRECT_USE` (since 0.7.0) is a query, not a liveness level: it
+lists product functions and methods with no firm direct use from product
+code — the ones only a test calls are in there too, which `DEAD_CANDIDATE`
+cannot see (they are reachable, so they are `ALIVE_NOT_PRODUCT`). Use it to
+answer "what does the product not call?", and `DEAD_CANDIDATE` to answer
+"what is not reachable from any root at all?". Rows split into `unused`
+(no ambiguous uses, and the name appears nowhere else in a non-test text
+file — `nobody`, or `tests only (N)`) and `check` (everything else, with
+the reason: ambiguous uses, a re-export, the public API, or a mention
+somewhere). Grouped by folder, `--limit` applies to the whole list and the
+omitted count is reported per group. Like `DEAD_CANDIDATE` it is a
+hypothesis, never a deletion order: a name built at runtime is invisible
+to it.
 
 `--orient <file>::<symbol> --impact` (since 0.7.0) answers what breaks if that one
 function changes: every file that reaches it directly or indirectly, in a single short

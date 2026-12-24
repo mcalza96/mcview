@@ -137,6 +137,11 @@ Rules for the block:
   non-product is where entropy lives: name it, do not hide it in the total.
 - **`DEAD_CANDIDATE` is a hypothesis, never a deletion order.** The chain is
   fail-open: when in doubt, alive.
+- **`--status NO_DIRECT_USE` (since 0.7.0) is a query, not a level.** It
+  lists product functions no product code calls directly — including the
+  `tests only` ones `DEAD_CANDIDATE` cannot see. Use it for "what does the
+  product not call?", `DEAD_CANDIDATE` for "what is unreachable?". Its
+  `check` group carries the reason; neither group is a deletion order.
 - **`--sequence` is the written order, not the executed one.** A call inside
   an `if` shows up even when it never runs; one dispatched by name never shows
   up even when it always runs. Collapsed repetition with its counter (`x20`):

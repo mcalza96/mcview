@@ -571,7 +571,7 @@ fn tool_status(
     let level_name = level_v.and_then(Value::as_str).unwrap_or("");
     // T-RUST-19DS: un nivel que no existe no puede volver como
     // `total: 0` y parecer un nivel vacío; se nombran los válidos.
-    if !ORDEN.contains(&level_name) {
+    if !crate::cmd_common::status_valido(level_name) {
         return fail(format!(
             "unknown level: '{level_name}'; valid levels: {}",
             estados_validos()
@@ -595,6 +595,21 @@ fn tool_status(
         ("omitidos_generado", serde_json::json!(omitidos_generado)),
         ("caveat", Value::String(CAVEAT_DEAD.to_owned())),
     ]);
+    // T-RUST-19FI (since 0.7.0): la consulta viaja con sus dos grupos y
+    // el aviso de que no es un nivel; cada fila ya trae `group`/`reason`.
+    if level_name == crate::cmd_common::CONSULTA {
+        let cuenta = |grupo: &str| {
+            filas.iter().filter(|f| f.group == Some(grupo)).count()
+        };
+        v["groups"] = serde_json::json!({
+            "unused": cuenta("unused"),
+            "check": cuenta("check"),
+        });
+        v["caveat"] = Value::String(
+            "NO_DIRECT_USE is a query, not a liveness level: product functions with no firm direct use from product code. It is a hypothesis, not a deletion order: names reached only through a string are invisible to it. Confirm by hand before deleting."
+                .to_owned(),
+        );
+    }
     // What `--status` says on stderr, where an MCP client never looks.
     let generated = server.index.generated_files().clone();
     if let Some(aviso) = crate::init::aviso_desfasada(

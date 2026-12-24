@@ -387,9 +387,10 @@ fn parse_args() -> Args {
             "--status" => {
                 // T-RUST-19DS: un estado desconocido no puede contestar
                 // «0 symbols» como si el nivel existiera vacío. La lista
-                // sale de `cmd_common::ORDEN`, la misma que usa el MCP.
+                // sale de `cmd_common` (`ORDEN` más la consulta
+                // `NO_DIRECT_USE`, T-RUST-19FI), la misma que usa el MCP.
                 let v = next_value("--status");
-                if !cmd_common::ORDEN.contains(&v.as_str()) {
+                if !cmd_common::status_valido(&v) {
                     usage_error(&format!(
                         "--status: unknown state '{v}'; valid states: {}",
                         cmd_common::estados_validos()

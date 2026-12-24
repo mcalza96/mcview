@@ -258,24 +258,227 @@ fn visit_locales(
     node: &PyNode,
     heredados: &BTreeSet<String>,
     locales: &mut BTreeMap<(u32, String), BTreeSet<String>>,
+    suprimidas: &BTreeSet<usize>,
 ) {
     for child in &node.children {
         if let Kind::Function { name, .. } = &child.kind {
             let mut own: BTreeSet<String> = heredados.clone();
             own.extend(own_bound(child));
-            locales.insert((child.line.unwrap_or(0), name.clone()), own.clone());
-            visit_locales(child, &own, locales);
+            // T-RUST-19FF: una firma de sobrecarga suprimida no deja fila
+            // de locales propia (el símbolo único es el cuerpo).
+            if !suprimidas.contains(&(child as *const PyNode as usize)) {
+                locales.insert((child.line.unwrap_or(0), name.clone()), own.clone());
+            }
+            visit_locales(child, &own, locales, suprimidas);
         } else {
-            visit_locales(child, heredados, locales);
+            visit_locales(child, heredados, locales, suprimidas);
         }
     }
 }
 
+/// T-RUST-19FG: marca del receptor de un sitio `valor.nombre` según
+/// la raíz de la cadena. Ligada por un import de este archivo y sin
+/// tapar: absoluto, `PY_MODULE_PATH_PREFIX` + la ruta de módulo de la
+/// que cuelga el acceso (el grafo decide si es módulo del proyecto o
+/// paquete externo); relativo, `KNOWN_RECEIVER_PATH_PREFIX` + la vía
+/// escrita (un import relativo nunca es externo). Un nombre sin ligar
+/// ni tapar no lleva marca (`Clase.metodo`, un global): sin
+/// seguimiento de ámbitos fino, solo se afirma desconocido lo que el
+/// archivo muestra ligado como parámetro o `Store`, o una raíz que
+/// no es un nombre (el resultado de una llamada).
+fn marca_receptor_modulo(
+    nodo: &PyNode,
+    absolutos: &BTreeMap<String, String>,
+    relativos: &BTreeMap<String, String>,
+    tapados: &BTreeSet<String>,
+) -> String {
+    let desconocido = |nombre: &str| {
+        format!("{}{nombre}", mcview_facts::UNKNOWN_RECEIVER_PATH_PREFIX)
+    };
+    let mut intermedios: Vec<String> = Vec::new();
+    let mut cur = match nodo.children.first() {
+        Some(c) => c,
+        None => return desconocido(""),
+    };
+    loop {
+        match &cur.kind {
+            Kind::Attribute { attr, .. } => {
+                intermedios.push(attr.clone());
+                match cur.children.first() {
+                    Some(c) => cur = c,
+                    None => return desconocido(""),
+                }
+            }
+            Kind::Name { id, ctx: Ctx::Load } => {
+                if tapados.contains(id) {
+                    return desconocido(id);
+                }
+                if let Some(modulo) = absolutos.get(id) {
+                    let mut ruta = modulo.clone();
+                    for seg in intermedios.iter().rev() {
+                        ruta.push('.');
+                        ruta.push_str(seg);
+                    }
+                    return format!("{}{ruta}", mcview_facts::PY_MODULE_PATH_PREFIX);
+                }
+                if let Some(spec) = relativos.get(id) {
+                    return format!("{}{spec}", mcview_facts::KNOWN_RECEIVER_PATH_PREFIX);
+                }
+                return String::new();
+            }
+            _ => return desconocido(""),
+        }
+    }
+}
+
+/// T-RUST-19FF (punto 1): nombres locales con que se importa `overload`
+/// bajo otro nombre (`from typing import overload as ol`), en el módulo
+/// o en el cuerpo de una clase. `overload` pelado y `x.overload` ya los
+/// reconoce la forma del decorador sin pasar por acá.
+fn alias_overload_importados(tree: &PyNode) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    fn en_lista(nodos: &[PyNode], out: &mut BTreeSet<String>) {
+        for n in nodos {
+            if let Kind::ImportFrom { aliases, .. } = &n.kind {
+                for (name, asname) in aliases {
+                    if name.rsplit('.').next() == Some("overload") {
+                        if let Some(asn) = asname {
+                            if !asn.is_empty() {
+                                out.insert(asn.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    en_lista(&tree.children, &mut out);
+    for n in walk(tree) {
+        if let Kind::Class { body, .. } = &n.kind {
+            en_lista(&n.children[body.clone()], &mut out);
+        }
+    }
+    out
+}
+
+/// T-RUST-19FF (punto 1): `true` cuando el decorador nombra `overload`:
+/// pelado, con punto (`typing.overload`, `t.overload`: manda el último
+/// segmento) o importado con otro nombre (`@ol`). Un decorador llamado
+/// (`@overload(...)`) vale por su función, como en [`decorator_name`].
+fn es_decorador_overload(d: &PyNode, alias: &BTreeSet<String>) -> bool {
+    let nombre = decorator_name(d);
+    nombre.rsplit('.').next() == Some("overload") || alias.contains(&nombre)
+}
+
+/// Listas de sentencias de un nodo, en el orden del árbol traducido.
+/// Cada lista se procesa sola: dos `def` del mismo nombre en ramas
+/// distintas (`if`/`else`) nunca quedan en la misma lista.
+fn listas_sentencias(node: &PyNode) -> Vec<&[PyNode]> {
+    match &node.kind {
+        Kind::Function { body, .. } | Kind::Class { body, .. } => vec![&node.children[body.clone()]],
+        Kind::If { body, orelse }
+        | Kind::For { body, orelse, .. }
+        | Kind::While { body, orelse } => {
+            vec![&node.children[body.clone()], &node.children[orelse.clone()]]
+        }
+        Kind::Try { body, handlers, orelse }
+        | Kind::TryStar { body, handlers, orelse } => vec![
+            &node.children[body.clone()],
+            &node.children[handlers.clone()],
+            &node.children[orelse.clone()],
+        ],
+        Kind::With { body, .. }
+        | Kind::MatchCase { body, .. }
+        | Kind::ExceptHandler { body, .. } => vec![&node.children[body.clone()]],
+        _ => vec![&node.children[..]],
+    }
+}
+
+/// T-RUST-19FF (punto 1): punteros a nodo de las firmas de sobrecarga de
+/// Python que no son símbolo propio. En cada lista de sentencias, una
+/// racha de `def` **seguidos** con el mismo nombre donde al menos uno
+/// lleva `@overload` es una sola función: si la racha trae cuerpo sin
+/// decorar (la implementación), se suprimen las decoradas; si solo hay
+/// firmas (stub `.pyi`), queda la primera. Dos `def` pelados seguidos
+/// (redefinición corriente) y los de ramas o ámbitos distintos no se
+/// juntan.
+fn firmas_py_suprimidas(tree: &PyNode, alias: &BTreeSet<String>) -> BTreeSet<usize> {
+    fn es_firma<'a>(n: &'a PyNode, alias: &BTreeSet<String>) -> Option<(&'a str, bool)> {
+        if let Kind::Function { name, decorators, .. } = &n.kind {
+            let decorada = n.children[decorators.clone()]
+                .iter()
+                .any(|d| es_decorador_overload(d, alias));
+            Some((name.as_str(), decorada))
+        } else {
+            None
+        }
+    }
+    fn cerrar(
+        racha: &mut Vec<(*const PyNode, bool)>,
+        suprimidas: &mut BTreeSet<usize>,
+    ) {
+        if racha.is_empty() {
+            return;
+        }
+        let hay_firma = racha.iter().any(|(_, decorada)| *decorada);
+        if hay_firma {
+            let hay_cuerpo = racha.iter().any(|(_, decorada)| !decorada);
+            if hay_cuerpo {
+                for (ptr, decorada) in racha.iter() {
+                    if *decorada {
+                        suprimidas.insert(*ptr as usize);
+                    }
+                }
+            } else {
+                for (ptr, _) in racha.iter().skip(1) {
+                    suprimidas.insert(*ptr as usize);
+                }
+            }
+        }
+        racha.clear();
+    }
+    let mut suprimidas = BTreeSet::new();
+    for n in walk(tree) {
+        for lista in listas_sentencias(n) {
+            let mut racha: Vec<(*const PyNode, bool)> = Vec::new();
+            let mut nombre_racha: Option<String> = None;
+            for hijo in lista {
+                match es_firma(hijo, alias) {
+                    Some((name, decorada))
+                        if nombre_racha.as_deref() == Some(name) =>
+                    {
+                        racha.push((hijo as *const PyNode, decorada));
+                    }
+                    Some((name, decorada)) => {
+                        cerrar(&mut racha, &mut suprimidas);
+                        nombre_racha = Some(name.to_owned());
+                        racha.push((hijo as *const PyNode, decorada));
+                    }
+                    None => {
+                        cerrar(&mut racha, &mut suprimidas);
+                        nombre_racha = None;
+                    }
+                }
+            }
+            cerrar(&mut racha, &mut suprimidas);
+        }
+    }
+    suprimidas
+}
+
 /// `_extract` over the translated tree.
 pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
+    // T-RUST-19FF (punto 1): firmas de `@overload` suprimidas (punteros a
+    // nodo); el inventario BFS conserva el orden de los que quedan.
+    let alias_overload = alias_overload_importados(tree);
+    let firmas_suprimidas = firmas_py_suprimidas(tree, &alias_overload);
+    let es_suprimida = |n: &PyNode| firmas_suprimidas.contains(&(n as *const PyNode as usize));
     // inventory — BFS (ast.walk) order
     let mut symbols = Vec::new();
     for n in walk(tree) {
+        if es_suprimida(n) {
+            continue;
+        }
         if let Some(name) = is_function(n) {
             symbols.push(SymbolFact {
                 name: name.to_owned(),
@@ -296,7 +499,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
     }
 
     let mut locales_map: BTreeMap<(u32, String), BTreeSet<String>> = BTreeMap::new();
-    visit_locales(tree, &BTreeSet::new(), &mut locales_map);
+    visit_locales(tree, &BTreeSet::new(), &mut locales_map, &firmas_suprimidas);
 
     let mut alias: BTreeMap<String, String> = BTreeMap::new();
     for n in walk(tree) {
@@ -324,6 +527,68 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         .map(|f| f as *const PyNode as usize)
         .collect();
 
+    // T-RUST-19FG: nombres que este archivo liga con un import, para
+    // marcar el receptor de los sitios de atributo. Absolutos: nombre
+    // local → ruta de módulo punteada. Relativos (`from . import x`):
+    // nombre local → vía escrita. Tapados: todo nombre ligado como
+    // `Store` o parámetro en el archivo (una asignación o un parámetro
+    // con el mismo nombre que el import tapa el módulo en su ámbito;
+    // sin seguimiento de ámbitos fino, ante la duda no hay marca).
+    let mut mod_absolutos: BTreeMap<String, String> = BTreeMap::new();
+    let mut mod_relativos: BTreeMap<String, String> = BTreeMap::new();
+    let mut tapados_import: BTreeSet<String> = BTreeSet::new();
+    for (_, bound) in &locales_map {
+        tapados_import.extend(bound.iter().cloned());
+    }
+    for n in walk(tree) {
+        match &n.kind {
+            Kind::Import { aliases } => {
+                for (name, asname) in aliases {
+                    match asname {
+                        Some(asn) if !asn.is_empty() => {
+                            mod_absolutos.entry(asn.clone()).or_insert_with(|| name.clone());
+                        }
+                        _ => {
+                            let raiz = name.split('.').next().unwrap_or(name.as_str());
+                            mod_absolutos
+                                .entry(raiz.to_owned())
+                                .or_insert_with(|| raiz.to_owned());
+                        }
+                    }
+                }
+            }
+            Kind::ImportFrom { aliases, module, level } => {
+                for (name, asname) in aliases {
+                    if name == "*" {
+                        continue;
+                    }
+                    let local = asname
+                        .as_deref()
+                        .filter(|a| !a.is_empty())
+                        .unwrap_or(name.as_str());
+                    if *level > 0 {
+                        let spec = format!(
+                            "{}{}",
+                            ".".repeat(*level as usize),
+                            module.as_deref().unwrap_or_default()
+                        );
+                        mod_relativos.entry(local.to_owned()).or_insert(spec);
+                    } else {
+                        let ruta = match module {
+                            Some(m) => format!("{m}.{name}"),
+                            None => name.clone(),
+                        };
+                        mod_absolutos.entry(local.to_owned()).or_insert(ruta);
+                    }
+                }
+            }
+            Kind::Name { id, ctx: Ctx::Store } => {
+                tapados_import.insert(id.clone());
+            }
+            _ => {}
+        }
+    }
+
     let mut ref_sites: Vec<RefSite> = Vec::new();
     let mut decorators_map: BTreeMap<(u32, String), Vec<String>> = BTreeMap::new();
     for n in walk(tree) {
@@ -336,8 +601,11 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
             _ => (None, None),
         };
         if let (Some(range), Some(name)) = (dec_range, dec_name) {
-            let decs: Vec<String> = n.children[range].iter().map(decorator_name).collect();
-            decorators_map.insert((n.line.unwrap_or(0), name), decs);
+            // T-RUST-19FF: la firma suprimida no deja fila de decoradores.
+            if !es_suprimida(n) {
+                let decs: Vec<String> = n.children[range].iter().map(decorator_name).collect();
+                decorators_map.insert((n.line.unwrap_or(0), name), decs);
+            }
         }
 
         if matches!(n.kind, Kind::Import { .. } | Kind::ImportFrom { .. }) {
@@ -355,15 +623,20 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
             continue;
         }
 
-        let found: Option<(String, f64, bool)> = match &n.kind {
-            Kind::Name { id, ctx: Ctx::Load } => Some((id.clone(), 1.0, true)),
+        let found: Option<(String, f64, bool, String)> = match &n.kind {
+            Kind::Name { id, ctx: Ctx::Load } => Some((id.clone(), 1.0, true, String::new())),
             Kind::Attribute {
                 attr,
                 ctx: Ctx::Load,
-            } => Some((attr.clone(), ATTRIBUTE_WEIGHT, false)),
+            } => Some((
+                attr.clone(),
+                ATTRIBUTE_WEIGHT,
+                false,
+                marca_receptor_modulo(n, &mod_absolutos, &mod_relativos, &tapados_import),
+            )),
             _ => None,
         };
-        if let Some((name, fuerza, lexico)) = found {
+        if let Some((name, fuerza, lexico, path)) = found {
             if !name.is_empty() && !is_builtin(&name) {
                 ref_sites.push(RefSite {
                     is_call: call_funcs.contains(&(n as *const PyNode as usize)),
@@ -371,7 +644,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                     name,
                     fuerza,
                     lexico,
-                    path: String::new(),
+                    path,
                     origin: String::new(),
                 });
             }
@@ -410,6 +683,10 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
     let mut skeletons: Vec<SkeletonEntry> = Vec::new();
     let mut blocks: Vec<BlockEntry> = Vec::new();
     for n in walk(tree) {
+        // T-RUST-19FF: una firma suprimida no deja esqueleto ni bloques.
+        if es_suprimida(n) {
+            continue;
+        }
         if let Kind::Function { name, body, .. } = &n.kind {
             let line = n.line.unwrap_or(0);
             let body = sliced(n, body.start, body.end);
@@ -461,6 +738,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         // T-RUST-18T retorno: solo TS registra named-exports; Python marca
         // exportado por nombre público en el puente (`homonym_exported`).
         named_exports: Vec::new(),
+        export_aliases: BTreeMap::new(),
         strings: Vec::new(),
         // T-RUST-19C: solo la fila TypeScript distingue módulos, enlaces
         // de import y ambientes.

@@ -363,6 +363,11 @@ pub struct Graph {
     /// archivo → nombres que exporta por nombre (fila TypeScript,
     /// T-RUST-19C): con `default_exports`, lo exportado del módulo.
     pub named_exports: BTreeMap<String, Vec<String>>,
+    /// T-RUST-19FF (punto 3): archivo → (nombre exportado → nombre
+    /// local) de `export { a as b }` en el archivo que define `a`
+    /// (since 0.7.0). Un import de `b` resuelve así a `a`, también a
+    /// través de archivos que reexportan.
+    pub export_aliases: BTreeMap<String, BTreeMap<String, String>>,
     /// (archivo, nombre) ambientales (T-RUST-19C): `declare global` /
     /// `declare module`, visibles desde cualquier módulo.
     pub ambient: BTreeSet<(String, String)>,
@@ -1243,6 +1248,10 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             g.named_exports
                 .insert(rel.clone(), facts.named_exports.clone());
         }
+        if !facts.export_aliases.is_empty() {
+            g.export_aliases
+                .insert(rel.clone(), facts.export_aliases.clone());
+        }
         if !facts.reexports.is_empty() {
             g.reexports.insert(
                 rel.clone(),
@@ -1419,6 +1428,28 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         None
     };
     let idx = ResolveIndex::build(&g);
+    // T-RUST-19FG: módulos Python del proyecto por ruta punteada (todos
+    // los sufijos de cada archivo), para decidir si el receptor de un
+    // `valor.nombre` ligado por un import absoluto es un módulo propio
+    // o un paquete externo con certeza.
+    let modulos_py: BTreeSet<String> = if cfg.language == "python" {
+        let mut set = BTreeSet::new();
+        for rel in facts_by_file.keys() {
+            let mut comps: Vec<&str> = rel.split('/').collect();
+            if let Some(last) = comps.last_mut() {
+                *last = last.strip_suffix(".py").unwrap_or(last);
+                if *last == "__init__" {
+                    comps.pop();
+                }
+            }
+            for n in 1..=comps.len() {
+                set.insert(comps[comps.len() - n..].join("."));
+            }
+        }
+        set
+    } else {
+        BTreeSet::new()
+    };
     // T-RUST-19BD: el índice de retornos declarados, ya con símbolos.
     let ret_index = build_return_index(&g, &idx, rs_ctx.as_ref(), &ret_rows);
     let mut edge_build = EdgeStore::default();
@@ -1454,6 +1485,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             &decl_index,
             &ret_index,
             &alias_tipos,
+            &modulos_py,
         );
     }
     drop(alias_by_file);
@@ -1599,6 +1631,7 @@ fn resolve(
     decl_index: &DeclIndex,
     ret_index: &ReturnIndex,
     alias_tipos: &TypeAliasIndex,
+    modulos_py: &BTreeSet<String>,
 ) {
     let is_root_module = cfg.is_root_dir(rel);
     // {name: id} sobre by_file ya ordenado: el último gana (el de mayor span).
@@ -1954,16 +1987,56 @@ fn resolve(
             lexico,
             externo,
         };
+        // T-RUST-19FG (punto 3): la clave de un objeto literal no es
+        // uso de nada: su sitio marcado se omite entero, sin arista
+        // ni fila de sitio.
+        if solo_ts && origin == "object-key" {
+            continue;
+        }
         // T-RUST-19FA: un sitio marcado (`TS_SPEC_PATH_PREFIX` + spec)
         // no resuelve por módulo: entra por la rama de `path` vacío de
         // abajo, con `spec_marcado` para el filtro de externo.
-        let (path, spec_marcado): (&str, Option<&str>) = if solo_ts {
+        // T-RUST-19FG: la marca de receptor conocido (`KNOWN_RECEIVER_
+        // PATH_PREFIX`) y, en Python, la de módulo ligado
+        // (`PY_MODULE_PATH_PREFIX` + ruta) también entran por esa rama,
+        // con la ruta vacía. La de receptor desconocido
+        // (`UNKNOWN_RECEIVER_PATH_PREFIX`) marca el acceso sobre un
+        // valor cualquiera (`valor.f`): solo con esa marca explícita
+        // se deja ambiguo el destino libre; sin marca, como hoy.
+        let (path, spec_marcado, receptor_conocido, receptor_desconocido, mod_py_marcado): (
+            &str,
+            Option<&str>,
+            bool,
+            bool,
+            Option<&str>,
+        ) = if solo_ts {
             match path.strip_prefix(mcview_facts::TS_SPEC_PATH_PREFIX) {
-                Some(spec) => ("", Some(spec)),
-                None => (path, None),
+                Some(spec) => ("", Some(spec), true, false, None),
+                None => match path.strip_prefix(mcview_facts::KNOWN_RECEIVER_PATH_PREFIX) {
+                    Some(_) => ("", None, true, false, None),
+                    None => match path
+                        .strip_prefix(mcview_facts::UNKNOWN_RECEIVER_PATH_PREFIX)
+                    {
+                        Some(_) => ("", None, false, true, None),
+                        None => (path, None, false, false, None),
+                    },
+                },
+            }
+        } else if cfg.language == "python" {
+            match path.strip_prefix(mcview_facts::PY_MODULE_PATH_PREFIX) {
+                Some(m) => ("", None, true, false, Some(m)),
+                None => match path.strip_prefix(mcview_facts::KNOWN_RECEIVER_PATH_PREFIX) {
+                    Some(_) => ("", None, true, false, None),
+                    None => match path
+                        .strip_prefix(mcview_facts::UNKNOWN_RECEIVER_PATH_PREFIX)
+                    {
+                        Some(_) => ("", None, false, true, None),
+                        None => (path, None, false, false, None),
+                    },
+                },
             }
         } else {
-            (path, None)
+            (path, None, false, false, None)
         };
         if solo_ts && !path.is_empty() {
             if !(path.starts_with("./") || path.starts_with("../")) {
@@ -1996,6 +2069,7 @@ fn resolve(
                     &rs_uses,
                     rs_glob,
                     Some(&filtro(true, *lexico, externo)),
+                    true,
                     *es_macro_sitio,
                     origin,
                     sintetica.clone(),
@@ -2063,6 +2137,7 @@ fn resolve(
                     &rs_uses,
                     rs_glob,
                     Some(&filtro(true, *lexico, externo)),
+                    true,
                     *es_macro_sitio,
                     origin,
                     sintetica.clone(),
@@ -2073,7 +2148,12 @@ fn resolve(
             }
             // T-RUST-19FA: sitio marcado sin enlace (namespace, require,
             // reexportación): externo cierto solo con su especificador.
-            let externo = match spec_marcado {
+            // T-RUST-19FG (punto 4): si el especificador resuelve a un
+            // archivo propio que no define el nombre y este solo puede
+            // venir de un `export *` (o reexportación) a un paquete
+            // externo con certeza, también es externo; si algún archivo
+            // propio de la cadena lo define, gana el propio.
+            let mut externo = match spec_marcado {
                 Some(m) => {
                     if let Some(ts) = ts_ctx.as_deref_mut() {
                         ts.es_externo_cierto(rel, m)
@@ -2083,6 +2163,15 @@ fn resolve(
                 }
                 None => false,
             };
+            if !externo {
+                if let Some(m) = spec_marcado {
+                    if let Some(archivo) =
+                        resolver_espec(rel, m, &g.by_file, ts_ctx.as_deref_mut())
+                    {
+                        externo = barrel_solo_externo(g, &mut ts_ctx, &archivo, name);
+                    }
+                }
+            }
             refer(
                 g,
                 idx,
@@ -2098,6 +2187,7 @@ fn resolve(
                 &rs_uses,
                 rs_glob,
                 Some(&filtro(false, *lexico, externo)),
+                !receptor_conocido,
                 *es_macro_sitio,
                 origin,
                 sintetica.clone(),
@@ -2114,6 +2204,31 @@ fn resolve(
         if cfg.language == "python" && path == mcview_facts::PY_GLOBALS_REF_PATH {
             refer_globals_mismo_archivo(idx, out, rel, *line, name, *fuerza, es_llamada);
             continue;
+        }
+        // T-RUST-19FG (punto 1, Python): un miembro de un módulo ligado
+        // por un import absoluto cuyo ningún prefijo es un módulo del
+        // proyecto viene con certeza de un paquete externo: no es uso
+        // de ningún símbolo propio, ni firme ni ambiguo. Si algún
+        // prefijo sí es módulo propio, el receptor es conocido y el
+        // sitio sigue por el pase de abajo como acceso calificado.
+        if cfg.language == "python" {
+            if let Some(modulo) = mod_py_marcado {
+                let mut prefijo = String::new();
+                let mut propio = false;
+                for (i, seg) in modulo.split('.').enumerate() {
+                    if i > 0 {
+                        prefijo.push('.');
+                    }
+                    prefijo.push_str(seg);
+                    if modulos_py.contains(&prefijo) {
+                        propio = true;
+                        break;
+                    }
+                }
+                if !propio {
+                    continue;
+                }
+            }
         }
         // T-RUST-19AM: la fila Go no usa el pase global genérico;
         // resuelve por paquete (directorio) e imports del `go.mod`.
@@ -2137,6 +2252,7 @@ fn resolve(
                 &rs_uses,
                 rs_glob,
                 None,
+                receptor_desconocido,
                 *es_macro_sitio,
                 origin,
                 sintetica.clone(),
@@ -5191,7 +5307,20 @@ fn destinos_por_cadena(
             // `export * from` nunca reexporta default: no se sigue.
             continue;
         }
-        // Nombrado.
+        // Nombrado. T-RUST-19FF (punto 3): `export { a as b }` en el
+        // propio archivo — el importado `b` nombra al símbolo local `a`.
+        if let Some(local) = g
+            .export_aliases
+            .get(&arch)
+            .and_then(|m| m.get(&buscado))
+            .cloned()
+        {
+            let directos = directos_por_nombre(g, &arch, &local);
+            if !directos.is_empty() {
+                destinos.extend(directos);
+                continue;
+            }
+        }
         let directos = directos_por_nombre(g, &arch, &buscado);
         if !directos.is_empty() {
             destinos.extend(directos);
@@ -5220,6 +5349,65 @@ fn destinos_por_cadena(
         }
     }
     destinos.into_iter().collect()
+}
+
+/// T-RUST-19FG (punto 4): `true` cuando el nombre `nombre` no lo define
+/// ningún archivo propio de la cadena que sale de `primero` (un barril
+/// con `export *` a otros archivos propios, siguiendo estrellas y
+/// reexportaciones explícitas del nombre hasta el tope de 19C) y la
+/// única fuente que queda es un paquete externo con certeza (19FA):
+/// un `export * from` o una reexportación explícita a ese paquete. Si
+/// un archivo propio define el nombre, gana el propio (`false`). Ante
+/// la duda —una fuente que no resuelve y no es externa con certeza,
+/// un `export * as ns`, el tope de cadena— `false`: como hoy.
+fn barrel_solo_externo(
+    g: &Graph,
+    ts: &mut Option<&mut TsCtx>,
+    primero: &str,
+    nombre: &str,
+) -> bool {
+    use std::collections::VecDeque;
+    let mut vistos: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut cola: VecDeque<(String, String, usize)> = VecDeque::new();
+    cola.push_back((primero.to_owned(), nombre.to_owned(), 0));
+    let mut hay_externo = false;
+    while let Some((arch, buscado, prof)) = cola.pop_front() {
+        if prof > TOPE_REEXPORT {
+            return false;
+        }
+        if !vistos.insert((arch.clone(), buscado.clone())) {
+            continue;
+        }
+        if !directos_por_nombre(g, &arch, &buscado).is_empty() {
+            return false;
+        }
+        for (exp, orig, spec) in g.reexports.get(&arch).cloned().unwrap_or_default() {
+            let es_fuente = exp == "*" || exp == buscado;
+            if !es_fuente {
+                continue;
+            }
+            if exp == buscado && orig == "*" {
+                return false;
+            }
+            match resolver_spec_ts(&arch, &spec, g, ts) {
+                Some(sig) => {
+                    let siguiente = if exp == "*" { buscado.clone() } else { orig };
+                    cola.push_back((sig, siguiente, prof + 1));
+                }
+                None => {
+                    let ext = ts
+                        .as_deref_mut()
+                        .is_some_and(|t| t.es_externo_cierto(&arch, &spec));
+                    if ext {
+                        hay_externo = true;
+                    } else {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    hay_externo
 }
 
 /// Arista de import estático no relativo (T-RUST-19B): el especificador ya
@@ -5528,6 +5716,7 @@ fn refer(
     rs_uses: &BTreeSet<String>,
     rs_glob: bool,
     ts: Option<&TsFiltro>,
+    debil_si_libre: bool,
     es_macro: bool,
     origin: &str,
     sintetica: Option<(String, String)>,
@@ -5546,7 +5735,7 @@ fn refer(
     // receptor tipado; la etiqueta sale de la misma decisión de abajo.
     let snap = out.snap_site(idx.owner(rel, line), line, name, lexico, es_llamada);
     refer_sin_rust(
-        g, idx, out, rel, line, name, fuerza, lexico, path, alias, ts,
+        g, idx, out, rel, line, name, fuerza, lexico, path, alias, ts, debil_si_libre,
     );
     out.finish_site(snap, "unresolved", None);
 }
@@ -5564,6 +5753,7 @@ fn refer_sin_rust(
     path: &str,
     alias: Option<&BTreeMap<String, String>>,
     ts: Option<&TsFiltro>,
+    debil_si_libre: bool,
 ) {
     // El alias es fallback, nunca override: solo si el nombre directo no resolvió.
     let (clave, targets) = match idx.by_name_targets(name) {
@@ -5603,7 +5793,20 @@ fn refer_sin_rust(
         }
         None => targets,
     };
-    let unambiguous = targets.len() == 1;
+    // T-RUST-19FG (punto 2): `valor.nombre` sobre un valor de origen
+    // desconocido no es uso firme de una función libre: una función de
+    // módulo no se alcanza por un valor cualquiera. Queda ambiguo
+    // (`by-name-only`, sin arista firme), igual que los casos sin
+    // certeza. Los métodos conservan su resolución (no son libres) y
+    // un receptor conocido (módulo, tabla) conserva la firmeza.
+    // `debil_si_libre` lo calcula el llamante por lenguaje: en TS, la
+    // ausencia de receptor de módulo conocido; en Python, la marca
+    // explícita de valor desconocido del extractor.
+    let debil_libre = !lexico
+        && debil_si_libre
+        && targets.len() == 1
+        && idx.es_funcion_libre(targets[0]);
+    let unambiguous = targets.len() == 1 && !debil_libre;
     let cuota = fuerza / targets.len() as f64;
     let metodo_nativo = !lexico && is_builtin_method(name);
     out.begin_site(
@@ -5980,6 +6183,7 @@ fn emitir_go(
     destinos: Vec<String>,
     nativo: bool,
     por_paquete: bool,
+    debil: bool,
     nombre_sitio: &str,
 ) {
     if destinos.is_empty() {
@@ -5988,13 +6192,16 @@ fn emitir_go(
     let destinos = sym_ids(idx, destinos);
     let cuota = fuerza / destinos.len() as f64;
     let uni = destinos.len() == 1;
+    // T-RUST-19FG: un destino único que es función libre alcanzada por
+    // un receptor desconocido no es firme, aunque haya uno solo.
+    let firme = uni && !nativo && !debil;
     // T-RUST-19BE: resuelto dentro de un paquete/import concreto frente
     // al pase global por nombre.
     out.begin_site(
         nombre_sitio,
-        if por_paquete {
+        if por_paquete && !debil {
             "qualified-path"
-        } else if uni && !nativo {
+        } else if firme {
             // 19BE rework: a single firm destination is not the weak
             // `by-name-only` split; the name has one definition here.
             "unique-name"
@@ -6011,15 +6218,17 @@ fn emitir_go(
         &[],
         cuota,
         cuota,
-        uni && !nativo,
+        firme,
         false,
     );
 }
 
 /// Resolución Go acotada por paquete (T-RUST-19AM):
 /// * `pkg.F` con `pkg` importado resuelve al paquete del import
-///   (ruta del módulo + directorio) y solo a lo exportado; sin dir
-///   conocido cae al pase por nombre (fail-open, como hoy).
+///   (ruta del módulo + directorio) y solo a lo exportado; un paquete
+///   fuera del módulo con `go.mod` presente es externo con certeza
+///   (T-RUST-19FG) y no atribuye nada; sin dir conocido cae al pase
+///   por nombre (fail-open, como hoy).
 /// * `x.M` con receptor no importado resuelve por tipo obvio cuando el
 ///   mismo paquete lo desambigua y si no por nombre, como los otros
 ///   lenguajes (aproximación documentada: sin hechos de tipos de
@@ -6076,25 +6285,47 @@ fn refer_go_inner(
     let llamante_es_test = rel.ends_with("_test.go");
     let mut import_dir: BTreeMap<&str, String> = BTreeMap::new();
     let mut punto: Vec<String> = Vec::new();
+    // T-RUST-19FG (punto 1, Go): un import cuyo paquete no cae bajo la
+    // ruta del módulo del `go.mod` es un paquete externo con certeza
+    // (estándar o de terceros: sin símbolos en el árbol). Sin `go.mod`
+    // no hay certeza y se mantiene el fail-open de hoy.
+    let mut import_externo: BTreeSet<&str> = BTreeSet::new();
     for (local, (_importado, spec)) in &facts.imports {
         if local == "_" {
             continue;
         }
-        let Some(d) = go.dir_de_spec(spec) else {
-            continue;
-        };
-        if local == "." {
-            punto.push(d);
-        } else {
-            import_dir.insert(local.as_str(), d);
+        match go.dir_de_spec(spec) {
+            Some(d) => {
+                if local == "." {
+                    punto.push(d);
+                } else {
+                    import_dir.insert(local.as_str(), d);
+                }
+            }
+            None => {
+                if go.modulo.is_some() && local != "." {
+                    import_externo.insert(local.as_str());
+                }
+            }
         }
     }
+    // T-RUST-19FG trampa: un local con el mismo nombre que el paquete
+    // importado tapa al paquete en su ámbito (`json := …` hace que
+    // `json.Marshal` sea un acceso sobre un valor, no el paquete).
+    let tapado_op = |op: &str| {
+        idx.owner(rel, linea)
+            .and_then(|src| idx.locales(src))
+            .is_some_and(|ligado| ligado.contains(op))
+    };
     // T-RUST-19BE: `por_paquete` marca si un paquete/import concreto
     // acotó el destino (qualified-path) o mandó el pase global.
-    let (destinos, por_paquete): (Vec<String>, bool) = if camino.is_empty() {
+    // T-RUST-19FG: `desconocido` marca el acceso sobre un receptor de
+    // origen desconocido (no un paquete importado): si todos sus
+    // destinos son funciones libres, la arista queda ambigua.
+    let (destinos, por_paquete, desconocido): (Vec<String>, bool, bool) = if camino.is_empty() {
         let mismos = destinos_en_dir(g, &dir, nombre, false, llamante_es_test);
         if !mismos.is_empty() {
-            (mismos, true)
+            (mismos, true, false)
         } else {
             let mut pts = Vec::new();
             for d in &punto {
@@ -6102,11 +6333,11 @@ fn refer_go_inner(
             }
             if !pts.is_empty() {
                 pts.sort();
-                (pts, true)
+                (pts, true, false)
             } else if go.modulo.is_none() {
-                (g.by_name.get(nombre).cloned().unwrap_or_default(), false)
+                (g.by_name.get(nombre).cloned().unwrap_or_default(), false, false)
             } else {
-                (Vec::new(), false)
+                (Vec::new(), false, false)
             }
         }
     } else {
@@ -6115,29 +6346,44 @@ fn refer_go_inner(
             .and_then(|p| p.strip_suffix('.'));
         match operando {
             Some(op) if !op.is_empty() && !op.contains('.') => {
-                if let Some(d) = import_dir.get(op) {
-                    (destinos_en_dir(g, d, nombre, true, llamante_es_test), true)
+                if !tapado_op(op) && import_externo.contains(op) {
+                    // Paquete externo con certeza: el miembro no es
+                    // uso de ningún símbolo propio.
+                    (Vec::new(), true, false)
+                } else if !tapado_op(op) && import_dir.get(op).is_some() {
+                    let d = import_dir.get(op).expect("recién mirado").clone();
+                    (destinos_en_dir(g, &d, nombre, true, llamante_es_test), true, false)
                 } else {
                     // Receptor con tipo no obvio: por nombre con el
                     // paquete propio primero (como los otros lenguajes).
                     let mismos = destinos_en_dir(g, &dir, nombre, false, llamante_es_test);
                     if !mismos.is_empty() {
-                        (mismos, true)
+                        (mismos, true, true)
                     } else {
-                        (g.by_name.get(nombre).cloned().unwrap_or_default(), false)
+                        (g.by_name.get(nombre).cloned().unwrap_or_default(), false, true)
                     }
                 }
             }
             _ => {
                 let mismos = destinos_en_dir(g, &dir, nombre, false, llamante_es_test);
                 if !mismos.is_empty() {
-                    (mismos, true)
+                    (mismos, true, true)
                 } else {
-                    (g.by_name.get(nombre).cloned().unwrap_or_default(), false)
+                    (g.by_name.get(nombre).cloned().unwrap_or_default(), false, true)
                 }
             }
         }
     };
+    // T-RUST-19FG (punto 2, Go): `valor.nombre` con receptor
+    // desconocido y destinos que son todos funciones libres queda
+    // ambiguo; un método entre los destinos conserva lo de hoy.
+    let debil = desconocido
+        && !destinos.is_empty()
+        && destinos.iter().all(|sid| {
+            g.symbols.get(sid).is_some_and(|s| {
+                s.kind == "function" && g.top_level.contains(sid) && !g.dueno.contains_key(sid)
+            })
+        });
     emitir_go(
         idx,
         out,
@@ -6147,6 +6393,7 @@ fn refer_go_inner(
         destinos,
         !lexico && is_builtin_method(nombre),
         por_paquete,
+        debil,
         nombre,
     );
 }

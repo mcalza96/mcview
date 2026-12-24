@@ -70,6 +70,10 @@ pub(crate) struct Walk {
     /// facts but stamped and content-hashed by the index (T-RUST-19FA):
     /// the TS graph reads them to decide certainly-external packages,
     /// so an edit there must move both caches, never serve stale.
+    /// T-RUST-19FH: in TypeScript every `.json` of the tree joins them
+    /// (tsconfig/jsconfig and their `extends` bases included), because
+    /// the graph reads those too; the content hashes below move the
+    /// derived key the same way.
     pub manifests: Vec<String>,
 }
 
@@ -160,7 +164,13 @@ pub(crate) fn walk(
             // T-RUST-19FA: un `package.json` no se recoge como hechos,
             // pero sí entra en la huella del árbol y en los manifiestos
             // del índice (su contenido decide paquetes externos).
+            // T-RUST-19FH: en TypeScript todo `.json` entra igual —el
+            // grafo lee `tsconfig`/`jsconfig` y sus `extends`—, para que
+            // editarlos mueva la huella y la clave derivada, adentro de
+            // la raíz igual que arriba de ella.
             let es_manifiesto = rel == "package.json" || rel.ends_with("/package.json");
+            let es_manifiesto = es_manifiesto
+                || (cfg.language == "typescript" && rel.ends_with(".json"));
             let es_wanted = wanted(&rel, &cfg.language);
             if !es_wanted && !es_manifiesto {
                 continue;
@@ -271,6 +281,68 @@ pub(crate) fn walk(
         stamp,
         manifests,
     }
+}
+
+/// T-RUST-19FH: content hashes of the `.json` files the TS graph can
+/// read *above* the measured root — every `.json` in each ancestor
+/// directory from the root's parent up to the `mcview.toml` folder
+/// (inclusive), never beyond it. Keys are paths relative to the root
+/// (`"../package.json"`, `"../../tsconfig.json"`), so they never collide
+/// with the tree's own relpaths in the manifests map. Empty unless the
+/// config came from a toml above/at the root and the language is
+/// TypeScript. Cheap by construction: one `read_dir` per ancestor.
+pub(crate) fn hashes_arriba(cfg: &Config) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    if cfg.language != "typescript" {
+        return out;
+    }
+    let Some(tope) = &cfg.config_dir else {
+        return out;
+    };
+    if cfg.root.strip_prefix(tope).is_err() || cfg.root == *tope {
+        return out;
+    }
+    let mut dir = cfg.root.parent().map(Path::to_path_buf);
+    while let Some(d) = dir {
+        if let Ok(entries) = std::fs::read_dir(&d) {
+            for entry in entries.flatten() {
+                let nombre = entry.file_name().to_string_lossy().into_owned();
+                if !nombre.ends_with(".json") {
+                    continue;
+                }
+                if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                    continue;
+                }
+                let ruta = entry.path();
+                if let Ok(bytes) = std::fs::read(&ruta) {
+                    out.insert(rel_desde(&cfg.root, &ruta), sha256_hex(&bytes));
+                }
+            }
+        }
+        if d == *tope {
+            break;
+        }
+        dir = d.parent().map(Path::to_path_buf);
+    }
+    out
+}
+
+/// `target` relative to `base` with `../` segments (both absolute path
+/// styles in practice; lexical on components, `/` separators).
+fn rel_desde(base: &Path, target: &Path) -> String {
+    let b: Vec<_> = base.components().collect();
+    let t: Vec<_> = target.components().collect();
+    let mut comun = 0;
+    while comun < b.len() && comun < t.len() && b[comun] == t[comun] {
+        comun += 1;
+    }
+    let mut partes: Vec<String> = vec!["..".to_owned(); b.len() - comun];
+    partes.extend(
+        t[comun..]
+            .iter()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned()),
+    );
+    partes.join("/")
 }
 
 /// One collected file: its facts, the hash of their canonical JSON text

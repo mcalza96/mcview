@@ -1416,7 +1416,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // los tsconfig/jsconfig bajo `cfg.root` (perezoso con memo, como `RsCtx`
     // pero por llamante); en los demás lenguajes, `None`.
     let mut ts_ctx = if cfg.language == "typescript" {
-        Some(TsCtx::nuevo(&cfg.root))
+        Some(TsCtx::nuevo(&cfg.root, cfg.config_dir.as_deref()))
     } else {
         None
     };
@@ -4054,9 +4054,21 @@ struct TsEfectiva {
 /// paquete (`package.json`); la cadena `extends` se sigue con tope y sin
 /// ciclos. Sin tsconfig aplicable no hay nada que resolver (fail-open,
 /// igual que hoy).
+///
+/// T-RUST-19FH: la búsqueda sube desde la raíz medida hasta la carpeta
+/// del `mcview.toml` (`tope`), nunca más allá; sin toml el tope es la
+/// propia raíz. Por dentro todo se maneja en coordenadas relativas al
+/// tope («espacio») y solo al sondar contra los archivos conocidos se
+/// traduce de vuelta a la raíz medida: nada de fuera de ella entra al
+/// grafo.
 #[derive(Debug, Clone, Default)]
 struct TsCtx {
-    root: std::path::PathBuf,
+    /// Techo físico de la búsqueda: la carpeta del `mcview.toml` cuando
+    /// la raíz medida vive dentro de ella; si no, la raíz misma.
+    tope: std::path::PathBuf,
+    /// Prefijo de la raíz medida dentro del espacio del tope (`""` = la
+    /// raíz ES el tope; `"src"` si `root = "src"` bajo el toml).
+    prefijo: String,
     aplicable: BTreeMap<String, Option<String>>,
     archivos: BTreeMap<String, Option<TsConf>>,
     /// T-RUST-19AP: memo del `package.json` de ámbito (el ancestro más
@@ -4069,14 +4081,14 @@ struct TsCtx {
     /// dir → especificador → archivo resuelto (T-OPT-03): el mismo import
     /// repetido en miles de archivos se resuelve una vez.
     resoluciones: BTreeMap<String, BTreeMap<String, Option<String>>>,
-    /// T-RUST-19FA: memo por `package.json` (rel a root) de los nombres
+    /// T-RUST-19FA: memo por `package.json` (rel al tope) de los nombres
     /// de dependencia declarados con versión no local (sin
     /// `workspace:`/`file:`/`link:`/`portal:`) en alguno de los cuatro
     /// campos de dependencias. `None`: manifiesto ausente, ilegible o
     /// inválido (como hoy: sin certeza, sin fallar).
     declaradas: BTreeMap<String, Option<BTreeSet<String>>>,
     /// T-RUST-19FA: nombres de todos los `package.json` del proyecto
-    /// (escaneo del disco bajo `root` la primera vez que hace falta):
+    /// (escaneo del disco bajo el tope la primera vez que hace falta):
     /// un paquete con nombre propio nunca es externo.
     nombres_paquetes: Option<BTreeSet<String>>,
     /// T-RUST-19FA: memo (dir del llamante, paquete) → externo cierto.
@@ -4142,7 +4154,10 @@ fn unir_rel(base: &str, rel: &str) -> String {
     for seg in crudo.split('/') {
         match seg {
             "" | "." => {}
-            ".." => {
+            // T-RUST-19FH: un `..` sin segmento que consumir se conserva
+            // (la ruta escapa del espacio): quien sondea o traduce fuera
+            // no debe caer en un homónimo de dentro por accidente.
+            ".." if partes.last().is_some_and(|p| *p != "..") => {
                 partes.pop();
             }
             otro => partes.push(otro),
@@ -4246,9 +4261,26 @@ fn es_modulo_node(spec: &str) -> bool {
 }
 
 impl TsCtx {
-    fn nuevo(root: &std::path::Path) -> Self {
+    fn nuevo(root: &std::path::Path, config_dir: Option<&std::path::Path>) -> Self {
+        // T-RUST-19FH: el techo es la carpeta del toml solo si la raíz
+        // medida vive dentro de ella (léxico: ambas vienen absolutas y
+        // normalizadas de `Config::load`); en cualquier otro caso el
+        // techo es la raíz y no se sube nada.
+        let (tope, prefijo) = match config_dir
+            .and_then(|cd| root.strip_prefix(cd).ok().map(|rel| (cd, rel)))
+        {
+            Some((cd, rel)) => (
+                cd.to_path_buf(),
+                rel.components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/"),
+            ),
+            None => (root.to_path_buf(), String::new()),
+        };
         TsCtx {
-            root: root.to_path_buf(),
+            tope,
+            prefijo,
             aplicable: BTreeMap::new(),
             archivos: BTreeMap::new(),
             paquete: BTreeMap::new(),
@@ -4261,22 +4293,57 @@ impl TsCtx {
         }
     }
 
+    /// T-RUST-19FH: una ruta relativa a la raíz medida, en coordenadas
+    /// del espacio del tope (con el prefijo de la raíz delante).
+    fn en_espacio(&self, rel_raiz: &str) -> String {
+        if self.prefijo.is_empty() {
+            rel_raiz.to_owned()
+        } else if rel_raiz.is_empty() {
+            self.prefijo.clone()
+        } else {
+            format!("{}/{rel_raiz}", self.prefijo)
+        }
+    }
+
+    /// T-RUST-19FH: inversa de [`TsCtx::en_espacio`]. `None` cuando el
+    /// candidato cae fuera de la raíz medida (sobre ella o escapando
+    /// del tope con `..`): fuera de la raíz nada entra al grafo.
+    fn a_raiz(&self, rel_espacio: &str) -> Option<String> {
+        if rel_espacio == ".." || rel_espacio.starts_with("../") {
+            return None;
+        }
+        if self.prefijo.is_empty() {
+            return Some(rel_espacio.to_owned());
+        }
+        if rel_espacio == self.prefijo {
+            return Some(String::new());
+        }
+        rel_espacio
+            .strip_prefix(&format!("{}/", self.prefijo))
+            .map(str::to_owned)
+    }
+
+    /// Ruta física de una ruta del espacio del tope.
+    fn ruta_espacio(&self, rel_espacio: &str) -> std::path::PathBuf {
+        self.tope.join(rel_espacio)
+    }
+
     /// T-RUST-19AP: el `package.json` de ámbito del llamante (el ancestro
-    /// más cercano con `package.json`, rel a root). Sin él no hay `imports`
+    /// más cercano con `package.json`, rel al tope). Sin él no hay `imports`
     /// que valgan (`None`: el llamante sigue por tsconfig, como hoy).
     fn paquete_de(&mut self, llamante: &str) -> Option<String> {
-        let dir = dir_de(llamante);
-        if let Some(hit) = self.paquete.get(dir) {
+        let dir = self.en_espacio(dir_de(llamante));
+        if let Some(hit) = self.paquete.get(&dir) {
             return hit.clone();
         }
-        let mut d = dir;
+        let mut d = dir.as_str();
         let hallado: Option<String> = loop {
             let pj = if d.is_empty() {
                 "package.json".to_owned()
             } else {
                 format!("{d}/package.json")
             };
-            if self.root.join(&pj).is_file() {
+            if self.ruta_espacio(&pj).is_file() {
                 break Some(pj);
             }
             if d.is_empty() {
@@ -4284,7 +4351,7 @@ impl TsCtx {
             }
             d = padre_de(d);
         };
-        self.paquete.insert(dir.to_owned(), hallado.clone());
+        self.paquete.insert(dir, hallado.clone());
         hallado
     }
 
@@ -4297,7 +4364,7 @@ impl TsCtx {
             return hit.clone();
         }
         let base = dir_de(pkg_rel).to_owned();
-        let parsed: Option<PaqueteImports> = std::fs::read_to_string(self.root.join(pkg_rel))
+        let parsed: Option<PaqueteImports> = std::fs::read_to_string(self.ruta_espacio(pkg_rel))
             .ok()
             .and_then(|txt| serde_json::from_str::<serde_json::Value>(&txt).ok())
             .and_then(|v| v.get("imports").cloned())
@@ -4346,7 +4413,7 @@ impl TsCtx {
         if let Some(hit) = self.declaradas.get(pkg_rel) {
             return hit.clone();
         }
-        let parsed: Option<BTreeSet<String>> = std::fs::read_to_string(self.root.join(pkg_rel))
+        let parsed: Option<BTreeSet<String>> = std::fs::read_to_string(self.ruta_espacio(pkg_rel))
             .ok()
             .and_then(|txt| serde_json::from_str::<serde_json::Value>(&txt).ok())
             .map(|v| {
@@ -4377,17 +4444,18 @@ impl TsCtx {
         parsed
     }
 
-    /// T-RUST-19FA: los `name` de todos los `package.json` bajo `root`
-    /// (disco, una sola vez por construcción; fuera `node_modules`,
-    /// `target` y carpetas ocultas). Sale del disco —no de los hechos
-    /// de esta construcción— para que el grafo por partes dé lo mismo
-    /// que el completo.
+    /// T-RUST-19FA: los `name` de todos los `package.json` bajo el tope
+    /// (T-RUST-19FH: la carpeta del toml, no solo la raíz medida; sin
+    /// toml el tope es la raíz, como antes). Disco, una sola vez por
+    /// construcción; fuera `node_modules`, `target` y carpetas ocultas.
+    /// Sale del disco —no de los hechos de esta construcción— para que
+    /// el grafo por partes dé lo mismo que el completo.
     fn nombres_de_paquetes(&mut self) -> BTreeSet<String> {
         if let Some(nombres) = &self.nombres_paquetes {
             return nombres.clone();
         }
         let mut nombres: BTreeSet<String> = BTreeSet::new();
-        let mut pila: Vec<std::path::PathBuf> = vec![self.root.clone()];
+        let mut pila: Vec<std::path::PathBuf> = vec![self.tope.clone()];
         while let Some(dir) = pila.pop() {
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;
@@ -4449,7 +4517,10 @@ impl TsCtx {
         let Some(paquete) = paquete_de_spec(spec) else {
             return false;
         };
-        let dir = dir_de(llamante).to_owned();
+        // T-RUST-19FH: los ancestros se recorren en el espacio del tope,
+        // así que un `package.json` sobre la raíz medida (hasta la
+        // carpeta del toml) también puede declarar el paquete.
+        let dir = self.en_espacio(dir_de(llamante));
         let clave = (dir.clone(), paquete.clone());
         if let Some(hit) = self.externos.get(&clave) {
             return *hit;
@@ -4535,7 +4606,12 @@ impl TsCtx {
                 if !meta.starts_with("./") {
                     continue;
                 }
+                // T-RUST-19FH: el destino se calcula en el espacio del
+                // tope y solo vale si cae bajo la raíz medida.
                 let cand = unir_rel(&pats.base, &meta.replace('*', &medio));
+                let Some(cand) = self.a_raiz(&cand) else {
+                    continue;
+                };
                 if let Some(hit) = sondear_ts(&cand, archivos) {
                     return Some(hit);
                 }
@@ -4544,9 +4620,10 @@ impl TsCtx {
         None
     }
 
-    /// El tsconfig/jsconfig aplicable a un dir (rel a root): el más
+    /// El tsconfig/jsconfig aplicable a un dir (rel al tope): el más
     /// cercano subiendo desde él, sin pasar la raíz del paquete (el
-    /// ancestro más cercano con `package.json`; sin él, el root).
+    /// ancestro más cercano con `package.json`; sin él, el tope —
+    /// T-RUST-19FH: la carpeta del toml, o la raíz si no hay toml).
     fn tsconfig_para(&mut self, dir: &str) -> Option<String> {
         if let Some(hit) = self.aplicable.get(dir) {
             return hit.clone();
@@ -4560,7 +4637,7 @@ impl TsCtx {
                 } else {
                     format!("{d}/package.json")
                 };
-                if self.root.join(&pj).is_file() {
+                if self.ruta_espacio(&pj).is_file() {
                     raiz = d;
                     break;
                 }
@@ -4580,7 +4657,7 @@ impl TsCtx {
                     } else {
                         format!("{d}/{nombre}")
                     };
-                    if self.root.join(&cand).is_file() {
+                    if self.ruta_espacio(&cand).is_file() {
                         hallado = Some(cand);
                         break;
                     }
@@ -4599,6 +4676,11 @@ impl TsCtx {
     }
 
     fn leer_conf(&mut self, rel_conf: &str) -> Option<TsConf> {
+        // T-RUST-19FH: nada sale del espacio del tope (un `extends` que
+        // escapa con `..` no se lee, como uno colgante).
+        if rel_conf == ".." || rel_conf.starts_with("../") {
+            return None;
+        }
         if let Some(hit) = self.archivos.get(rel_conf) {
             return hit.clone();
         }
@@ -4607,7 +4689,7 @@ impl TsCtx {
         // `mcview_facts::sin_comentarios_jsonc`. Si el archivo existe y aun
         // así no se puede leer, se avisa una vez y sus alias no aplican;
         // uno que no existe (un `extends` colgante) calla, como siempre.
-        let ruta = self.root.join(rel_conf);
+        let ruta = self.ruta_espacio(rel_conf);
         let conf = match std::fs::read_to_string(&ruta) {
             Ok(txt) => {
                 let parsed = serde_json::from_str::<serde_json::Value>(&txt)
@@ -4637,7 +4719,8 @@ impl TsCtx {
     /// Configuración efectiva por dir, memoizada (T-OPT-03): depende solo
     /// del dir del llamante, así que se arma una vez y se comparte.
     fn efectiva(&mut self, llamante: &str) -> Option<Rc<TsEfectiva>> {
-        let dir = dir_de(llamante).to_owned();
+        // T-RUST-19FH: la configuración se arma en coordenadas del tope.
+        let dir = self.en_espacio(dir_de(llamante));
         if let Some(hit) = self.efectivas.get(&dir) {
             return hit.clone();
         }
@@ -4694,7 +4777,7 @@ impl TsCtx {
                 let mut sig = unir_rel(&conf_dir, ext);
                 if !sig.ends_with(".json") {
                     let con_ext = format!("{sig}.json");
-                    if self.root.join(&con_ext).is_file() {
+                    if self.ruta_espacio(&con_ext).is_file() {
                         sig = con_ext;
                     }
                 }
@@ -4796,7 +4879,14 @@ impl TsCtx {
                 continue;
             }
             for s in substs {
+                // T-RUST-19FH: el substituto se calcula desde el dir de
+                // su tsconfig (espacio del tope) y solo vale bajo la
+                // raíz medida; un alias que apunta fuera no resuelve a
+                // un homónimo de dentro.
                 let cand = unir_rel(&ef.base, &s.replace('*', medio));
+                let Some(cand) = self.a_raiz(&cand) else {
+                    continue;
+                };
                 if let Some(hit) = sondear_ts(&cand, archivos) {
                     return Some(hit);
                 }
@@ -4804,6 +4894,7 @@ impl TsCtx {
         }
         // `baseUrl` pelado: `import "lib/a"` con `baseUrl: "src"`.
         let cand = unir_rel(&ef.base, spec);
+        let cand = self.a_raiz(&cand)?;
         sondear_ts(&cand, archivos)
     }
 }

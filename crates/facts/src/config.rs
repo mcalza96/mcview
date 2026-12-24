@@ -207,6 +207,12 @@ pub struct Config {
     pub name: String,
     /// Absolute, lexically normalised (project root of `project.root`).
     pub root: PathBuf,
+    /// Carpeta del `mcview.toml` del que salió esta config (T-RUST-19FH),
+    /// absoluta y normalizada; `None` en configs armadas a mano o sin
+    /// toml (raíz implícita). La búsqueda de configuración TS
+    /// (`tsconfig.json`/`jsconfig.json`/`package.json`) puede subir desde
+    /// `root` hasta aquí —nunca más allá—; sin toml no sube nada.
+    pub config_dir: Option<PathBuf>,
     /// `"python"` (default) | `"typescript"`.
     pub language: String,
     pub root_decorators: BTreeSet<String>,
@@ -285,6 +291,7 @@ impl Default for Config {
         Config {
             name: String::new(),
             root: PathBuf::new(),
+            config_dir: None,
             language: String::new(),
             root_decorators: BTreeSet::new(),
             route_methods: BTreeSet::new(),
@@ -556,6 +563,7 @@ impl Config {
         Ok(Config {
             name,
             root,
+            config_dir: Some(base),
             language: project
                 .and_then(|p| p.get("language"))
                 .and_then(toml::Value::as_str)

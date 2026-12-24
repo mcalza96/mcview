@@ -6,8 +6,10 @@
 //! must travel with it.
 //!
 //! Cache: one project per config path. Its stamp is the path, mtime and length
-//! of every file of a registered language and every `.toml` under the config
-//! root (excluded folders skipped). The config is reloaded on every call; a
+//! of every file of a registered language and every `.toml`/`.json` under the
+//! config root (excluded folders skipped), plus the `.json` files above the
+//! root up to the config folder (T-RUST-19FH: the TS graph reads the
+//! tsconfig/package.json there). The config is reloaded on every call; a
 //! changed stamp rebuilds the project.
 
 use mcview_facts::{absolute, discover, is_git_tree, Config as FactsConfig, DirExcludes};
@@ -243,7 +245,12 @@ fn tree_stamp(root: &Path, excludes: &mut DirExcludes) -> Stamp {
             }
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if name.ends_with(".toml") || mcview_extract::entry_for_path(&name).is_some() {
+            // T-RUST-19FH: `.json` entra —el grafo TS lee tsconfig y
+            // package.json bajo la raíz— para que editarlos reconstruya.
+            if name.ends_with(".toml")
+                || name.ends_with(".json")
+                || mcview_extract::entry_for_path(&name).is_some()
+            {
                 stamp_file(&mut stamp, path);
             }
         }
@@ -254,6 +261,36 @@ fn tree_stamp(root: &Path, excludes: &mut DirExcludes) -> Stamp {
 fn stamp_file(stamp: &mut Stamp, path: PathBuf) {
     if let Ok(meta) = std::fs::metadata(&path) {
         stamp.insert(path, (meta.modified().ok(), meta.len()));
+    }
+}
+
+/// T-RUST-19FH: sella los `.json` de cada carpeta entre la raíz medida
+/// y la del toml (inclusive), nunca más allá —los mismos archivos que
+/// la búsqueda de configuración TS puede leer sobre la raíz—, para
+/// que editar el tsconfig/package.json de arriba reconstruya igual
+/// que editar el de dentro. Sin toml (raíz implícita) no sella nada.
+fn stamp_arriba(stamp: &mut Stamp, cfg: &FactsConfig) {
+    let Some(tope) = &cfg.config_dir else {
+        return;
+    };
+    if cfg.root.strip_prefix(tope).is_err() || cfg.root == *tope {
+        return;
+    }
+    let mut dir = cfg.root.parent().map(Path::to_path_buf);
+    while let Some(d) = dir {
+        if let Ok(entries) = std::fs::read_dir(&d) {
+            for entry in entries.flatten() {
+                if entry.file_name().to_string_lossy().ends_with(".json")
+                    && !entry.file_type().map(|t| t.is_dir()).unwrap_or(false)
+                {
+                    stamp_file(stamp, entry.path());
+                }
+            }
+        }
+        if d == *tope {
+            break;
+        }
+        dir = d.parent().map(Path::to_path_buf);
     }
 }
 
@@ -278,6 +315,7 @@ impl Server {
         let mut stamp = tree_stamp(&cfg.root, &mut excludes);
         // The config can live outside the root it declares.
         stamp_file(&mut stamp, PathBuf::from(cfg_path));
+        stamp_arriba(&mut stamp, &cfg);
         excludes.warn_unmatched();
         let hit = match self.cache.get_mut(cfg_path) {
             Some((hit_stamp, project)) if *hit_stamp == stamp => {
@@ -1593,5 +1631,49 @@ mod tests {
             "gen.py en target/ no mueve el sello"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// T-RUST-19FH: el sello cubre el tsconfig/package.json de arriba de
+    /// la raíz (hasta la carpeta del toml) y el de dentro, así que
+    /// editar cualquiera reconstruye el proyecto en el MCP.
+    #[test]
+    fn stamp_cubre_tsconfig_arriba_y_adentro() {
+        let proyecto = crate::tmp_test::fixture("mcp-stamp-19fh");
+        let raiz_medida = proyecto.join("src");
+        std::fs::create_dir_all(&raiz_medida).expect("src");
+        for rel in ["tsconfig.json", "package.json", "src/tsconfig.json", "src/a.py"] {
+            std::fs::write(proyecto.join(rel), "{}\n").expect("write");
+        }
+        let cfg = FactsConfig {
+            root: raiz_medida.clone(),
+            config_dir: Some(proyecto.to_path_buf()),
+            ..Default::default()
+        };
+        let mut excludes = DirExcludes::new();
+        let mut stamp = tree_stamp(&cfg.root, &mut excludes);
+        stamp_arriba(&mut stamp, &cfg);
+        for rel in ["tsconfig.json", "package.json", "src/tsconfig.json"] {
+            assert!(
+                stamp.contains_key(&proyecto.join(rel)),
+                "el sello debe cubrir {rel}: {stamp:?}"
+            );
+        }
+        let arriba = proyecto.join("tsconfig.json");
+        let antes = stamp.get(&arriba).cloned();
+        std::fs::write(&arriba, "{\"compilerOptions\":{}}\n").expect("rewrite");
+        let file = std::fs::File::options().write(true).open(&arriba).expect("open");
+        file.set_times(
+            std::fs::FileTimes::new()
+                .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(9_999)),
+        )
+        .expect("set mtime");
+        let mut despues = tree_stamp(&cfg.root, &mut DirExcludes::new());
+        stamp_arriba(&mut despues, &cfg);
+        assert_ne!(
+            antes,
+            despues.get(&arriba).cloned(),
+            "editar el tsconfig de arriba debe mover el sello"
+        );
+        let _ = std::fs::remove_dir_all(&proyecto);
     }
 }

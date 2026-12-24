@@ -16,6 +16,16 @@ When you upgrade:
 
 ### Added
 
+- TypeScript/JavaScript (since 0.7.0): when the measured root is a
+  subfolder (`root = "src"`), the `tsconfig.json`/`jsconfig.json` and
+  `package.json` above it — up to the folder holding `mcview.toml`,
+  never beyond — are now read too: `paths`/`baseUrl`/`extends` resolve
+  from the folder each file lives in, `package.json` dependencies and
+  `#…` imports apply, and a package named by any `package.json` under
+  that folder is never certainly external. Targets that land outside
+  the measured root do not resolve into it, and no file outside the
+  root enters the graph. With no `mcview.toml` (implicit root) nothing
+  is searched above the root.
 - TypeScript and Python (since 0.7.0): one function with overload
   signatures (`export function f(...): ...;` in TypeScript, `@overload`
   in Python — bare, dotted or imported under another name) is a single

@@ -2036,6 +2036,188 @@ fn espacios_de_import(nodes: &[Node], src: &str) -> BTreeMap<String, String> {
     out
 }
 
+/// T-RUST-19FA: el especificador de una llamada pelada `require("spec")`
+/// (función `require`, un solo argumento literal). Sin literal no hay
+/// especificador que valga.
+fn spec_de_require_llamada(node: Node, src: &str) -> Option<String> {
+    if node.kind() != "call_expression" {
+        return None;
+    }
+    let f = node.child_by_field_name("function")?;
+    if f.kind() != "identifier" || text(f, src) != "require" {
+        return None;
+    }
+    let args = node.child_by_field_name("arguments")?;
+    let mut paseo = args.walk();
+    let mut named = args.named_children(&mut paseo);
+    let unico = match (named.next(), named.next()) {
+        (Some(solo), None) => solo,
+        _ => return None,
+    };
+    if unico.kind() != "string" {
+        return None;
+    }
+    let lit = string_value(unico, src)?;
+    if lit.is_empty() {
+        None
+    } else {
+        Some(lit)
+    }
+}
+
+/// T-RUST-19FA: `true` cuando el especificador puede nombrar un paquete
+/// (pelado o con scope, `node:` incluido): los relativos, los `#…` de
+/// `package.json`, los absolutos y los alias de scope vacío (`@/…`)
+/// nunca son paquetes externos con certeza, así que sus sitios ni
+/// siquiera llevan la marca (quedan byte a byte como hoy).
+fn spec_marcable(spec: &str) -> bool {
+    if spec.is_empty()
+        || spec.starts_with('.')
+        || spec.starts_with('/')
+        || spec.starts_with('#')
+    {
+        return false;
+    }
+    if let Some(resto) = spec.strip_prefix('@') {
+        return match resto.split_once('/') {
+            Some((scope, pkg)) => {
+                !scope.is_empty() && !pkg.split('/').next().unwrap_or("").is_empty()
+            }
+            None => false,
+        };
+    }
+    true
+}
+
+/// T-RUST-19FA: nombres que este archivo liga con un `require("spec")` →
+/// especificador crudo. Vale el objeto entero (`const R = require(…)`) y
+/// el desestructurado (`const { a, b: c } = require(…)` → `a`, `c`). Solo
+/// `variable_declarator`: una asignación pelada o un patrón anidado no
+/// ligan nombres que el grafo pueda seguir sin inventar.
+fn enlaces_require(nodes: &[Node], src: &str) -> BTreeMap<String, String> {
+    let mut mapa: BTreeMap<String, String> = BTreeMap::new();
+    for &n in nodes {
+        if n.kind() != "variable_declarator" {
+            continue;
+        }
+        let Some(valor) = n.child_by_field_name("value") else {
+            continue;
+        };
+        let Some(spec) = spec_de_require_llamada(valor, src) else {
+            continue;
+        };
+        let Some(nombre) = n.child_by_field_name("name") else {
+            continue;
+        };
+        match nombre.kind() {
+            "identifier" => {
+                let local = text(nombre, src);
+                if !local.is_empty() {
+                    mapa.entry(local.to_owned()).or_insert_with(|| spec.clone());
+                }
+            }
+            "object_pattern" => {
+                for h in children_of(nombre) {
+                    let local = match h.kind() {
+                        "shorthand_property_identifier_pattern" => text(h, src).to_owned(),
+                        "pair_pattern" => h
+                            .child_by_field_name("value")
+                            .filter(|v| v.kind() == "identifier")
+                            .map(|v| text(v, src).to_owned())
+                            .unwrap_or_default(),
+                        _ => String::new(),
+                    };
+                    if !local.is_empty() {
+                        mapa.entry(local).or_insert_with(|| spec.clone());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    mapa
+}
+
+/// T-RUST-19FA: la raíz de la cadena receptora de un acceso (`a.b.c`,
+/// `a["b"].c` → el nodo `a`): sube por `object` mientras haya cadena.
+fn raiz_de_cadena(mut nodo: Node) -> Node {
+    loop {
+        match nodo.kind() {
+            "member_expression" | "subscript_expression" => {
+                match nodo.child_by_field_name("object") {
+                    Some(obj) => nodo = obj,
+                    None => return nodo,
+                }
+            }
+            _ => return nodo,
+        }
+    }
+}
+
+/// T-RUST-19FA: el especificador del que cuelga el acceso cuyo miembro es
+/// `propiedad` (un hijo de su `member_expression`): la raíz de la cadena
+/// es un nombre ligado a un import (valor, default, namespace o
+/// `require`) del archivo, o la propia llamada `require("spec")`. Sin
+/// raíz ligada no hay especificador: el sitio queda como hoy.
+fn spec_receptor_de_propiedad(
+    propiedad: Node,
+    src: &str,
+    receptores: &BTreeMap<String, String>,
+) -> Option<String> {
+    let padre = propiedad.parent()?;
+    if padre.kind() != "member_expression" {
+        return None;
+    }
+    let obj = padre.child_by_field_name("object")?;
+    let raiz = raiz_de_cadena(obj);
+    if raiz.kind() == "identifier" {
+        return receptores.get(text(raiz, src)).cloned();
+    }
+    spec_de_require_llamada(raiz, src)
+}
+
+/// T-RUST-19FA: si `clave` es la clave de un par del patrón de un
+/// `const { clave: local } = require("spec")`, su especificador. La
+/// clave no es un uso del homónimo: es el nombre de la propiedad pedida
+/// al módulo requerido.
+fn spec_clave_require(clave: Node, src: &str) -> Option<String> {
+    let par = clave.parent()?;
+    if par.kind() != "pair_pattern" {
+        return None;
+    }
+    let patron = par.parent()?;
+    if patron.kind() != "object_pattern" {
+        return None;
+    }
+    let declarador = patron.parent()?;
+    if declarador.kind() != "variable_declarator" {
+        return None;
+    }
+    let valor = declarador.child_by_field_name("value")?;
+    spec_de_require_llamada(valor, src)
+}
+
+/// T-RUST-19FA: el especificador de la reexportación de la que cuelga el
+/// identificador (`export { z } from "spec"`, `export * as ns from
+/// "spec"`). Solo se sube por la cláusula misma: un identificador del
+/// cuerpo exportado no hereda ningún especificador.
+fn spec_reexport_de(id: Node, src: &str) -> Option<String> {
+    let mut nodo = id.parent()?;
+    for _ in 0..4 {
+        match nodo.kind() {
+            "export_statement" => {
+                let fuente = nodo.child_by_field_name("source")?;
+                return string_value(fuente, src);
+            }
+            "export_specifier" | "export_clause" | "namespace_export" => {
+                nodo = nodo.parent()?;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 fn empuja_export(tablas: &mut [ConstTable], local: &str, exportado: &str) {
     for t in tablas.iter_mut() {
         if t.name == local && !t.exports.iter().any(|e| e == exportado) {
@@ -2369,6 +2551,24 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             alias.insert(local.clone(), importado.clone());
         }
     }
+    // T-RUST-19FA: receptores de módulo ligables en este archivo (nombre
+    // local → especificador crudo): todo import de valor (nombrado,
+    // default), los namespace (`* as ns`) y los ligados por `require`.
+    // Solo alimentan la marca de especificador de los sitios de miembro
+    // (`ns.x`, `R["x"]`): el grafo decide si el spec es con certeza un
+    // paquete externo; si no, esos sitios se resuelven como hoy.
+    let espacios_ns = espacios_de_import(&nodes, src);
+    let require_ligados = enlaces_require(&nodes, src);
+    let mut receptores: BTreeMap<String, String> = BTreeMap::new();
+    for (local, (_, spec)) in &valor_importado {
+        receptores.entry(local.clone()).or_insert_with(|| spec.clone());
+    }
+    for (local, spec) in &espacios_ns {
+        receptores.entry(local.clone()).or_insert_with(|| spec.clone());
+    }
+    for (local, spec) in &require_ligados {
+        receptores.entry(local.clone()).or_insert_with(|| spec.clone());
+    }
     let mut idx_dinamicos: BTreeSet<String> = BTreeSet::new();
     // T-RUST-19H: candidatos a borde `<Suspense>`, en orden de walk.
     let mut candidatos_suspense: Vec<Node> = Vec::new();
@@ -2445,6 +2645,16 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             let path = estaticos
                 .get(&nombre)
                 .map(|(_, spec)| spec.clone())
+                // T-RUST-19FA: un nombre ligado por `require` no viaja
+                // por el enlace de imports; su sitio lleva el
+                // especificador marcado (el grafo no lo resuelve por
+                // módulo: solo suprime homónimos si el paquete es con
+                // certeza externo).
+                .or_else(|| {
+                    require_ligados.get(&nombre).filter(|spec| spec_marcable(spec)).map(|spec| {
+                        format!("{}{spec}", mcview_facts::TS_SPEC_PATH_PREFIX)
+                    })
+                })
                 .or_else(|| especs_sombra.get(&nombre).cloned())
                 .unwrap_or_default();
             sites.push(RefSite {
@@ -2457,6 +2667,28 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 origin: String::new(),
             });
         };
+    // T-RUST-19FA: como `add`, pero el sitio lleva el especificador
+    // marcado (`TS_SPEC_PATH_PREFIX` + spec): nombra algo que cuelga de
+    // un módulo ajeno (miembro de namespace/`require`, subíndice o
+    // cláusula de reexportación) sin que el grafo lo resuelva por
+    // módulo. Solo afirma el origen; la certeza de externo la decide el
+    // grafo contra los `package.json`.
+    let add_marcado = |node: Node,
+                       fuerza: f64,
+                       lexico: bool,
+                       es_llamada: bool,
+                       spec: &str,
+                       sites: &mut Vec<RefSite>| {
+        sites.push(RefSite {
+            is_call: es_llamada,
+            line: (node.start_position().row + 1) as u32,
+            name: text(node, src).to_owned(),
+            fuerza,
+            lexico,
+            path: format!("{}{spec}", mcview_facts::TS_SPEC_PATH_PREFIX),
+            origin: String::new(),
+        });
+    };
     // T-RUST-19AG: como `add_estatico`, pero por el espacio de tipos: el
     // sitio en posición de tipo lleva el spec del enlace solo-tipo y, si
     // no lo hay, el del estático de valor (un `import { X }` también trae
@@ -2499,7 +2731,15 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     .parent()
                     .is_some_and(|p| declares_kind(p.kind()).is_some());
                 if !own_declaration {
-                    add_estatico(n, 1.0, true, en_funcion(n), &mut ref_sites);
+                    // T-RUST-19FA: un identificador de cláusula de
+                    // reexportación (`export { z } from "…"`) lleva el
+                    // especificador marcado; el grafo suprime el
+                    // homónimo solo si el paquete es con certeza externo.
+                    if let Some(spec) = spec_reexport_de(n, src).filter(|s| spec_marcable(s)) {
+                        add_marcado(n, 1.0, true, en_funcion(n), &spec, &mut ref_sites);
+                    } else {
+                        add_estatico(n, 1.0, true, en_funcion(n), &mut ref_sites);
+                    }
                 }
             }
             "type_identifier" => {
@@ -2524,13 +2764,31 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 if genericos_suprimidos.contains(&n.id()) {
                     continue;
                 }
-                add(
-                    n,
-                    ATTRIBUTE_WEIGHT,
-                    false,
-                    propiedad_llamada(n),
-                    &mut ref_sites,
-                )
+                // T-RUST-19FA: el miembro de un receptor ligado a un
+                // módulo (`ns.x`, `R.x` de un import o un `require`) y la
+                // clave de un desestructurado de `require` llevan el
+                // especificador marcado.
+                let spec_marcado = spec_receptor_de_propiedad(n, src, &receptores)
+                    .filter(|s| spec_marcable(s))
+                    .or_else(|| spec_clave_require(n, src).filter(|s| spec_marcable(s)));
+                if let Some(spec) = spec_marcado {
+                    add_marcado(
+                        n,
+                        ATTRIBUTE_WEIGHT,
+                        false,
+                        propiedad_llamada(n),
+                        &spec,
+                        &mut ref_sites,
+                    );
+                } else {
+                    add(
+                        n,
+                        ATTRIBUTE_WEIGHT,
+                        false,
+                        propiedad_llamada(n),
+                        &mut ref_sites,
+                    )
+                }
             }
             // T-RUST-18V: `m["x"]` is `m.x` spelled with a literal: the same
             // attribute-weight, non-lexical site, resolved by the same
@@ -2540,13 +2798,31 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 if let Some(indice) = n.child_by_field_name("index") {
                     if let Some(v) = string_value(indice, src) {
                         if !v.is_empty() {
+                            // T-RUST-19FA: `R["x"]` con la raíz ligada a
+                            // un módulo lleva el especificador marcado,
+                            // igual que `R.x`.
+                            let path = n
+                                .child_by_field_name("object")
+                                .map(raiz_de_cadena)
+                                .and_then(|raiz| {
+                                    if raiz.kind() == "identifier" {
+                                        receptores.get(text(raiz, src)).cloned()
+                                    } else {
+                                        spec_de_require_llamada(raiz, src)
+                                    }
+                                })
+                                .filter(|spec| spec_marcable(spec))
+                                .map(|spec| {
+                                    format!("{}{spec}", mcview_facts::TS_SPEC_PATH_PREFIX)
+                                })
+                                .unwrap_or_default();
                             ref_sites.push(RefSite {
                                 is_call: false,
                                 line: (indice.start_position().row + 1) as u32,
                                 name: v,
                                 fuerza: ATTRIBUTE_WEIGHT,
                                 lexico: false,
-                                path: String::new(),
+                                path,
                                 origin: String::new(),
                             });
                         }
@@ -2730,7 +3006,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     // T-RUST-19EY: tablas de constantes de nivel de módulo y sus usos en
     // ejecución. Los candidatos a uso son las tablas propias y los
     // nombres importados (el grafo confirma cuál resuelve a una tabla).
-    let espacios_ns = espacios_de_import(&nodes, src);
+    // (`espacios_ns` ya se calculó arriba para los sitios de miembro.)
     let (const_tables, valores_tabla) = tablas_constantes(root, src, &espacios_ns, &augmentacion);
     let candidatos: BTreeSet<String> = const_tables
         .iter()

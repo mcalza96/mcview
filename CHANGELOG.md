@@ -16,6 +16,16 @@ When you upgrade:
 
 ### Added
 
+- TypeScript and JavaScript (since 0.7.0): a name imported from a package
+  that is certainly external — a Node.js builtin (`node:fs`, `fs`, `path`,
+  subpaths included) or a package declared in a `package.json` of the
+  project (the nearest one to the file, or an ancestor within the
+  project) with a non-local version (`workspace:`/`file:`/`link:`/
+  `portal:` do not count) and not named by any project `package.json` of
+  its own — no longer counts as a use of a same-named symbol defined in
+  the project. This covers named, renamed, default and namespace
+  imports, `require` and re-exports; in every other case resolution is
+  exactly as before.
 - `--orient <file>::<symbol>` now lists who reaches a function through a
   module-level `const` table (`export const TABLE = { run: compute }` and
   whoever uses `TABLE`): those rows carry `via` (since 0.7.0) with the

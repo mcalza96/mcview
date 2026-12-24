@@ -53,6 +53,17 @@ pub struct BranchMark {
 /// homónimos de otros archivos.
 pub const PY_GLOBALS_REF_PATH: &str = "<module-globals>";
 
+/// Prefijo en `RefSite::path` de un sitio TypeScript cuyo nombre llega de
+/// un módulo ajeno por una vía que el grafo no resuelve por módulo
+/// (miembro de un namespace o de un `require`, nombre ligado por un
+/// `require` desestructurado, cláusula de reexportación) (T-RUST-19FA):
+/// lo que sigue al prefijo es el especificador crudo. El prefijo solo
+/// marca el origen —sin él, un `path` pelado dispara la resolución por
+/// módulo de 19B/19C— y el grafo decide: si el especificador es con
+/// certeza un paquete externo, el sitio no llega a símbolos de otros
+/// archivos; si no, el sitio se resuelve exactamente como hoy.
+pub const TS_SPEC_PATH_PREFIX: &str = "<ts-spec>:";
+
 /// One reference site `(line, name, fuerza, lexico)` in walk order, plus
 /// the resolved qualified path (`T-RUST-04Q`): what the written path names
 /// once `super::`/`self::`/`crate::`, the file's `use` map and child

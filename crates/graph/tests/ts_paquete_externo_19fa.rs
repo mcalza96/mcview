@@ -418,3 +418,26 @@ fn grafo_por_partes_da_lo_mismo_que_el_completo() {
 
 #[allow(dead_code)]
 fn _tipos(_: &BTreeMap<String, String>) {}
+
+// Un nombre local tapa al del paquete: `path` como parámetro, variable
+// local o variable de un `for` es otro objeto, y sus miembros siguen
+// llegando a los símbolos del proyecto.
+#[test]
+fn un_nombre_local_que_tapa_al_paquete_conserva_los_usos_de_sus_miembros() {
+    const STORE: &str = "export function save() { return 1; }\nexport function flush() { return 2; }\nexport function drop() { return 3; }\nexport function read() { return 4; }\n";
+    const USA: &str = "import { z } from \"zod\";\nexport function real() { return z.save(); }\nexport function param(z: any) { return z.save(); }\nexport function anidada(z: any) { return () => z[\"read\"]; }\nexport function ciclo(xs: any[]) { for (const z of xs) { z.flush(); } }\nexport function propia(x: any) { const z = x.y; return z.drop(); }\n";
+    let dir = arbol_tmp("tapado", vec![
+        ("package.json", PKG),
+        ("src/store.ts", STORE),
+        ("src/usa.ts", USA),
+    ]);
+    let archivos = || vec![("src/store.ts", STORE), ("src/usa.ts", USA)];
+    let g = grafo(&dir, archivos(), "src/usa.ts:2:real");
+    let llega = |quien: &str, a: &str| aristas_de(&g, quien).contains(a);
+    assert!(!llega("src/usa.ts:2:real", "src/store.ts:1:save"), "este sí es del paquete");
+    assert!(llega("src/usa.ts:3:param", "src/store.ts:1:save"), "parámetro");
+    assert!(llega("src/usa.ts:4:anidada", "src/store.ts:4:read"), "función anidada");
+    assert!(llega("src/usa.ts:5:ciclo", "src/store.ts:2:flush"), "variable de un for");
+    assert!(llega("src/usa.ts:6:propia", "src/store.ts:3:drop"), "variable local");
+    limpia(&dir);
+}

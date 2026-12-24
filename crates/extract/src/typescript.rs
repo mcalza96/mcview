@@ -2154,6 +2154,58 @@ fn raiz_de_cadena(mut nodo: Node) -> Node {
     }
 }
 
+/// T-RUST-19FA: `true` cuando un ámbito que envuelve a `raiz` liga su
+/// mismo nombre (parámetro, declaración del cuerpo, `catch` o `for-in/of`):
+/// ese `path` es un valor local, no el paquete importado. Ante la duda
+/// tapa, y el sitio se resuelve como sin la marca. `memo` guarda la
+/// respuesta por ámbito y nombre: un cuerpo grande se recorre una vez.
+fn tapado_por_un_local(
+    raiz: Node,
+    src: &str,
+    memo: &mut BTreeMap<(usize, String), bool>,
+) -> bool {
+    let nombre = text(raiz, src);
+    let mut cur = raiz;
+    while let Some(p) = cur.parent() {
+        let liga = |campo: &str| {
+            p.child_by_field_name(campo)
+                .is_some_and(|pat| names_of_pattern(pat, src).contains(nombre))
+        };
+        let tapa = match p.kind() {
+            "catch_clause" => liga("parameter"),
+            "for_in_statement" => liga("left"),
+            k if opens_other_scope(k) => *memo
+                .entry((p.id(), nombre.to_owned()))
+                .or_insert_with(|| {
+                    nombres_ligados_de_funcion(p, src).contains(nombre)
+                        || declara_nombre_en_cuerpo(p, nombre, src)
+                }),
+            _ => false,
+        };
+        if tapa {
+            return true;
+        }
+        cur = p;
+    }
+    false
+}
+
+/// T-RUST-19FA: el especificador del módulo que nombra la raíz de una
+/// cadena: un nombre ligado a un import o a un `require` del archivo (sin
+/// un local que lo tape), o la propia llamada `require("spec")`.
+fn spec_de_raiz(
+    raiz: Node,
+    src: &str,
+    receptores: &BTreeMap<String, String>,
+    memo: &mut BTreeMap<(usize, String), bool>,
+) -> Option<String> {
+    if raiz.kind() != "identifier" {
+        return spec_de_require_llamada(raiz, src);
+    }
+    let spec = receptores.get(text(raiz, src)).filter(|s| spec_marcable(s))?;
+    (!tapado_por_un_local(raiz, src, memo)).then(|| spec.clone())
+}
+
 /// T-RUST-19FA: el especificador del que cuelga el acceso cuyo miembro es
 /// `propiedad` (un hijo de su `member_expression`): la raíz de la cadena
 /// es un nombre ligado a un import (valor, default, namespace o
@@ -2163,17 +2215,14 @@ fn spec_receptor_de_propiedad(
     propiedad: Node,
     src: &str,
     receptores: &BTreeMap<String, String>,
+    memo: &mut BTreeMap<(usize, String), bool>,
 ) -> Option<String> {
     let padre = propiedad.parent()?;
     if padre.kind() != "member_expression" {
         return None;
     }
     let obj = padre.child_by_field_name("object")?;
-    let raiz = raiz_de_cadena(obj);
-    if raiz.kind() == "identifier" {
-        return receptores.get(text(raiz, src)).cloned();
-    }
-    spec_de_require_llamada(raiz, src)
+    spec_de_raiz(raiz_de_cadena(obj), src, receptores, memo)
 }
 
 /// T-RUST-19FA: si `clave` es la clave de un par del patrón de un
@@ -2560,6 +2609,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     let espacios_ns = espacios_de_import(&nodes, src);
     let require_ligados = enlaces_require(&nodes, src);
     let mut receptores: BTreeMap<String, String> = BTreeMap::new();
+    let mut tapados: BTreeMap<(usize, String), bool> = BTreeMap::new();
     for (local, (_, spec)) in &valor_importado {
         receptores.entry(local.clone()).or_insert_with(|| spec.clone());
     }
@@ -2768,7 +2818,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 // módulo (`ns.x`, `R.x` de un import o un `require`) y la
                 // clave de un desestructurado de `require` llevan el
                 // especificador marcado.
-                let spec_marcado = spec_receptor_de_propiedad(n, src, &receptores)
+                let spec_marcado = spec_receptor_de_propiedad(n, src, &receptores, &mut tapados)
                     .filter(|s| spec_marcable(s))
                     .or_else(|| spec_clave_require(n, src).filter(|s| spec_marcable(s)));
                 if let Some(spec) = spec_marcado {
@@ -2805,11 +2855,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                                 .child_by_field_name("object")
                                 .map(raiz_de_cadena)
                                 .and_then(|raiz| {
-                                    if raiz.kind() == "identifier" {
-                                        receptores.get(text(raiz, src)).cloned()
-                                    } else {
-                                        spec_de_require_llamada(raiz, src)
-                                    }
+                                    spec_de_raiz(raiz, src, &receptores, &mut tapados)
                                 })
                                 .filter(|spec| spec_marcable(spec))
                                 .map(|spec| {

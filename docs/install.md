@@ -59,10 +59,10 @@ own CLI using this binary's full path, and adds this binary's folder to
 your shell profile; `mcview setup --no-path` (since 0.5.0) skips that
 last step. The `--hooks` option of `mcview setup` (since 0.5.0) also
 installs the Claude Code and Codex hooks. The `--agents-md` option
-(since 0.7.0) also adds a short mcview block between markers
+(since 0.7.0) also adds a short block for mcview between markers
 (`<!-- mcview:start -->` / `<!-- mcview:end -->`) to the project's
 `AGENTS.md`, creating it if needed, so an agent that never opens the
-skill still learns to orient with mcview first; the plan shows the file
+skill still learns to orient with mcview before anything else; the plan shows the file
 and the full block before applying, and without the option `AGENTS.md`
 is not touched. `mcview doctor` (since 0.5.0)
 only reads and says what is missing, one line per check, with the command

@@ -548,7 +548,8 @@ fn linea_codemode(ruta: &Path) -> String {
 /// - Un JSON plano se reescribe con la clave (conservando las demás claves
 ///   y servidores), previa copia de respaldo (`cmd_setup_hooks::respaldar`).
 /// - Un JSONC con comentarios no se reescribe: se perderían los comentarios.
-///   Queda intacto y la nota dice la línea que falta.
+///   Queda intacto y la nota dice la línea que falta. Igual si la ruta
+///   pasa por un enlace dentro de `.mcview` (`state_path_ok`).
 /// - Si no hay archivo, o la entrada no está (un agente que no escribe la
 ///   config, por ejemplo), no se crea nada: la nota nombra el archivo donde
 ///   va la línea.
@@ -606,6 +607,16 @@ pub(crate) fn codemode_tras_registrar(dir: Option<&Path>) -> String {
     if !plano {
         return format!(
             "; {}; the file was not rewritten, so its comments stay",
+            linea_codemode(&ruta)
+        );
+    }
+    // La única regla de estado manda también acá: fuera de `.mcview/`
+    // no mira, y dentro no se escribe tras un enlace.
+    if !mcview_facts::state_path_ok(&ruta) {
+        return format!(
+            "; the opencode config at {} goes through a symbolic link inside \
+             .mcview and was not touched; {}",
+            ruta.display(),
             linea_codemode(&ruta)
         );
     }

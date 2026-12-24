@@ -74,7 +74,7 @@ Claude Code, one project (`.mcp.json`):
 opencode (`opencode.json`):
 
 ```json
-{"mcp": {"servers": {"mcview": {"type": "local", "command": ["mcview", "--mcp"]}}}}
+{"mcp": {"servers": {"mcview": {"type": "local", "command": ["mcview", "--mcp"], "codemode": false}}}}
 ```
 
 Codex (`~/.codex/config.toml`):

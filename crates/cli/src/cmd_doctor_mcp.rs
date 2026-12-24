@@ -6,31 +6,44 @@
 //! agente les da prioridad: la primera entrada `mcview` es la que corre.
 
 use crate::cmd_setup::{
-    comando_en_json, dir_config_opencode, es_este_binario, leer_jsonc, misma_ruta, McpEstado,
+    comando_en_json, dir_config_opencode, es_este_binario, leer_jsonc, misma_ruta,
+    sin_codemode_opencode, McpEstado,
 };
 use crate::cmd_skill::EntornoAgentes;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 /// Lo que dice un archivo: sin entrada, su comando, o que no se pudo leer.
+/// El comando trae si a la entrada vigente de opencode le falta `codemode`
+/// (solo lo mira la lectura de opencode; en los demás es `false`).
 enum Lectura {
     Nada,
-    Comando(String),
+    Comando(String, bool),
     Ilegible,
 }
 
-fn de_entrada(entrada: Option<Option<String>>) -> Lectura {
+fn de_entrada(entrada: Option<Option<String>>, sin_codemode: bool) -> Lectura {
     match entrada {
         None => Lectura::Nada,
-        Some(cmd) => Lectura::Comando(cmd.unwrap_or_else(|| "no command".to_owned())),
+        Some(cmd) => Lectura::Comando(
+            cmd.unwrap_or_else(|| "no command".to_owned()),
+            sin_codemode,
+        ),
     }
 }
 
-fn leer_json(ruta: &Path, buscar: impl Fn(&Value) -> Option<Option<String>>) -> Lectura {
+fn leer_json(
+    ruta: &Path,
+    buscar: impl Fn(&Value) -> Option<Option<String>>,
+    mirar_codemode: bool,
+) -> Lectura {
     match leer_jsonc(ruta) {
         None => Lectura::Nada,
         Some(Err(_)) => Lectura::Ilegible,
-        Some(Ok(doc)) => de_entrada(buscar(&doc)),
+        Some(Ok(doc)) => {
+            let sin_codemode = mirar_codemode && sin_codemode_opencode(&doc);
+            de_entrada(buscar(&doc), sin_codemode)
+        }
     }
 }
 
@@ -58,6 +71,7 @@ fn leer_codex(ruta: &Path) -> Lectura {
                 .and_then(|s| s.get("mcview"))
                 .and_then(|e| e.get("command"))
                 .map(|c| c.as_str().map(str::to_owned)),
+            false,
         ),
     }
 }
@@ -85,13 +99,13 @@ pub(crate) fn estado_leido(
                 .unwrap_or(home)
                 .join(".claude.json");
             if let Some(r) = raiz {
-                let local = leer_json(&personal, |d| comando_local_claude(d, r));
+                let local = leer_json(&personal, |d| comando_local_claude(d, r), false);
                 lecturas.push((personal.clone(), local));
                 let compartida = r.join(".mcp.json");
-                let lectura = leer_json(&compartida, comando_en_json);
+                let lectura = leer_json(&compartida, comando_en_json, false);
                 lecturas.push((compartida, lectura));
             }
-            let lectura = leer_json(&personal, comando_en_json);
+            let lectura = leer_json(&personal, comando_en_json, false);
             lecturas.push((personal, lectura));
         }
         "opencode" => {
@@ -102,7 +116,7 @@ pub(crate) fn estado_leido(
             for dir in carpetas {
                 for nombre in ["opencode.jsonc", "opencode.json"] {
                     let ruta = dir.join(nombre);
-                    let lectura = leer_json(&ruta, comando_en_json);
+                    let lectura = leer_json(&ruta, comando_en_json, true);
                     lecturas.push((ruta, lectura));
                 }
             }
@@ -127,10 +141,12 @@ pub(crate) fn estado_leido(
         match lectura {
             Lectura::Nada => {}
             Lectura::Ilegible => ilegible = ilegible.or(Some(ruta)),
-            Lectura::Comando(cmd) => {
+            Lectura::Comando(cmd, sin_codemode) => {
                 let vale = es_este_binario(&cmd, exe, en_el_path)
                     || en_el_path.is_some_and(|p| es_este_binario(&cmd, p, Some(p)));
-                return if vale {
+                return if vale && sin_codemode {
+                    McpEstado::RegistradoSinCodemode(ruta)
+                } else if vale {
                     McpEstado::Registrado
                 } else {
                     McpEstado::Otro(format!("{cmd} (in {})", ruta.display()))

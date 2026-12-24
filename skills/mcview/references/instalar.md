@@ -203,7 +203,7 @@ opencode, in `opencode.json` (current opencode writes and reads this
 `mcp` are normalized to it):
 
 ```json
-{"mcp": {"servers": {"mcview": {"type": "local", "command": ["mcview", "--mcp"]}}}}
+{"mcp": {"servers": {"mcview": {"type": "local", "command": ["mcview", "--mcp"], "codemode": false}}}}
 ```
 
 Codex, in `~/.codex/config.toml`:

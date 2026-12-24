@@ -390,6 +390,79 @@ fn el_mcp_se_lee_de_la_config_de_cada_agente() {
     }
 }
 
+/// La entrada vigente de opencode sin `codemode` (T-ONB-16): doctor lo
+/// dice con la línea y el archivo, pero sigue `ok` (es un consejo). Con
+/// `codemode: true` no se comenta (elección de la persona) y la forma
+/// anterior `mcp.mcview` tampoco lleva el consejo.
+#[test]
+fn el_mcp_de_opencode_sin_codemode_es_consejo_ok() {
+    let sin_codemode = "{\"mcp\":{\"servers\":{\"mcview\":{\"type\":\"local\",\"command\":[\"mcview\",\"--mcp\"]}}}}";
+    let con_true = "{\"mcp\":{\"servers\":{\"mcview\":{\"type\":\"local\",\"command\":[\"mcview\",\"--mcp\"],\"codemode\":true}}}}";
+    let heredada = "{\"mcp\":{\"mcview\":{\"command\":[\"mcview\",\"--mcp\"]}}}";
+
+    let [estado, detalle, fix] = mcp_de(
+        "mcp-opencode-codemode",
+        "opencode",
+        "opencode MCP",
+        &[("home/.config/opencode/opencode.json", sin_codemode)],
+    );
+    assert_eq!(estado, "ok", "{detalle}");
+    assert!(detalle.contains("\"codemode\": false"), "{detalle}");
+    assert!(
+        detalle.replace('\\', "/").contains("opencode.json"),
+        "nombra el archivo: {detalle}"
+    );
+    assert!(fix.is_empty(), "sin arreglo de problema: {fix}");
+
+    let [estado, detalle, _] = mcp_de(
+        "mcp-opencode-codemode-true",
+        "opencode",
+        "opencode MCP",
+        &[("home/.config/opencode/opencode.json", con_true)],
+    );
+    assert_eq!(estado, "ok", "{detalle}");
+    assert!(!detalle.contains("codemode"), "con true no se comenta: {detalle}");
+
+    let [estado, detalle, _] = mcp_de(
+        "mcp-opencode-codemode-heredada",
+        "opencode",
+        "opencode MCP",
+        &[("home/.config/opencode/opencode.json", heredada)],
+    );
+    assert_eq!(estado, "ok", "{detalle}");
+    assert!(!detalle.contains("codemode"), "la forma vieja no lleva consejo: {detalle}");
+}
+
+/// El consejo no cambia el código de salida: con todo lo demás sano y la
+/// entrada de opencode sin `codemode`, doctor sale 0 y sin problemas.
+#[test]
+fn opencode_sin_codemode_no_cambia_el_codigo_de_salida() {
+    let (_guarda, raiz, proyecto) = escenario("opencode-codemode-salud");
+    write(&proyecto, "mcview.toml", "[project]\nroot = \".\"\n");
+    write(&proyecto, "pyproject.toml", "[project]\nname = \"x\"\n");
+    let (code, _out, err) = ejecutar(&raiz, &proyecto, &["skill", "--setup", "opencode"], &[]);
+    assert_eq!(code, 0, "la skill se instala: {err}");
+    let binfake = raiz.join("bin");
+    agente_falso(&binfake, "opencode");
+    agente_falso(&binfake, "mcview");
+    write(
+        &raiz,
+        "home/.config/opencode/opencode.json",
+        "{\"mcp\":{\"servers\":{\"mcview\":{\"type\":\"local\",\"command\":[\"mcview\",\"--mcp\"]}}}}",
+    );
+
+    let (code, out, err) = ejecutar(&raiz, &proyecto, &["doctor", "--json"], &[binfake]);
+    assert_eq!(code, 0, "el consejo no es problema: {out} {err}");
+    let v = json_de(&out);
+    assert_eq!(v["problems"], 0, "{v}");
+    let c = revision(&v, "opencode MCP").expect("revisión de opencode");
+    assert_eq!(c["status"], "ok", "{c}");
+    assert!(
+        c["detail"].as_str().unwrap().contains("codemode"),
+        "{c}"
+    );
+}
+
 /// Un registro que corre otro programa no pasa por bueno: es el caso del
 /// servidor antiguo de Python. El del proyecto manda sobre el personal.
 #[test]

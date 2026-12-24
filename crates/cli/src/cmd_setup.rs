@@ -99,6 +99,12 @@ pub(crate) struct Legado {
 pub(crate) enum McpEstado {
     /// Ya registrado y apuntando a este binario.
     Registrado,
+    /// Ya registrado y apuntando a este binario en la entrada vigente de
+    /// opencode (`mcp.servers.mcview`), pero sin la clave `codemode`:
+    /// opencode agrupa sus herramientas detrás de su buscador y el modelo
+    /// no las ve. Setup no lo modifica; `doctor` lo aconseja (con la ruta
+    /// del archivo) sin que cuente como problema.
+    RegistradoSinCodemode(PathBuf),
     /// Sin registro (la comprobación respondió que no existe).
     Ausente,
     /// Registrado, pero apuntando a otro comando.
@@ -115,7 +121,7 @@ pub(crate) enum McpEstado {
 impl McpEstado {
     fn etiqueta(&self) -> &'static str {
         match self {
-            McpEstado::Registrado => "registered",
+            McpEstado::Registrado | McpEstado::RegistradoSinCodemode(_) => "registered",
             McpEstado::Ausente => "absent",
             McpEstado::Otro(_) => "other-binary",
             McpEstado::ConsultaFallida => "unverified",
@@ -160,6 +166,10 @@ pub(crate) struct Plan {
     /// uso y si el directorio del ejecutable ya está ahí, falta, se omitió
     /// con `--no-path` o no aplica.
     pub(crate) path_plan: PathPlan,
+    /// El directorio de config de opencode (`dir_config_opencode`):
+    /// al registrar recién el servidor, ahí vive el archivo que lleva
+    /// `codemode: false` (T-ONB-16). Sin HOME no hay directorio.
+    pub(crate) dir_opencode: Option<PathBuf>,
     pub(crate) exe: PathBuf,
     pub(crate) exe_dir: PathBuf,
     pub(crate) steps: Vec<Paso>,
@@ -407,7 +417,8 @@ fn bloque_para_pegar(id: &str, exe: &Path) -> String {
         ),
         "opencode" => serde_json::to_string_pretty(&json!({
             "mcp": {"servers": {"mcview": {
-                "type": "local", "command": [exe_s, "--mcp"], "enabled": true
+                "type": "local", "command": [exe_s, "--mcp"], "enabled": true,
+                "codemode": false
             }}}
         }))
         .unwrap_or_default(),
@@ -502,6 +513,126 @@ pub(crate) fn comando_en_json(doc: &Value) -> Option<Option<String>> {
     }
 }
 
+/// ¿La entrada vigente de opencode (`mcp.servers.mcview`) no trae la clave
+/// `codemode`? La forma anterior (`mcp.mcview`, de opencode 1) nunca cuenta:
+/// ahí no va la clave ni el consejo. La leen igual los dos caminos que
+/// miran la config: `estado_opencode` (setup y remove) y `estado_leido`
+/// de `doctor` (`cmd_doctor_mcp`).
+pub(crate) fn sin_codemode_opencode(doc: &Value) -> bool {
+    match doc
+        .get("mcp")
+        .and_then(|m| m.get("servers"))
+        .and_then(|s| s.get("mcview"))
+    {
+        Some(entrada) => entrada.is_object() && entrada.get("codemode").is_none(),
+        None => false,
+    }
+}
+
+/// La línea que falta en `ruta`: `codemode: false` bajo `mcp.servers.mcview`,
+/// para que opencode exponga las herramientas de mcview directamente en vez
+/// de agruparlas detrás de su buscador (Code Mode).
+fn linea_codemode(ruta: &Path) -> String {
+    format!(
+        "add \"codemode\": false to mcp.servers.mcview in {}",
+        ruta.display()
+    )
+}
+
+/// Después de registrar recién el servidor de opencode con su CLI
+/// (`opencode mcp add` no tiene opción para `codemode`), deja la clave en
+/// la entrada `mcp.servers.mcview` y devuelve el sufijo para el detalle
+/// del paso. El registro ya quedó hecho: lo que no se pueda agregar acá
+/// es una nota, no una falla del paso.
+///
+/// - Un JSON plano se reescribe con la clave (conservando las demás claves
+///   y servidores), previa copia de respaldo (`cmd_setup_hooks::respaldar`).
+/// - Un JSONC con comentarios no se reescribe: se perderían los comentarios.
+///   Queda intacto y la nota dice la línea que falta.
+/// - Si no hay archivo, o la entrada no está (un agente que no escribe la
+///   config, por ejemplo), no se crea nada: la nota nombra el archivo donde
+///   va la línea.
+pub(crate) fn codemode_tras_registrar(dir: Option<&Path>) -> String {
+    let Some(dir) = dir else {
+        return "; add \"codemode\": false to mcp.servers.mcview in your opencode \
+                config so its tools are shown directly"
+            .to_owned();
+    };
+    let preferida = dir.join("opencode.json");
+    let ruta = [preferida.clone(), dir.join("opencode.jsonc")]
+        .into_iter()
+        .find(|r| r.is_file());
+    let Some(ruta) = ruta else {
+        return format!(
+            "; the mcview entry was not found in {}; {}",
+            preferida.display(),
+            linea_codemode(&preferida)
+        );
+    };
+    let nota = |que: &str| format!("; {}; add \"codemode\": false to mcp.servers.mcview in {} by hand", que, ruta.display());
+    let texto = match std::fs::read_to_string(&ruta) {
+        Ok(t) => t,
+        Err(_) => return nota("the opencode config could not be read and was not touched"),
+    };
+    // Plano: se parsea tal cual y se puede reescribir. Con comentarios (o
+    // comas finales): solo se lee con el criterio de `leer_jsonc`, pero no
+    // se reescribe.
+    let (mut doc, plano) = match serde_json::from_str::<Value>(&texto) {
+        Ok(d) => (d, true),
+        Err(_) => match serde_json::from_str::<Value>(&sin_comentarios_jsonc(&texto)) {
+            Ok(d) => (d, false),
+            Err(_) => {
+                return nota("the opencode config could not be read as JSON and was not touched")
+            }
+        },
+    };
+    let entrada = doc
+        .get_mut("mcp")
+        .and_then(|m| m.get_mut("servers"))
+        .and_then(|s| s.get_mut("mcview"));
+    let Some(entrada) = entrada else {
+        return format!(
+            "; the mcview entry was not found in {}; {}",
+            ruta.display(),
+            linea_codemode(&ruta)
+        );
+    };
+    let Some(entrada) = entrada.as_object_mut() else {
+        return nota("the mcview entry is not an object and was not touched");
+    };
+    if entrada.contains_key("codemode") {
+        return String::new();
+    }
+    if !plano {
+        return format!(
+            "; {}; the file was not rewritten, so its comments stay",
+            linea_codemode(&ruta)
+        );
+    }
+    entrada.insert("codemode".to_owned(), Value::Bool(false));
+    let bak = match crate::cmd_setup_hooks::respaldar(&ruta) {
+        Ok(b) => b,
+        Err(e) => {
+            return format!(
+                "; could not add \"codemode\": false to mcp.servers.mcview in {} ({e})",
+                ruta.display()
+            )
+        }
+    };
+    let nuevo = format!("{}\n", serde_json::to_string_pretty(&doc).unwrap_or_default());
+    match std::fs::write(&ruta, nuevo) {
+        Ok(()) => format!(
+            "; added \"codemode\": false to mcp.servers.mcview in {} (backup: {})",
+            ruta.display(),
+            bak.display()
+        ),
+        Err(e) => format!(
+            "; could not add \"codemode\": false to mcp.servers.mcview in {} ({e})",
+            ruta.display()
+        ),
+    }
+}
+
 /// Un archivo JSON o JSONC ya parseado: `None` si no existe, y el porqué si
 /// no se puede leer o interpretar.
 pub(crate) fn leer_jsonc(ruta: &Path) -> Option<Result<Value, String>> {
@@ -531,7 +662,13 @@ pub(crate) fn estado_opencode(
         return match doc {
             Ok(d) => match comando_en_json(&d) {
                 None => McpEstado::Ausente,
-                Some(Some(cmd)) if es_este_binario(&cmd, exe, en_el_path) => McpEstado::Registrado,
+                Some(Some(cmd)) if es_este_binario(&cmd, exe, en_el_path) => {
+                    if sin_codemode_opencode(&d) {
+                        McpEstado::RegistradoSinCodemode(dir.join(nombre))
+                    } else {
+                        McpEstado::Registrado
+                    }
+                }
                 Some(Some(cmd)) => McpEstado::Otro(cmd),
                 Some(None) => {
                     McpEstado::Otro("mcview entry without a command".to_owned())
@@ -911,7 +1048,9 @@ fn detectar(
             .map(|d| d.display().to_string())
             .unwrap_or_default();
         let mcp_txt = match &a.mcp {
-            McpEstado::Registrado => "MCP server already registered",
+            McpEstado::Registrado | McpEstado::RegistradoSinCodemode(_) => {
+                "MCP server already registered"
+            }
             McpEstado::Otro(_) => {
                 "MCP server registered to another binary (fix it before registering)"
             }
@@ -1042,6 +1181,7 @@ fn detectar(
         mcview_on_path,
         mcview_path,
         path_plan,
+        dir_opencode: home.map(|h| dir_config_opencode(h, entorno)),
         exe: exe.to_path_buf(),
         exe_dir,
         steps,
@@ -1547,7 +1687,9 @@ fn aplicar(plan: &Plan) -> SalidaAplicar {
         // config ilegible, no se toca nada y se imprime el bloque para pegar.
         let bloque = bloque_para_pegar(a.id, &plan.exe);
         match &a.mcp {
-            McpEstado::Registrado => paso(
+            // Ya registrado no se modifica: ni siquiera para agregar
+            // `codemode` (eso lo aconseja `doctor`; T-ONB-16, punto 2).
+            McpEstado::Registrado | McpEstado::RegistradoSinCodemode(_) => paso(
                 nombre,
                 "already",
                 format!(
@@ -1577,14 +1719,24 @@ fn aplicar(plan: &Plan) -> SalidaAplicar {
                 let args_owned = args_registro(a.id, &plan.exe);
                 let args: Vec<&str> = args_owned.iter().map(String::as_str).collect();
                 match correr(programa, &args) {
-                    Ok((true, _)) => paso(
-                        nombre,
-                        "ok",
-                        format!(
-                            "MCP server registered with {}",
-                            plan.exe.display()
-                        ),
-                    ),
+                    Ok((true, _)) => {
+                        // Registro recién hecho: en opencode la entrada
+                        // queda con `codemode: false`, o la nota de dónde
+                        // va la línea (el registro ya quedó hecho igual).
+                        let nota_codemode = if a.id == "opencode" {
+                            codemode_tras_registrar(plan.dir_opencode.as_deref())
+                        } else {
+                            String::new()
+                        };
+                        paso(
+                            nombre,
+                            "ok",
+                            format!(
+                                "MCP server registered with {}{nota_codemode}",
+                                plan.exe.display()
+                            ),
+                        )
+                    }
                     Ok((false, texto))
                         if texto.to_ascii_lowercase().contains("already exists") =>
                     {
@@ -1711,7 +1863,10 @@ fn nada_que_hacer(plan: &Plan) -> bool {
     plan.agents.iter().filter(|a| a.found).all(|a| {
         a.skill == "intact"
             && a.skill_version.as_deref() == Some(version())
-            && matches!(a.mcp, McpEstado::Registrado)
+            && matches!(
+                a.mcp,
+                McpEstado::Registrado | McpEstado::RegistradoSinCodemode(_)
+            )
             && (!plan.hooks
                 || matches!(
                     a.hooks.estado,
@@ -2044,6 +2199,121 @@ mod tests {
         )
         .unwrap();
         assert_eq!(comando_en_json(&v2), Some(Some("nuevo".to_owned())));
+    }
+
+    #[test]
+    fn sin_codemode_solo_cuenta_la_entrada_vigente_de_opencode() {
+        let doc = |t: &str| serde_json::from_str::<Value>(t).unwrap();
+        // La forma anterior (opencode 1) no lleva la clave ni el consejo.
+        assert!(!sin_codemode_opencode(&doc(
+            "{\"mcp\":{\"mcview\":{\"command\":[\"mcview\",\"--mcp\"]}}}"
+        )));
+        // Vigente sin la clave: falta. Con `false` o con `true`: no se dice
+        // nada (el `true` es elección de la persona).
+        assert!(sin_codemode_opencode(&doc(
+            "{\"mcp\":{\"servers\":{\"mcview\":{\"command\":[\"mcview\"]}}}}"
+        )));
+        assert!(!sin_codemode_opencode(&doc(
+            "{\"mcp\":{\"servers\":{\"mcview\":{\"command\":[\"mcview\"],\"codemode\":false}}}}"
+        )));
+        assert!(!sin_codemode_opencode(&doc(
+            "{\"mcp\":{\"servers\":{\"mcview\":{\"command\":[\"mcview\"],\"codemode\":true}}}}"
+        )));
+        assert!(!sin_codemode_opencode(&doc("{\"theme\":\"x\"}")));
+    }
+
+    /// Carpeta de config de opencode bajo la raíz temporal del caso, con
+    /// `archivos` escritos (rutas relativas con `/`).
+    fn dir_opencode_caso(
+        raiz: &Path,
+        caso: &str,
+        archivos: &[(&str, &str)],
+    ) -> PathBuf {
+        let dir = raiz.join(caso).join("opencode");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (nombre, texto) in archivos {
+            std::fs::write(dir.join(nombre), texto).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn codemode_en_json_plano_se_agrega_con_respaldo_y_conserva_lo_demas() {
+        let raiz = crate::tmp_test::fixture("setup-codemode-json");
+        let original = "{\"theme\":\"x\",\"mcp\":{\"servers\":{\
+            \"mcview\":{\"type\":\"local\",\"command\":[\"/opt/mcview\",\"--mcp\"],\"enabled\":true},\
+            \"otro\":{\"type\":\"local\",\"command\":[\"otrobin\",\"--mcp\"]}}}}";
+        let dir = dir_opencode_caso(&raiz, "plano", &[("opencode.json", original)]);
+        let ruta = dir.join("opencode.json");
+
+        let nota = codemode_tras_registrar(Some(&dir));
+
+        assert!(nota.contains("added \"codemode\": false"), "{nota}");
+        assert!(nota.contains("backup:"), "{nota}");
+        let doc: Value =
+            serde_json::from_str(&std::fs::read_to_string(&ruta).unwrap()).unwrap();
+        assert_eq!(doc["mcp"]["servers"]["mcview"]["codemode"], false, "{doc}");
+        assert_eq!(doc["theme"], "x", "las claves ajenas quedan: {doc}");
+        assert_eq!(
+            doc["mcp"]["servers"]["otro"]["command"][0], "otrobin",
+            "{doc}"
+        );
+        // La copia previa es el archivo tal cual estaba.
+        let bak = dir.join("opencode.json.mcview-bak");
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), original);
+    }
+
+    #[test]
+    fn codemode_en_jsonc_con_comentarios_no_reescribe_el_archivo() {
+        let raiz = crate::tmp_test::fixture("setup-codemode-jsonc");
+        let original = "{\n  // nota a mano\n  \"mcp\": {\n    \"servers\": {\n      \"mcview\": {\n        \"type\": \"local\",\n        \"command\": [\"/opt/mcview\", \"--mcp\",],\n      },\n    },\n  },\n}\n";
+        let dir = dir_opencode_caso(&raiz, "comentado", &[("opencode.jsonc", original)]);
+        let ruta = dir.join("opencode.jsonc");
+
+        let nota = codemode_tras_registrar(Some(&dir));
+
+        assert_eq!(
+            std::fs::read_to_string(&ruta).unwrap(),
+            original,
+            "byte a byte: los comentarios quedan"
+        );
+        assert!(!dir.join("opencode.jsonc.mcview-bak").exists());
+        assert!(nota.contains("\"codemode\": false"), "{nota}");
+        assert!(nota.contains("opencode.jsonc"), "{nota}");
+        assert!(nota.contains("not rewritten"), "{nota}");
+    }
+
+    #[test]
+    fn codemode_sin_archivo_o_sin_entrada_es_nota_y_no_crea_nada() {
+        let raiz = crate::tmp_test::fixture("setup-codemode-sin");
+        let dir = dir_opencode_caso(&raiz, "vacio", &[]);
+
+        let nota = codemode_tras_registrar(Some(&dir));
+        assert!(nota.contains("not found"), "{nota}");
+        assert!(nota.contains("\"codemode\": false"), "{nota}");
+        assert!(nota.contains("opencode.json"), "{nota}");
+        assert!(!dir.join("opencode.json").exists(), "no se creó archivo");
+
+        // Un archivo sin la entrada viva tampoco se toca.
+        let otro = "{\"theme\":\"x\"}\n";
+        std::fs::write(dir.join("opencode.json"), otro).unwrap();
+        let nota = codemode_tras_registrar(Some(&dir));
+        assert!(nota.contains("not found"), "{nota}");
+        assert_eq!(std::fs::read_to_string(dir.join("opencode.json")).unwrap(), otro);
+
+        // Ya con la clave: nada que agregar y nada que reescribir.
+        let con = "{\"mcp\":{\"servers\":{\"mcview\":{\"codemode\":false,\"command\":[\"mcview\"]}}}}";
+        std::fs::write(dir.join("opencode.json"), con).unwrap();
+        let nota = codemode_tras_registrar(Some(&dir));
+        assert!(nota.is_empty(), "{nota}");
+        assert_eq!(std::fs::read_to_string(dir.join("opencode.json")).unwrap(), con);
+    }
+
+    #[test]
+    fn el_bloque_para_pegar_de_opencode_trae_codemode() {
+        let bloque = bloque_para_pegar("opencode", Path::new("/opt/mcview"));
+        assert!(bloque.contains("\"codemode\": false"), "{bloque}");
+        assert!(bloque.contains("\"mcp\""), "{bloque}");
     }
 
     #[test]

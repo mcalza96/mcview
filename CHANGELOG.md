@@ -56,6 +56,20 @@ When you upgrade:
   says the file exists, names the configured root, and that it was not
   measured — and so does a file under the root that `[exclude]` keeps out,
   naming the rule. `--impact` answers are unchanged.
+- Python and TypeScript (since 0.7.0): an explicit import from a module
+  of the project now overrides a same-named function elsewhere instead
+  of leaving the use ambiguous. In Python, `from <own module> import f
+  [as g]` (absolute or relative, defined in `__init__.py`, re-exported
+  through it by name or with `*`, or brought in with `import *` from a
+  single such module) binds firmly to that module's `f`, and `m.f()` /
+  `impl.f()` resolve against the imported module; a local definition
+  still shadows the import. In TypeScript, a specifier naming an own
+  package (the `name` of a project `package.json`, with or without a
+  subpath) resolves through its `exports`/`main`/`module`/`types` when
+  they point at a versioned file, then through a covering `tsconfig`
+  alias, then through `src/index.*` or `index.*`, following re-exports
+  as a relative import would. When the import does not resolve, or two
+  own packages share a name, resolution is exactly as before.
 - TypeScript and JavaScript (since 0.7.0): a name imported from a package
   that is certainly external — a Node.js builtin (`node:fs`, `fs`, `path`,
   subpaths included) or a package declared in a `package.json` of the

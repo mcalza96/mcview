@@ -1452,5 +1452,6 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
         type_aliases: Vec::new(),
         const_tables: Vec::new(),
         const_uses: Vec::new(),
+        py_imports: Vec::new(),
     })
 }

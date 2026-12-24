@@ -66,6 +66,11 @@ pub(crate) struct Walk {
     pub files: Vec<(String, PathBuf)>,
     pub walk_order: BTreeMap<String, usize>,
     pub stamp: Option<String>,
+    /// `package.json` files of the tree (relpaths), not collected as
+    /// facts but stamped and content-hashed by the index (T-RUST-19FA):
+    /// the TS graph reads them to decide certainly-external packages,
+    /// so an edit there must move both caches, never serve stale.
+    pub manifests: Vec<String>,
 }
 
 /// `announce_excludes`: si el aviso de `[exclude].dirs` habla. Es `false`
@@ -124,6 +129,7 @@ pub(crate) fn walk(
         excludes: &mut mcview_facts::DirExcludes,
         seq: &mut Vec<String>,
         files: &mut Vec<(String, PathBuf)>,
+        manifests: &mut Vec<String>,
         rows: &mut Vec<Row>,
         complete: &mut bool,
         omitted_outside_links: &mut usize,
@@ -151,7 +157,12 @@ pub(crate) fn walk(
             };
             let rel = r.to_string_lossy().replace('\\', "/");
             seq.push(rel.clone());
-            if !wanted(&rel, &cfg.language) {
+            // T-RUST-19FA: un `package.json` no se recoge como hechos,
+            // pero sí entra en la huella del árbol y en los manifiestos
+            // del índice (su contenido decide paquetes externos).
+            let es_manifiesto = rel == "package.json" || rel.ends_with("/package.json");
+            let es_wanted = wanted(&rel, &cfg.language);
+            if !es_wanted && !es_manifiesto {
                 continue;
             }
             if excluded.iter().any(|rx| rx.is_match(&rel)) {
@@ -173,7 +184,11 @@ pub(crate) fn walk(
                 *omitted_outside_links += 1;
                 continue;
             }
-            files.push((rel.clone(), path.clone()));
+            if es_manifiesto && !es_wanted {
+                manifests.push(rel.clone());
+            } else {
+                files.push((rel.clone(), path.clone()));
+            }
             rows.push((rel.clone(), false, fields(&meta)));
             if meta.file_type().is_symlink() {
                 match std::fs::metadata(&path) {
@@ -192,6 +207,7 @@ pub(crate) fn walk(
                 excludes,
                 seq,
                 files,
+                manifests,
                 rows,
                 complete,
                 omitted_outside_links,
@@ -201,6 +217,7 @@ pub(crate) fn walk(
 
     let mut seq = Vec::new();
     let mut files = Vec::new();
+    let mut manifests: Vec<String> = Vec::new();
     let mut rows = Vec::new();
     let mut complete = true;
     let mut omitted_outside_links = 0usize;
@@ -220,6 +237,7 @@ pub(crate) fn walk(
         &mut excludes,
         &mut seq,
         &mut files,
+        &mut manifests,
         &mut rows,
         &mut complete,
         &mut omitted_outside_links,
@@ -251,6 +269,7 @@ pub(crate) fn walk(
         files,
         walk_order,
         stamp,
+        manifests,
     }
 }
 
@@ -432,6 +451,11 @@ pub(crate) struct FastMeta {
     /// `None` cuando ningún comando de la corrida que la escribió lo pidió:
     /// el próximo que lo necesite lo calcula y completa la instantánea.
     pub generated: Option<BTreeSet<String>>,
+    /// Hashes de contenido de los `package.json` del árbol (rel → sha256),
+    /// con los que se calculó `facts_hash` (T-RUST-19FA): el grafo TS los
+    /// lee para decidir paquetes externos, así que un cambio ahí invalida
+    /// la instantánea y la clave derivada. Vacío en instantáneas viejas.
+    pub manifests: BTreeMap<String, String>,
 }
 
 fn put_text(out: &mut Vec<u8>, s: &str) {
@@ -478,6 +502,11 @@ impl FastMeta {
                 }
             }
             None => out.push(0),
+        }
+        out.extend_from_slice(&(self.manifests.len() as u32).to_le_bytes());
+        for (rel, hash) in &self.manifests {
+            put_text(&mut out, rel);
+            put_text(&mut out, hash);
         }
         out
     }
@@ -538,6 +567,20 @@ impl FastMeta {
             }
             _ => return None,
         };
+        // Instantáneas viejas terminan tras `generated`: sin manifiestos.
+        let mut manifests: BTreeMap<String, String> = BTreeMap::new();
+        if pos != bytes.len() {
+            let n = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?);
+            pos += 4;
+            if n > FAST_META_MAX_FILES {
+                return None;
+            }
+            for _ in 0..n {
+                let rel = take_text(bytes, &mut pos)?;
+                let hash = take_text(bytes, &mut pos)?;
+                manifests.insert(rel, hash);
+            }
+        }
         if pos != bytes.len() {
             return None;
         }
@@ -555,6 +598,7 @@ impl FastMeta {
             attrs,
             files,
             generated,
+            manifests,
         })
     }
 }
@@ -662,6 +706,7 @@ mod tests {
             }),
             files,
             generated: Some(BTreeSet::from(["src/a.rs".to_owned()])),
+            manifests: BTreeMap::from([("package.json".to_owned(), "m".repeat(64))]),
         };
         let bytes = meta.encode();
         assert_eq!(FastMeta::decode(&bytes), Some(meta.clone()));

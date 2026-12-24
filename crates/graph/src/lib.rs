@@ -1948,13 +1948,30 @@ fn resolve(
         // letras sueltas (regla 2). Todo vive en `filtrar_ts`; fuera de
         // TypeScript el `None` deja el pase intacto.
         let solo_ts = cfg.language == "typescript";
-        let filtro = |importado: bool, lexico: bool| TsFiltro {
+        let filtro = |importado: bool, lexico: bool, externo: bool| TsFiltro {
             es_modulo: facts.is_module,
             importado,
             lexico,
+            externo,
+        };
+        // T-RUST-19FA: un sitio marcado (`TS_SPEC_PATH_PREFIX` + spec)
+        // no resuelve por módulo: entra por la rama de `path` vacío de
+        // abajo, con `spec_marcado` para el filtro de externo.
+        let (path, spec_marcado): (&str, Option<&str>) = if solo_ts {
+            match path.strip_prefix(mcview_facts::TS_SPEC_PATH_PREFIX) {
+                Some(spec) => ("", Some(spec)),
+                None => (path, None),
+            }
+        } else {
+            (path, None)
         };
         if solo_ts && !path.is_empty() {
             if !(path.starts_with("./") || path.starts_with("../")) {
+                // T-RUST-19FA: si el especificador no resolvió a un
+                // archivo (el alias de tsconfig/`imports` gana cuando
+                // resuelve) y es con certeza un paquete externo, el
+                // pase por nombre no debe atribuirlo a homónimos.
+                let mut externo = es_modulo_node(path);
                 if let Some(ts) = ts_ctx.as_deref_mut() {
                     if refer_ts_estatico(
                         g, idx, out, rel, name, *line, *fuerza, *lexico, path, alias, ts,
@@ -1962,6 +1979,7 @@ fn resolve(
                     ) {
                         continue;
                     }
+                    externo = ts.es_externo_cierto(rel, path);
                 }
                 refer(
                     g,
@@ -1977,7 +1995,7 @@ fn resolve(
                     rs_ctx,
                     &rs_uses,
                     rs_glob,
-                    Some(&filtro(true, *lexico)),
+                    Some(&filtro(true, *lexico, externo)),
                     *es_macro_sitio,
                     origin,
                     sintetica.clone(),
@@ -2018,6 +2036,18 @@ fn resolve(
                 ) {
                     continue;
                 }
+                // T-RUST-19FA: el enlace no resolvió a un archivo; si el
+                // especificador (el del enlace o el marcado del sitio)
+                // es con certeza externo, fuera homónimos de otros
+                // archivos.
+                let mut externo = match spec_marcado {
+                    Some(m) => es_modulo_node(m),
+                    None => es_modulo_node(spec),
+                };
+                if let Some(ts) = ts_ctx.as_deref_mut() {
+                    externo = ts.es_externo_cierto(rel, spec)
+                        || spec_marcado.is_some_and(|m| ts.es_externo_cierto(rel, m));
+                }
                 refer(
                     g,
                     idx,
@@ -2032,7 +2062,7 @@ fn resolve(
                     rs_ctx,
                     &rs_uses,
                     rs_glob,
-                    Some(&filtro(true, *lexico)),
+                    Some(&filtro(true, *lexico, externo)),
                     *es_macro_sitio,
                     origin,
                     sintetica.clone(),
@@ -2041,6 +2071,18 @@ fn resolve(
                 );
                 continue;
             }
+            // T-RUST-19FA: sitio marcado sin enlace (namespace, require,
+            // reexportación): externo cierto solo con su especificador.
+            let externo = match spec_marcado {
+                Some(m) => {
+                    if let Some(ts) = ts_ctx.as_deref_mut() {
+                        ts.es_externo_cierto(rel, m)
+                    } else {
+                        es_modulo_node(m)
+                    }
+                }
+                None => false,
+            };
             refer(
                 g,
                 idx,
@@ -2055,7 +2097,7 @@ fn resolve(
                 rs_ctx,
                 &rs_uses,
                 rs_glob,
-                Some(&filtro(false, *lexico)),
+                Some(&filtro(false, *lexico, externo)),
                 *es_macro_sitio,
                 origin,
                 sintetica.clone(),
@@ -3846,6 +3888,18 @@ struct TsCtx {
     /// dir → especificador → archivo resuelto (T-OPT-03): el mismo import
     /// repetido en miles de archivos se resuelve una vez.
     resoluciones: BTreeMap<String, BTreeMap<String, Option<String>>>,
+    /// T-RUST-19FA: memo por `package.json` (rel a root) de los nombres
+    /// de dependencia declarados con versión no local (sin
+    /// `workspace:`/`file:`/`link:`/`portal:`) en alguno de los cuatro
+    /// campos de dependencias. `None`: manifiesto ausente, ilegible o
+    /// inválido (como hoy: sin certeza, sin fallar).
+    declaradas: BTreeMap<String, Option<BTreeSet<String>>>,
+    /// T-RUST-19FA: nombres de todos los `package.json` del proyecto
+    /// (escaneo del disco bajo `root` la primera vez que hace falta):
+    /// un paquete con nombre propio nunca es externo.
+    nombres_paquetes: Option<BTreeSet<String>>,
+    /// T-RUST-19FA: memo (dir del llamante, paquete) → externo cierto.
+    externos: BTreeMap<(String, String), bool>,
 }
 
 /// T-RUST-19AP: los `imports` (`#…`) de un `package.json` ya parseados —
@@ -3924,6 +3978,92 @@ fn padre_de(dir: &str) -> &str {
     dir.rfind('/').map(|i| &dir[..i]).unwrap_or("")
 }
 
+/// T-RUST-19FA: el nombre de paquete de un especificador pelado:
+/// `lodash/fp` → `lodash`, `@scope/pkg/sub` → `@scope/pkg`. Relativos
+/// (`./`, `../`, `.`), absolutos (`/`), de `imports` (`#…`) y los de
+/// scope vacío (`@/lib/x`, alias de tsconfig) no nombran un paquete:
+/// `None`, y con ello ninguna certeza de externo.
+fn paquete_de_spec(spec: &str) -> Option<String> {
+    if spec.is_empty()
+        || spec.starts_with('.')
+        || spec.starts_with('/')
+        || spec.starts_with('#')
+    {
+        return None;
+    }
+    if let Some(resto) = spec.strip_prefix('@') {
+        let (scope, pkg) = resto.split_once('/')?;
+        let pkg = pkg.split('/').next()?;
+        if scope.is_empty() || pkg.is_empty() {
+            return None;
+        }
+        return Some(format!("@{scope}/{pkg}"));
+    }
+    let primero = spec.split('/').next()?;
+    if primero.is_empty() {
+        None
+    } else {
+        Some(primero.to_owned())
+    }
+}
+
+/// T-RUST-19FA: `true` cuando el especificador nombra un módulo builtin
+/// de Node, con prefijo (`node:fs`, `node:fs/promises`) o pelado (`fs`,
+/// `fs/promises`, `path`…): certeza de externo sin mirar manifiestos.
+fn es_modulo_node(spec: &str) -> bool {
+    if let Some(resto) = spec.strip_prefix("node:") {
+        return !resto.is_empty();
+    }
+    match paquete_de_spec(spec) {
+        Some(p) => matches!(
+            p.as_str(),
+            "assert"
+                | "async_hooks"
+                | "buffer"
+                | "child_process"
+                | "cluster"
+                | "console"
+                | "constants"
+                | "crypto"
+                | "dgram"
+                | "diagnostics_channel"
+                | "dns"
+                | "domain"
+                | "events"
+                | "fs"
+                | "http"
+                | "http2"
+                | "https"
+                | "inspector"
+                | "module"
+                | "net"
+                | "os"
+                | "path"
+                | "perf_hooks"
+                | "process"
+                | "punycode"
+                | "querystring"
+                | "readline"
+                | "repl"
+                | "stream"
+                | "string_decoder"
+                | "sys"
+                | "timers"
+                | "tls"
+                | "trace_events"
+                | "tty"
+                | "url"
+                | "util"
+                | "v8"
+                | "vm"
+                | "wasi"
+                | "worker_threads"
+                | "zlib"
+        ),
+        None => false,
+    }
+}
+
 impl TsCtx {
     fn nuevo(root: &std::path::Path) -> Self {
         TsCtx {
@@ -3934,6 +4074,9 @@ impl TsCtx {
             importaciones: BTreeMap::new(),
             efectivas: BTreeMap::new(),
             resoluciones: BTreeMap::new(),
+            declaradas: BTreeMap::new(),
+            nombres_paquetes: None,
+            externos: BTreeMap::new(),
         }
     }
 
@@ -4010,6 +4153,154 @@ impl TsCtx {
         self.importaciones
             .insert(pkg_rel.to_owned(), parsed.clone());
         parsed
+    }
+
+    /// T-RUST-19FA: los nombres que el `package.json` dado declara en
+    /// `dependencies`/`devDependencies`/`peerDependencies`/
+    /// `optionalDependencies` con una versión que no es local
+    /// (`workspace:`/`file:`/`link:`/`portal:`), memoizado por manifiesto
+    /// como los `imports` de 19AP. Ausente, ilegible o inválido: `None`
+    /// (sin certeza, como hoy).
+    fn dependencias_declaradas(&mut self, pkg_rel: &str) -> Option<BTreeSet<String>> {
+        if let Some(hit) = self.declaradas.get(pkg_rel) {
+            return hit.clone();
+        }
+        let parsed: Option<BTreeSet<String>> = std::fs::read_to_string(self.root.join(pkg_rel))
+            .ok()
+            .and_then(|txt| serde_json::from_str::<serde_json::Value>(&txt).ok())
+            .map(|v| {
+                let mut nombres = BTreeSet::new();
+                for campo in [
+                    "dependencies",
+                    "devDependencies",
+                    "peerDependencies",
+                    "optionalDependencies",
+                ] {
+                    if let Some(obj) = v.get(campo).and_then(|d| d.as_object()) {
+                        for (nombre, version) in obj {
+                            if let Some(ver) = version.as_str().map(str::trim) {
+                                if !ver.is_empty()
+                                    && !["workspace:", "file:", "link:", "portal:"]
+                                        .iter()
+                                        .any(|p| ver.starts_with(p))
+                                {
+                                    nombres.insert(nombre.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+                nombres
+            });
+        self.declaradas.insert(pkg_rel.to_owned(), parsed.clone());
+        parsed
+    }
+
+    /// T-RUST-19FA: los `name` de todos los `package.json` bajo `root`
+    /// (disco, una sola vez por construcción; fuera `node_modules`,
+    /// `target` y carpetas ocultas). Sale del disco —no de los hechos
+    /// de esta construcción— para que el grafo por partes dé lo mismo
+    /// que el completo.
+    fn nombres_de_paquetes(&mut self) -> BTreeSet<String> {
+        if let Some(nombres) = &self.nombres_paquetes {
+            return nombres.clone();
+        }
+        let mut nombres: BTreeSet<String> = BTreeSet::new();
+        let mut pila: Vec<std::path::PathBuf> = vec![self.root.clone()];
+        while let Some(dir) = pila.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let nombre = entry.file_name().to_string_lossy().into_owned();
+                if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                    if nombre == "node_modules" || nombre == "target" || nombre.starts_with('.')
+                    {
+                        continue;
+                    }
+                    pila.push(entry.path());
+                } else if nombre == "package.json" {
+                    if let Ok(txt) = std::fs::read_to_string(entry.path()) {
+                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
+                            if let Some(n) = v.get("name").and_then(|n| n.as_str()) {
+                                nombres.insert(n.to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.nombres_paquetes = Some(nombres.clone());
+        nombres
+    }
+
+    /// T-RUST-19FA: `true` cuando algún patrón `paths` del tsconfig
+    /// aplicable cubre el especificador: es un alias (resuelto o no por
+    /// falta de archivo), nunca un paquete externo con certeza.
+    fn alias_cubre_spec(&mut self, llamante: &str, spec: &str) -> bool {
+        let Some(ef) = self.efectiva(llamante) else {
+            return false;
+        };
+        ef.patrones.iter().any(|(pre, suf, estrella, _)| {
+            if *estrella {
+                spec.len() >= pre.len() + suf.len()
+                    && spec.starts_with(pre.as_str())
+                    && spec.ends_with(suf.as_str())
+            } else {
+                spec == pre
+            }
+        })
+    }
+
+    /// T-RUST-19FA: `true` cuando `spec`, tal como lo escribe
+    /// `llamante`, es con certeza un paquete externo: un builtin de
+    /// Node, o un paquete que el `package.json` más cercano al archivo
+    /// (o un ancestro dentro del proyecto) declara con versión no local
+    /// y que ningún `package.json` del proyecto tiene por `name`. Todo
+    /// lo demás devuelve `false` y el llamante queda como hoy. El
+    /// resultado se memoiza por (dir del llamante, paquete) durante la
+    /// construcción; entre construcciones se relee el disco, igual que
+    /// los `imports` de 19AP.
+    fn es_externo_cierto(&mut self, llamante: &str, spec: &str) -> bool {
+        if es_modulo_node(spec) {
+            return !self.alias_cubre_spec(llamante, spec);
+        }
+        let Some(paquete) = paquete_de_spec(spec) else {
+            return false;
+        };
+        let dir = dir_de(llamante).to_owned();
+        let clave = (dir.clone(), paquete.clone());
+        if let Some(hit) = self.externos.get(&clave) {
+            return *hit;
+        }
+        let resultado = if self.alias_cubre_spec(llamante, spec) {
+            false
+        } else {
+            // Cualquiera de los ancestros dentro del proyecto (el más
+            // cercano al archivo incluido) puede declarar el paquete.
+            let mut declarado = false;
+            let mut d: &str = &dir;
+            loop {
+                let pj = if d.is_empty() {
+                    "package.json".to_owned()
+                } else {
+                    format!("{d}/package.json")
+                };
+                if let Some(deps) = self.dependencias_declaradas(&pj) {
+                    if deps.contains(&paquete) {
+                        declarado = true;
+                        break;
+                    }
+                }
+                if d.is_empty() {
+                    break;
+                }
+                d = padre_de(d);
+            }
+            declarado && !self.nombres_de_paquetes().contains(&paquete)
+        };
+        self.externos.insert(clave, resultado);
+        resultado
     }
 
     /// T-RUST-19AP: resuelve un especificador `#…` contra los `imports` del
@@ -4990,6 +5281,11 @@ struct TsFiltro {
     es_modulo: bool,
     importado: bool,
     lexico: bool,
+    /// T-RUST-19FA: el nombre viene de un paquete externo con certeza
+    /// (`TsCtx::es_externo_cierto`): solo sobreviven los destinos del
+    /// mismo archivo (una función local homónima sigue recibiendo sus
+    /// usos); ningún símbolo de otro archivo recibe el sitio.
+    externo: bool,
 }
 
 /// T-RUST-19C: el pase global por nombre de la fila TypeScript (reglas 0
@@ -5016,6 +5312,18 @@ fn filtrar_ts(
 ) -> Vec<SymId> {
     let rel_id = idx.file_sym(rel);
     let mut mismos: Vec<SymId> = Vec::new();
+    // T-RUST-19FA: paquete externo con certeza — el sitio no llega a
+    // ningún símbolo de otro archivo, ni firme ni ambiguo; los del
+    // propio archivo quedan como hoy.
+    if f.externo {
+        mismos.extend(
+            targets
+                .iter()
+                .copied()
+                .filter(|&t| idx.file_of(t) == rel_id),
+        );
+        return mismos;
+    }
     if f.importado {
         let mut fuera: Vec<SymId> = Vec::new();
         for &t in targets {

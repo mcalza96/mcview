@@ -212,6 +212,10 @@ pub struct Index {
     /// so [`Index::facts`] can deserialize exactly what it is asked for.
     pending: Option<PendingFacts>,
     file_hashes: BTreeMap<String, String>,
+    /// Content hashes of the tree's `package.json` files (T-RUST-19FA):
+    /// mixed into [`Index::facts_hash`] because the TS graph reads them;
+    /// an edit there must not serve a stale derived graph.
+    manifests: BTreeMap<String, String>,
     disk: DiskCache,
     derived: Option<Derived>,
     /// (facts hash at read time, observations) — runtime files are
@@ -374,7 +378,8 @@ impl Index {
                 let coherent = meta.code == fast_code_stamp()
                     && meta.config == config_fingerprint
                     && walk.stamp.as_deref() == Some(meta.tree.as_str())
-                    && meta.facts_hash == Index::facts_hash_of(&config_fingerprint, &file_hashes)
+                    && meta.facts_hash
+                        == Index::facts_hash_of(&config_fingerprint, &file_hashes, &meta.manifests)
                     && meta.attrs == attrs;
                 if coherent {
                     let pack = disk.snapshot();
@@ -397,6 +402,7 @@ impl Index {
                                     .collect(),
                             }),
                             file_hashes,
+                            manifests: meta.manifests.clone(),
                             disk,
                             derived: None,
                             runtime: None,
@@ -425,6 +431,17 @@ impl Index {
             }
             fs.insert(rel, c.facts);
         }
+        // T-RUST-19FA: content hashes of the tree's `package.json`
+        // files, mixed into the facts hash below: the TS graph reads
+        // them, so an edit must move the derived key instead of serving
+        // a stale graph. (The tree stamp above already covers them for
+        // the fast path.)
+        let mut manifests: BTreeMap<String, String> = BTreeMap::new();
+        for rel in &walk.manifests {
+            if let Ok(bytes) = std::fs::read(cfg.root.join(rel)) {
+                manifests.insert(rel.clone(), collect::sha256_hex(&bytes));
+            }
+        }
         // Leave the snapshot for the next process (never when the cache is
         // off: the oracle must not read or write it, and an incomplete walk
         // has no stamp to trust).
@@ -436,10 +453,11 @@ impl Index {
                         code: fast_code_stamp(),
                         config: config_fingerprint.clone(),
                         tree: tree.clone(),
-                        facts_hash: Index::facts_hash_of(&config_fingerprint, &hs),
+                        facts_hash: Index::facts_hash_of(&config_fingerprint, &hs, &manifests),
                         attrs,
                         files: meta_files,
                         generated: None,
+                        manifests: manifests.clone(),
                     },
                 );
             }
@@ -452,6 +470,7 @@ impl Index {
             facts: OnceLock::from(fs),
             pending: None,
             file_hashes: hs,
+            manifests,
             disk,
             derived: None,
             runtime: None,
@@ -724,15 +743,18 @@ impl Index {
     /// derivations (graph, PageRank, duplicates over the same config)
     /// are equal — that is what both cache layers key on.
     pub fn facts_hash(&self) -> String {
-        Self::facts_hash_of(&self.config_fingerprint, &self.file_hashes)
+        Self::facts_hash_of(&self.config_fingerprint, &self.file_hashes, &self.manifests)
     }
 
     /// [`facts_hash`](Self::facts_hash) over explicit inputs: the
     /// fast-path snapshot stores it and checks it against its own file
-    /// hashes before serving them.
+    /// hashes before serving them. `manifests` (package.json content
+    /// hashes, T-RUST-19FA) mixes after the file hashes; empty mixes
+    /// nothing, so pre-19FA snapshots hash as before.
     fn facts_hash_of(
         config_fingerprint: &str,
         file_hashes: &BTreeMap<String, String>,
+        manifests: &BTreeMap<String, String>,
     ) -> String {
         use sha2::{Digest, Sha256};
         let mut h = Sha256::new();
@@ -746,6 +768,12 @@ impl Index {
             h.update(rel.as_bytes());
             h.update(b"\0");
             h.update(fh.as_bytes());
+            h.update(b"\n");
+        }
+        for (rel, mh) in manifests {
+            h.update(rel.as_bytes());
+            h.update(b"\0");
+            h.update(mh.as_bytes());
             h.update(b"\n");
         }
         h.finalize().iter().map(|b| format!("{b:02x}")).collect()

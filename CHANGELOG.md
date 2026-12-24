@@ -26,6 +26,23 @@ When you upgrade:
   the measured root do not resolve into it, and no file outside the
   root enters the graph. With no `mcview.toml` (implicit root) nothing
   is searched above the root.
+- TypeScript and Python (since 0.7.0): one function with overload
+  signatures (`export function f(...): ...;` in TypeScript, `@overload`
+  in Python — bare, dotted or imported under another name) is a single
+  symbol, at the implementation's line; with signatures only (`.d.ts`,
+  `declare`, `.pyi` stubs, ambient blocks) it is one symbol at the first
+  signature. Same-named functions in other scopes, classes or Python
+  `if`/`else` branches are not overloads and stay separate.
+- TypeScript and JavaScript (since 0.7.0): a module-level `const` whose
+  value is a call to a plain name whose first argument is a function
+  written inline is a function, whatever the wrapper is
+  called; the fixed wrapper list keeps covering dotted callees and
+  identifier arguments. A method call on a value (`lista.map(fn)`) and
+  a function that comes after another argument (`relations(table, fn)`)
+  or nested inside an argument object do not count.
+- TypeScript and JavaScript (since 0.7.0): `import { b }` from a file
+  with `export { a as b }` is a firm use of `a` — also for
+  `export { a as default }` and through files that re-export `b`.
 - `--init` no longer narrows `project.root` to `src/`/`app/`/`lib/`/`source`
   when measured code lives outside it (since 0.7.0): it took a folder holding
   at least half the files, and the rest was never measured. Now the folder
@@ -122,6 +139,20 @@ When you upgrade:
 
 ### Fixed
 
+- `value.name` no longer counts as a firm use of a same-named free
+  function of the project (since 0.7.0) in Python, TypeScript/JavaScript
+  and Go: a member of something that certainly comes from an external
+  package (a direct or namespace import, a Go package outside the
+  module, a Python absolute import with no matching project module, a
+  name that can only come from a barrel's `export *` to an external
+  package) is not a use of any project symbol at all, and a member
+  access on a value of unknown origin stays ambiguous instead of firm
+  when the only destination would be a module-level function. Methods
+  and known receivers (a project's own module, a class, a local
+  constant table, `require("./x").f()`, `import("./x").then((m) => m.f())`)
+  keep their firm resolution. In TypeScript, an object-literal key
+  (`{ ok: true }`) is no longer a use either; the shorthand (`{ ok }`)
+  still is.
 - TypeScript and JavaScript (since 0.7.0): `tsconfig.json`/`jsconfig.json`
   are now read as TypeScript reads them: `//` and `/* */` comments,
   trailing commas and a leading BOM no longer discard every `paths`

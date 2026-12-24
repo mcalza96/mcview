@@ -40,6 +40,8 @@ struct Props {
     /// T-RUST-19BE rework: el símbolo es un tipo (`kind == "type"`); un
     /// constructor de tupla `Tipo(x)` no es una llamada en Rust.
     es_tipo: bool,
+    /// T-RUST-19FG: el símbolo es una función (`kind == "function"`).
+    es_funcion: bool,
 }
 
 #[derive(Debug)]
@@ -159,6 +161,7 @@ impl ResolveIndex {
                 macro_conocido: s.kind == "macro" || g.fuente_legible.contains(sid),
                 privado: g.privados.contains(sid),
                 es_tipo: s.kind == "type",
+                es_funcion: s.kind == "function",
             };
         }
         let by_file = g
@@ -309,6 +312,15 @@ impl ResolveIndex {
     /// T-RUST-19BE rework: el símbolo es un tipo (`kind == "type"`).
     pub(crate) fn es_tipo(&self, id: SymId) -> bool {
         self.props[id as usize].es_tipo
+    }
+
+    /// T-RUST-19FG: función libre de módulo — función de nivel superior
+    /// sin dueño (no un método). Una función así no se alcanza por un
+    /// valor cualquiera (`valor.nombre` con origen desconocido): ese
+    /// acceso no es evidencia firme de ella.
+    pub(crate) fn es_funcion_libre(&self, id: SymId) -> bool {
+        let p = &self.props[id as usize];
+        p.es_funcion && p.top_level && !self.dueno.contains_key(&id)
     }
 
     /// `true` cuando `(arch, name)` es exportado del archivo, con el

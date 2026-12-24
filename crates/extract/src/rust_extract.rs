@@ -5867,6 +5867,8 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         // T-RUST-18T retorno: solo TS registra named-exports (los hechos de
         // Python/Rust no llevan señal de export nombrado).
         named_exports: Vec::new(),
+        // T-RUST-19FF: solo la fila TypeScript registra alias de export.
+        export_aliases: BTreeMap::new(),
         strings,
         // T-RUST-19C: solo la fila TypeScript distingue módulos, enlaces
         // de import y ambientes.

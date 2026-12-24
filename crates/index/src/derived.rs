@@ -278,6 +278,11 @@ pub(crate) fn read_runtime(
     let mut rows: BTreeMap<String, BTreeMap<String, (i64, i64)>> = BTreeMap::new();
     for dir in [".mcview", ".salud"] {
         let dir_path = root.join(dir);
+        // T-SEG-04: el estado bajo `.mcview/` alcanzado por un enlace no
+        // sirve ni para leer (`state_path_ok` no mira `.salud/`).
+        if !mcview_facts::state_path_ok(&dir_path) {
+            continue;
+        }
         let entries = match std::fs::read_dir(&dir_path) {
             Ok(e) => e,
             Err(_) => continue,
@@ -290,6 +295,9 @@ pub(crate) fn read_runtime(
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
             if !fname.contains("liveness") || !fname.ends_with(".jsonl") {
+                continue;
+            }
+            if !mcview_facts::state_path_ok(&path) {
                 continue;
             }
             let text = match std::fs::read_to_string(&path) {
@@ -1227,6 +1235,9 @@ fn decode_exists_memo(bytes: &[u8], rel: &str) -> Option<ExistsMemo> {
 }
 
 fn read_exists_memo(path: &Path, rel: &str) -> Option<ExistsMemo> {
+    if !mcview_facts::state_path_ok(path) {
+        return None;
+    }
     decode_exists_memo(&std::fs::read(path).ok()?, rel)
 }
 
@@ -1250,12 +1261,18 @@ fn write_exists_memo(
     if mcview_facts::create_state_dir(dir).is_err() {
         return;
     }
+    if !mcview_facts::state_path_ok(path) {
+        return;
+    }
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let tmp = dir.join(format!(
         ".tmp-{}-{}",
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
+    if !mcview_facts::state_path_ok(&tmp) {
+        return;
+    }
     if std::fs::write(&tmp, bytes).is_err() {
         let _ = std::fs::remove_file(&tmp);
         return;
@@ -1304,11 +1321,17 @@ fn memo_rel(bytes: &[u8]) -> Option<String> {
 /// proyecto ni el del candidato.
 pub(crate) fn exists_memo_gc(root: &Path) -> usize {
     let dir = root.join(".mcview").join("exists");
+    if !mcview_facts::state_path_ok(&dir) {
+        return 0;
+    }
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return 0;
     };
     let mut removed = 0;
     for entry in entries.flatten() {
+        if entry.file_type().is_ok_and(|t| t.is_symlink()) {
+            continue;
+        }
         let path = entry.path();
         if path.extension().is_none_or(|e| e != "ent") {
             continue;

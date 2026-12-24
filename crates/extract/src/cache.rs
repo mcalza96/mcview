@@ -514,6 +514,9 @@ fn decode_frame(bytes: &[u8]) -> Option<BTreeMap<String, Value>> {
 /// mtime+len means the bytes we read are still the bytes on disk — and a
 /// match lets `flush` skip the re-read + re-parse of the whole pack.
 fn stat_sig(path: &Path) -> Option<(u128, u64)> {
+    if !mcview_facts::state_path_ok(path) {
+        return None;
+    }
     let m = std::fs::metadata(path).ok()?;
     let ns = m
         .modified()
@@ -664,7 +667,11 @@ impl DiskCache {
     /// with no pack of its own. Read-only: the worktree never writes,
     /// locks or deletes anything there.
     fn seed_pack(&self) -> Option<&Path> {
-        if !self.use_seed || cache_disabled() || self.pack_path().is_file() {
+        if !self.use_seed
+            || cache_disabled()
+            || !mcview_facts::state_path_ok(&self.pack_path())
+            || self.pack_path().is_file()
+        {
             return None;
         }
         self.seed.get_or_init(|| self.find_seed_pack()).as_deref()
@@ -677,7 +684,7 @@ impl DiskCache {
         let root = mcview_facts::worktree::canon(root)?;
         let rel = root.strip_prefix(&top).ok()?;
         let pack = cache_dir(&main_top.join(rel)).join(PACK_NAME);
-        pack.is_file().then_some(pack)
+        (mcview_facts::state_path_ok(&pack) && pack.is_file()).then_some(pack)
     }
 
     /// Load the pack once (under the caller's lock). Garbage bytes, a
@@ -719,6 +726,9 @@ impl DiskCache {
     /// instance holding a stale snapshot. Unreadable or not a frame
     /// ([`encode_frame`]): empty, like any miss.
     fn read_pack_filtered(pack: &Path) -> BTreeMap<String, Value> {
+        if !mcview_facts::state_path_ok(pack) {
+            return BTreeMap::new();
+        }
         std::fs::read(pack)
             .ok()
             .and_then(|bytes| decode_frame(&bytes))
@@ -1002,7 +1012,13 @@ impl DiskCache {
         if mcview_facts::create_state_dir(&self.dir).is_err() {
             return;
         }
+        if !mcview_facts::state_path_ok(&self.pack_path()) {
+            return;
+        }
         let tmp = self.dir.join(format!(".tmp-pack-{}", std::process::id()));
+        if !mcview_facts::state_path_ok(&tmp) {
+            return;
+        }
         if std::fs::write(&tmp, &raw).is_ok() {
             let _ = std::fs::rename(&tmp, self.pack_path());
         } else {
@@ -1068,11 +1084,17 @@ impl DiskCache {
     /// Delete temp leftovers of a killed run. A concurrent writer's file
     /// deleted here is just a miss there — never wrong facts.
     fn sweep_temp(&self) {
+        if !mcview_facts::state_path_ok(&self.dir) {
+            return;
+        }
         let entries = match std::fs::read_dir(&self.dir) {
             Ok(e) => e,
             Err(_) => return,
         };
         for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|t| t.is_symlink()) {
+                continue;
+            }
             if entry.file_name().to_string_lossy().starts_with(".tmp-") {
                 let _ = std::fs::remove_file(entry.path());
             }

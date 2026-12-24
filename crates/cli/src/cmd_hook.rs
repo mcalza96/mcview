@@ -236,7 +236,7 @@ pub(crate) fn respond(event_arg: Option<&str>, raw: &str) -> Option<String> {
             state.prune();
             state.since();
             if let Some(ix) = &index {
-                prune_dir(&orient_cache_dir(&ix.root), |_| true);
+                prune_dir(&orient_cache_dir(&ix.root), es_json_de_orient);
                 refresh_in_background(ix);
             }
             let text = if let Some(ix) = &index {
@@ -307,7 +307,8 @@ impl Index {
 }
 
 fn has_cache(root: &Path) -> bool {
-    root.join(".mcview").join("cache").is_dir()
+    let cache = root.join(".mcview").join("cache");
+    mcview_facts::state_path_ok(&cache) && cache.is_dir()
 }
 
 /// Whether two files hold the same text, line endings aside: with
@@ -971,8 +972,9 @@ fn cached_orient(index: &Index, rel: &str, budget: Duration) -> Option<Value> {
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .unwrap_or(DEFAULT_CACHE_GRACE_SECS);
-    if let Some(stored) = std::fs::read(&file)
-        .ok()
+    if let Some(stored) = mcview_facts::state_path_ok(&file)
+        .then(|| std::fs::read(&file).ok())
+        .flatten()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
     {
         let same_file = stored["rel"].as_str() == Some(rel);
@@ -993,10 +995,13 @@ fn cached_orient(index: &Index, rel: &str, budget: Duration) -> Option<Value> {
     )?;
     // The view may have refreshed the index: the state is read again.
     let entry = json!({"rel": rel, "state": index_state(index), "at": now, "view": view});
-    let _ = mcview_facts::create_state_dir(&dir);
-    let tmp = dir.join(format!(".tmp-{}-{:016x}", std::process::id(), key_hash(rel)));
-    if std::fs::write(&tmp, entry.to_string()).is_ok() {
-        let _ = std::fs::rename(&tmp, &file);
+    if mcview_facts::create_state_dir(&dir).is_ok() && mcview_facts::state_path_ok(&file) {
+        let tmp = dir.join(format!(".tmp-{}-{:016x}", std::process::id(), key_hash(rel)));
+        if mcview_facts::state_path_ok(&tmp)
+            && std::fs::write(&tmp, entry.to_string()).is_ok()
+        {
+            let _ = std::fs::rename(&tmp, &file);
+        }
     }
     Some(view)
 }
@@ -1035,11 +1040,16 @@ fn index_state(index: &Index) -> String {
             })
             .unwrap_or_default()
     };
+    let pack = index.root.join(".mcview").join("cache").join(PACK_NAME);
     format!(
         "{}|{}|{}",
         env!("CARGO_PKG_VERSION"),
         stamp(&index.cfg),
-        stamp(&index.root.join(".mcview").join("cache").join(PACK_NAME))
+        if mcview_facts::state_path_ok(&pack) {
+            stamp(&pack)
+        } else {
+            String::new()
+        }
     )
 }
 
@@ -1049,14 +1059,18 @@ fn index_state(index: &Index) -> String {
 fn refresh_in_background(index: &Index) {
     let dir = index.root.join(".mcview").join("hooks");
     let stamp = dir.join("refresh.stamp");
-    let recent = std::fs::read_to_string(&stamp)
-        .ok()
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .is_some_and(|at| now_secs().saturating_sub(at) < REFRESH_EVERY_SECS);
+    let recent = mcview_facts::state_path_ok(&stamp)
+        && std::fs::read_to_string(&stamp)
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .is_some_and(|at| now_secs().saturating_sub(at) < REFRESH_EVERY_SECS);
     if recent {
         return;
     }
-    let _ = mcview_facts::create_state_dir(&dir);
+    // Sin estado válido no hay marca ni reindex en segundo plano.
+    if mcview_facts::create_state_dir(&dir).is_err() || !mcview_facts::state_path_ok(&stamp) {
+        return;
+    }
     let _ = std::fs::write(&stamp, now_secs().to_string());
     let Ok(exe) = std::env::current_exe() else {
         return;
@@ -1070,14 +1084,33 @@ fn refresh_in_background(index: &Index) {
         .spawn();
 }
 
+/// Whether `p` is one of the orientation files mcview writes itself:
+/// `<16 hex>.json` (T-SEG-04: the prune never takes all of `hooks/orient`).
+fn es_json_de_orient(p: &Path) -> bool {
+    let Some(nombre) = p.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+        return false;
+    };
+    let Some(stem) = nombre.strip_suffix(".json") else {
+        return false;
+    };
+    stem.len() == 16 && stem.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// Removes the files of `dir` that are older than [`STALE_SECS`] and that
-/// `wanted` accepts.
+/// `wanted` accepts. A `dir` reached through a link inside `.mcview/`
+/// (or an entry that is itself a link) is left alone (T-SEG-04).
 fn prune_dir(dir: &Path, wanted: impl Fn(&Path) -> bool) {
+    if !mcview_facts::state_path_ok(dir) {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     let now = std::time::SystemTime::now();
     for e in entries.flatten() {
+        if e.file_type().is_ok_and(|t| t.is_symlink()) {
+            continue;
+        }
         let old = e
             .metadata()
             .and_then(|m| m.modified())
@@ -1581,12 +1614,15 @@ impl State {
     /// Whether this session has not shown an orientation yet: the caveat
     /// rides on the first one only (the session guide already carries it).
     fn first_orientation(&self) -> bool {
-        !self.caveat_file.exists()
+        !mcview_facts::state_path_ok(&self.caveat_file) || !self.caveat_file.exists()
     }
 
     fn orientation_shown(&self) {
-        let _ = mcview_facts::create_state_dir(&self.dir);
-        let _ = std::fs::write(&self.caveat_file, "");
+        if mcview_facts::create_state_dir(&self.dir).is_ok()
+            && mcview_facts::state_path_ok(&self.caveat_file)
+        {
+            let _ = std::fs::write(&self.caveat_file, "");
+        }
     }
 
     fn seen(&self, rel: &str) -> bool {
@@ -1611,13 +1647,17 @@ impl State {
     /// written in that same second counts as after it). Written once; a
     /// compaction keeps it.
     fn since(&self) -> std::time::SystemTime {
-        let secs = std::fs::read_to_string(&self.since_file)
-            .ok()
+        let secs = mcview_facts::state_path_ok(&self.since_file)
+            .then(|| std::fs::read_to_string(&self.since_file).ok())
+            .flatten()
             .and_then(|s| s.trim().parse::<u64>().ok())
             .unwrap_or_else(|| {
                 let now = now_secs();
-                let _ = mcview_facts::create_state_dir(&self.dir);
-                let _ = std::fs::write(&self.since_file, now.to_string());
+                if mcview_facts::create_state_dir(&self.dir).is_ok()
+                    && mcview_facts::state_path_ok(&self.since_file)
+                {
+                    let _ = std::fs::write(&self.since_file, now.to_string());
+                }
                 now
             });
         std::time::UNIX_EPOCH + Duration::from_secs(secs)
@@ -1625,6 +1665,9 @@ impl State {
 
     /// The last `max` files this session was shown, in the order it saw them.
     fn recent(&self, max: usize) -> Vec<String> {
+        if !mcview_facts::state_path_ok(&self.file) {
+            return Vec::new();
+        }
         let Ok(text) = std::fs::read_to_string(&self.file) else {
             return Vec::new();
         };
@@ -1636,7 +1679,9 @@ impl State {
     }
 
     fn reset(&self) {
-        let _ = std::fs::remove_file(&self.file);
+        if mcview_facts::state_path_ok(&self.file) {
+            let _ = std::fs::remove_file(&self.file);
+        }
     }
 
     /// Drops the state of old sessions; `refresh.stamp` lives here too and
@@ -1651,22 +1696,25 @@ impl State {
 
 /// Whether the line `rel` is in a state file.
 fn listed(file: &Path, rel: &str) -> bool {
-    std::fs::read_to_string(file)
-        .map(|s| s.lines().any(|l| l == rel))
-        .unwrap_or(false)
+    mcview_facts::state_path_ok(file)
+        && std::fs::read_to_string(file)
+            .map(|s| s.lines().any(|l| l == rel))
+            .unwrap_or(false)
 }
 
 /// Appends `rel` to a state file, creating it (and its folder) when needed.
 fn append_line(file: &Path, rel: &str) {
-    if let Some(dir) = file.parent() {
-        let _ = mcview_facts::create_state_dir(dir);
-    }
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(file)
-    {
-        let _ = writeln!(f, "{rel}");
+    let creada = file
+        .parent()
+        .is_some_and(|dir| mcview_facts::create_state_dir(dir).is_ok());
+    if creada && mcview_facts::state_path_ok(file) {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(file)
+        {
+            let _ = writeln!(f, "{rel}");
+        }
     }
 }
 

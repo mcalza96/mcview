@@ -1187,6 +1187,9 @@ pub fn serve() -> i32 {
             Ok(_) => {}
             Err(_) => break,
         }
+        // T-SEG-04: el aviso de estado sale una vez por proceso, en
+        // stderr (el cliente MCP no lo ve mezclado con el protocolo).
+        crate::cmd_common::warn_state_link();
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -1335,6 +1338,7 @@ pub fn serve() -> i32 {
             }
         }
     }
+    crate::cmd_common::warn_state_link();
     0
 }
 

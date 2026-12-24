@@ -1309,8 +1309,13 @@ impl Index {
                     let from = mcview_extract::cache::cache_dir(&cur.root)
                         .join(mcview_extract::cache::PACK_NAME);
                     let to_dir = mcview_extract::cache::cache_dir(&base.root);
-                    if from.is_file() && mcview_facts::create_state_dir(&to_dir).is_ok() {
-                        let _ = std::fs::copy(&from, to_dir.join(mcview_extract::cache::PACK_NAME));
+                    let dest = to_dir.join(mcview_extract::cache::PACK_NAME);
+                    if from.is_file()
+                        && mcview_facts::state_path_ok(&from)
+                        && mcview_facts::create_state_dir(&to_dir).is_ok()
+                        && mcview_facts::state_path_ok(&dest)
+                    {
+                        let _ = std::fs::copy(&from, &dest);
                     }
                 }
             }
@@ -1338,8 +1343,10 @@ impl Index {
         // instead of checking the whole tree out again.
         let memo = base_snapshot_memo(repo, r, toml_path);
         if let Some(p) = &memo {
-            if let Some(snap) = std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
-                return Ok(snap);
+            if mcview_facts::state_path_ok(p) {
+                if let Some(snap) = std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+                    return Ok(snap);
+                }
             }
         }
         let result = Self::with_ref_index(repo, Some(r), toml_path, |idx| idx.snapshot());
@@ -1703,10 +1710,16 @@ fn save_base_snapshot(path: &Path, snap: &mcview_views::diff::Snapshot) {
     if mcview_facts::create_state_dir(dir).is_err() {
         return;
     }
+    if !mcview_facts::state_path_ok(path) {
+        return;
+    }
     let Ok(bytes) = serde_json::to_vec(snap) else {
         return;
     };
     let tmp = dir.join(format!(".tmp-{}", std::process::id()));
+    if !mcview_facts::state_path_ok(&tmp) {
+        return;
+    }
     if std::fs::write(&tmp, bytes).is_err() || std::fs::rename(&tmp, path).is_err() {
         let _ = std::fs::remove_file(&tmp);
         return;
@@ -1715,6 +1728,7 @@ fn save_base_snapshot(path: &Path, snap: &mcview_views::diff::Snapshot) {
         .into_iter()
         .flatten()
         .flatten()
+        .filter(|e| !e.file_type().is_ok_and(|t| t.is_symlink()))
         .filter(|e| e.path().extension().is_some_and(|x| x == "snap"))
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();

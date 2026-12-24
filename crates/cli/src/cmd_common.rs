@@ -124,6 +124,17 @@ pub(crate) fn estados_validos() -> String {
     ORDEN.join(", ")
 }
 
+/// T-SEG-04: si la regla de estado dejó un enlace sin seguir, la CLI lo
+/// avisa una vez en stderr, en inglés, y sigue sin caché. El `hook`
+/// nunca llama esto dentro de su contexto.
+pub(crate) fn warn_state_link() {
+    if mcview_facts::take_state_link_seen() {
+        eprintln!(
+            "mcview: warning: a symbolic link inside .mcview is not followed; running without the .mcview cache"
+        );
+    }
+}
+
 pub(crate) fn round2(x: f64) -> f64 {
     (x * 100.0).round_ties_even() / 100.0
 }

@@ -52,6 +52,66 @@ pub fn is_git_tree(dir: &Path) -> bool {
     dir.join(".git").symlink_metadata().is_ok()
 }
 
+/// T-SEG-04: whether this process met a symbolic link inside `.mcview`.
+/// The rule only records it here; whoever presents to the user (the CLI)
+/// prints the one-line warning. The hook never does.
+static STATE_LINK_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Takes (and clears) the «a link inside `.mcview` was not followed» flag.
+pub fn take_state_link_seen() -> bool {
+    STATE_LINK_SEEN.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
+fn es_enlace(m: &std::fs::Metadata) -> bool {
+    if m.file_type().is_symlink() {
+        return true;
+    }
+    // Windows junction: a reparse point that `is_symlink` does not report.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        m.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// T-SEG-04, la única regla de estado: una ruta bajo `.mcview/` es
+/// válida solo si ningún componente, desde `.mcview` hasta el último
+/// (archivo incluido), es un enlace simbólico (en Windows, tampoco un
+/// punto de unión). Un componente que todavía no existe no invalida:
+/// lo creará `create_dir_all` como carpeta real. Fuera de `.mcview/`
+/// la regla no mira (un proyecto alcanzado por un enlace funciona
+/// igual). Al fallar, deja el aviso registrado para la CLI.
+pub fn state_path_ok(path: &Path) -> bool {
+    let Some(mcview) = path
+        .ancestors()
+        .find(|a| a.file_name().is_some_and(|n| n == ".mcview"))
+    else {
+        return true;
+    };
+    let Ok(rel) = path.strip_prefix(mcview) else {
+        return true;
+    };
+    let mut actual = mcview.to_path_buf();
+    let mut prefijos = vec![actual.clone()];
+    for c in rel.components() {
+        actual.push(c.as_os_str());
+        prefijos.push(actual.clone());
+    }
+    for p in &prefijos {
+        if let Ok(m) = std::fs::symlink_metadata(p) {
+            if es_enlace(&m) {
+                STATE_LINK_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Crea una carpeta de estado bajo `.mcview/`, dejando en `.mcview/` un
 /// `.gitignore` con `*` si no lo hay: git ignora el estado local sin que
 /// se toque el `.gitignore` del usuario (T-ONB-03). `.mcview` se poda al
@@ -63,6 +123,10 @@ pub fn is_git_tree(dir: &Path) -> bool {
 /// `.mcview/...` adentro cuando algo guarda al cerrar. Si la raíz
 /// existe y falta `.mcview`, se crea como siempre. Esta es la única
 /// regla: todo el que escribe bajo `.mcview` pasa por aquí.
+///
+/// T-SEG-04: si algún componente desde `.mcview` hasta `dir` es un
+/// enlace, no crea nada y devuelve error: el llamador trabaja sin
+/// caché, sin escribir ni borrar nada.
 pub fn create_state_dir(dir: &Path) -> std::io::Result<()> {
     let mcview = dir
         .ancestors()
@@ -77,13 +141,24 @@ pub fn create_state_dir(dir: &Path) -> std::io::Result<()> {
             ));
         }
     }
+    if !state_path_ok(dir) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "a symbolic link inside .mcview is not followed: {}",
+                dir.display()
+            ),
+        ));
+    }
     std::fs::create_dir_all(dir)?;
     if let Some(mcview) = mcview {
         let path = mcview.join(".gitignore");
         // Sin él todavía: `create_new` nunca pisa el que ya esté.
-        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
-            use std::io::Write;
-            let _ = f.write_all(b"*\n");
+        if state_path_ok(&path) {
+            if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
+                use std::io::Write;
+                let _ = f.write_all(b"*\n");
+            }
         }
     }
     Ok(())
@@ -702,6 +777,57 @@ mod tests {
             "sin raíz no hay estado que crear: {err:?}"
         );
         assert!(!root.exists(), "la raíz borrada no resucita: {}", root.display());
+    }
+
+    /// T-SEG-04: un enlace en cualquier componente desde `.mcview`
+    /// hasta el último invalida la ruta; sin enlace (o sin `.mcview`,
+    /// como un proyecto alcanzado por un enlace) es válida.
+    #[test]
+    fn state_path_ok_rechaza_enlaces_desde_mcview_hacia_adentro() {
+        let root = raiz_temp("seg04");
+        let fuera = raiz_temp("seg04-fuera");
+        std::fs::write(fuera.join("x.txt"), "víctima").expect("víctima");
+        #[cfg(unix)]
+        let enlace = |target: &Path, link: &Path| std::os::unix::fs::symlink(target, link);
+        #[cfg(windows)]
+        let enlace = |target: &Path, link: &Path| {
+            if target.is_dir() {
+                std::os::windows::fs::symlink_dir(target, link)
+            } else {
+                std::os::windows::fs::symlink_file(target, link)
+            }
+        };
+        #[cfg(not(any(unix, windows)))]
+        let enlace = |_target: &Path, _link: &Path| {
+            Err::<(), _>(std::io::ErrorKind::Unsupported.into())
+        };
+        // `.mcview` mismo enlace.
+        match enlace(&fuera, &root.join(".mcview")) {
+            Ok(()) => {}
+            Err(e) => {
+                eprintln!("skipped: cannot create a symbolic link on this system ({e})");
+                return;
+            }
+        }
+        assert!(!state_path_ok(&root.join(".mcview")));
+        assert!(!state_path_ok(&root.join(".mcview/cache")));
+        assert!(create_state_dir(&root.join(".mcview/cache")).is_err());
+        assert_eq!(
+            std::fs::read_to_string(fuera.join("x.txt")).expect("víctima"),
+            "víctima"
+        );
+        assert!(!fuera.join("cache").exists(), "no creó nada al otro lado");
+        // Archivo final enlace, con `.mcview` real.
+        let _ = std::fs::remove_file(root.join(".mcview"));
+        std::fs::create_dir_all(root.join(".mcview/cache")).expect("carpetas");
+        match enlace(&fuera.join("x.txt"), &root.join(".mcview/cache/pack.frm")) {
+            Ok(()) => assert!(!state_path_ok(&root.join(".mcview/cache/pack.frm"))),
+            Err(e) => eprintln!("skipped file link ({e})"),
+        }
+        // Sin `.mcview` en la ruta, la regla no mira.
+        assert!(state_path_ok(&fuera.join("x.txt")));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&fuera);
     }
 
     #[test]

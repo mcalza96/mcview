@@ -1,7 +1,7 @@
 [
   {
     "name": "mcview_orient",
-    "description": "Who uses this file, module or symbol, what does it depend on, what breaks if I change it? Call it before your first edit of code you did not write. PRIMARY TOOL — call FIRST when you need to understand an area before touching it. Given a module, a path or a symbol it returns mass, cohesion, grades of liveness, who uses it, what it depends on, how you get in, what the paths cross first (the guards), where it reaches, and one concrete path you can verify by reading three functions. Answers 'how is X built', 'what do I touch if I change X', 'does this already exist'.",
+    "description": "Who uses this file, module or symbol, what does it depend on, what breaks if I change it? Call it before your first edit of code you did not write. PRIMARY TOOL — call FIRST when you need to understand an area before touching it. Given a module, a path or a symbol it returns mass, cohesion, grades of liveness, who uses it, what it depends on, how you get in, what the paths cross first (the guards), where it reaches, and one concrete path you can verify by reading three functions. Answers 'how is X built', 'what do I touch if I change X', 'does this already exist'. With `impact: true` on a symbol (since 0.7.0) it answers only what breaks if that function changes: the complete chain of files that reach it.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -18,6 +18,11 @@
           "type": "boolean",
           "default": false,
           "description": "Include structural twins ('does this already exist'). Costs an order of magnitude more — turn on when about to WRITE."
+        },
+        "impact": {
+          "type": "boolean",
+          "default": false,
+          "description": "For a SYMBOL target only (since 0.7.0): answer only the full chain that breaks if this function changes — every file that reaches it directly or indirectly through firm uses (module-level constants included, flagged `via`), product first and the rest apart, shortest path per file, no cap. A module-level use ends its branch and is named under module_terminated when other files import that file; ambiguous uses are named under ambiguous_uses and never followed. It follows executing code: a file that only uses a derived type does not appear. Incompatible with `flow`."
         },
         "project": {
           "type": "string",

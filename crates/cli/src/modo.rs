@@ -114,6 +114,9 @@ const MODIFICADORES: &[(&str, &str, Lee)] = &[
         _ => false,
     }),
     ("--flow", "--orient", |_, m| m == Orient),
+    ("--impact", "--orient <file>::<symbol> --impact, without --flow, --html or --mermaid (since 0.7.0)", |a, m| {
+        m == Orient && !a.flow && !a.html && a.mermaid.is_none()
+    }),
     ("--no-twins", "--orient", |_, m| m == Orient),
     ("--cross", "--orient --flow, except in the map diagram", |a, m| {
         m == Orient && a.flow && (a.html || a.mermaid.as_deref() != Some("map"))

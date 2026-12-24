@@ -4,6 +4,7 @@
 |---|---|---|
 | Set this up on a repo nobody measured yet | `--init` | — |
 | What is this area and how does it work? | `--orient <target> --flow` | `mcview_orient` |
+| What breaks if I change this function? | `--orient <file>::<symbol> --impact` | `mcview_orient` (`impact: true`) |
 | What happens, and in what order? | `--sequence <target> --to <dest>` | `mcview_process` |
 | Which edges CAN the flow traverse? | `--sequence <target> --all` | `mcview_process` (`all: true`) |
 | Draw how this works, for someone who will not read the code | `--blueprint` | `mcview_blueprint` |
@@ -38,6 +39,23 @@ wait shows up even when it never runs, and only unambiguous edges descend.
 the last commit per variant plus which copy fell behind. On a shallow clone
 — or with no git at all — the field says why it is missing: any git failure
 degrades to `no disponible`, never to a nonzero exit.
+
+`--orient <file>::<symbol> --impact` (since 0.7.0) answers what breaks if that one
+function changes: every file that reaches it directly or indirectly, in a single short
+answer — the symbol header and the chain, nothing else. It follows exactly the firm
+uses `--orient` lists (module-level constants included, flagged `via`): one row per
+reached file on its shortest path (from product code when any reaches it), product first and tests and other non-product files
+apart with their own total, the complete list with no cap in text, `--json` and the MCP
+(`mcview_orient` with `impact: true` gives the same chain). A module-level use adds its
+file and ends that branch; the chain does not continue through a test; ambiguous uses
+are not followed. When something cannot be assured it says so in a `not assured`
+section, only about files the list does not already hold: how many ambiguous uses it
+found on the way and in which files, and where a branch ended at a module-level use
+while other files import that file. Those two warnings name the first few files and
+always give the total.
+It follows executing code: a file that only uses a derived type does not appear,
+because no firm use carries it there. A file or module target is rejected: the chain
+is per symbol, so ask with a symbol.
 
 **The two surfaces are not two products.** The MCP server is started as `mcview --mcp` — the
 same Rust binary (`crates/cli`) over the same index (`crates/index`) the CLI answers from.

@@ -71,6 +71,9 @@ struct Args {
     pub(crate) map: bool,
     pub(crate) orient: Option<String>,
     pub(crate) no_twins: bool,
+    /// `--orient TARGET --impact` (T-RUST-19EZ, since 0.7.0): the full
+    /// firm chain that reaches the symbol, and nothing else.
+    pub(crate) impact: bool,
     pub(crate) sequence: Option<String>,
     /// `--calls FUNC` (T-RUST-19BE): per-call-site resolution listing.
     pub(crate) calls: Option<String>,
@@ -179,6 +182,7 @@ const HELP_GROUPS: &str = r#"Getting started:
 
 Orienting yourself:
   mcview --orient TARGET [--no-twins] [--flow [--cross] [--html|--mermaid [sequence|map]]] [--procedencia]   card of an area: who uses it, what it depends on, how to enter
+  mcview --orient <file>::<symbol> --impact [--json]   what breaks if this function changes: every file that reaches it, directly or indirectly, product first (since 0.7.0)
   mcview --sequence TARGET [--depth N] [--all [--weak] [--full]] [--runtime] [--html|--mermaid [sequence|map]]   what an entry reaches, step by step
   mcview --sequence TARGET --to TARGET [--decisions [--no-collapse]]   everything leading to the destination, and nothing else
   mcview --calls FUNC [--json]          where each call of a function goes, and how it was resolved
@@ -247,7 +251,7 @@ pub(crate) fn usage_error(msg: &str) -> ! {
 /// viven bajo `hook`/`skill`/`update`, sugerirlos acá mandaría a un
 /// comando que no existe.
 const KNOWN: &[&str] = &[
-    "--config", "--project", "--json", "--version", "--map", "--orient", "--no-twins",
+    "--config", "--project", "--json", "--version", "--map", "--orient", "--impact", "--no-twins",
     "--sequence", "--depth", "--to", "--all", "--weak", "--full", "--runtime",
     "--mermaid", "--blueprint", "--seams", "--mcp", "--no-duplicates", "--duplicates",
     "--exists", "--lang", "--status", "--limit", "--flow", "--html", "--init",
@@ -341,6 +345,7 @@ fn parse_args() -> Args {
             "--map" => a.map = true,
             "--orient" => a.orient = Some(next_value("--orient")),
             "--no-twins" => a.no_twins = true,
+            "--impact" => a.impact = true,
             "--sequence" => a.sequence = Some(next_value("--sequence")),
             "--calls" => a.calls = Some(next_value("--calls")),
             "--depth" => {

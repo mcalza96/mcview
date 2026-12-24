@@ -16,6 +16,18 @@ When you upgrade:
 
 ### Added
 
+- `--orient <file>::<symbol> --impact` (since 0.7.0) now answers what breaks if
+  that function changes: every file that reaches it directly or indirectly,
+  following exactly the firm uses `--orient` lists (module-level constants
+  included, flagged `via`) — one row per file on its shortest path, product
+  first and tests and other non-product files apart with their own total, the
+  complete list with no cap in text, `--json` and the MCP (`mcview_orient`
+  with `impact: true`). A module-level use adds its file and ends that branch;
+  the chain does not continue through a test; ambiguous uses are named, never
+  followed, and a `not assured` section names them with lines when there is
+  something to warn about. It follows executing code: a file that only uses a
+  derived type does not appear. No new edges: states, mass and `firm_users`
+  do not move, and `--orient` without the option is unchanged.
 - `--orient <file>::<symbol>` now lists who reaches a function through a
   module-level `const` table (`export const TABLE = { run: compute }` and
   whoever uses `TABLE`): those rows carry `via` (since 0.7.0) with the

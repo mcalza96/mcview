@@ -162,6 +162,14 @@ reading the code.
   over many files) mostly land there. When ambiguous is several times firm,
   the set is not the reach: follow the chain with grep and reading. `--weak`
   includes them only as an upper bound.
+- **Direct users are not the blast radius.** `--orient X` lists who uses `X`
+  directly; repeating it per user is manual work mcview now does in one answer:
+  `mcview --orient <file>::<symbol> --impact` (since 0.7.0), or `mcview_orient`
+  with `impact: true`, follows the firm uses transitively (`via` rows included)
+  and lists every file that reaches the symbol, product first, one row per file
+  on its shortest path. It follows executing code, so a file that only uses a
+  derived type does not appear; ambiguous uses are named under `not assured`
+  and never followed.
 - **No path found is not "no path".** If `--sequence A --to B` finds nothing,
   run `mcview --orient B` on the destination: its users with firm evidence
   are the callers, and you walk backwards from there.

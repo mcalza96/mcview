@@ -1141,6 +1141,21 @@ impl Index {
         Ok(brief)
     }
 
+    /// Impact chain for one symbol target (T-RUST-19EZ, since 0.7.0):
+    /// every file that reaches it directly or indirectly. One entry
+    /// per resolved symbol; a file or module target is an error from
+    /// the view, naming the symbol form to ask with.
+    pub fn impact(
+        &mut self,
+        target: &str,
+    ) -> Result<Vec<mcview_views::orient::SymbolImpact>, mcview_views::orient::OrientError> {
+        self.ensure_derived();
+        let d = self.derived.as_ref().expect("derived ensured");
+        let test_scope = self.test_scope();
+        let is_test = |file: &str, line, name: &str| test_scope.is_test(file, line, name);
+        mcview_views::orient::impact(&d.views, &self.pcfg, &d.views.levels, &is_test, target)
+    }
+
     /// The seams whose literal is exactly `target`, or one of the targets of
     /// the surface it names. Exactly: a misspelled symbol that happens to be
     /// a piece of some route must stay unresolved.

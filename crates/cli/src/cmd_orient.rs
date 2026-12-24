@@ -568,9 +568,173 @@ fn print_procedencia(
     }
 }
 
+/// One impact row in text (T-RUST-19EZ, since 0.7.0): who arrives,
+/// where, and the next step toward the target, with its distance.
+fn impacto_linea(r: &mcview_views::orient::ImpactRow) -> String {
+    let quien = if r.module_ref {
+        "(module-level)".to_owned()
+    } else {
+        display(&r.symbol)
+    };
+    let marca = if r.product { "[product]" } else { "[other]" };
+    let via = if r.via.is_empty() {
+        String::new()
+    } else {
+        format!(" (via {})", display(&r.via))
+    };
+    let mismo = if r.same_file { " (same file)" } else { "" };
+    let donde = if r.line > 0 {
+        format!("{}:{}", display(&r.file), r.line)
+    } else {
+        display(&r.file)
+    };
+    format!(
+        "← {quien}  {donde} {marca}{via}{mismo} → uses {} (distance {})",
+        display(&r.uses),
+        r.distance
+    )
+}
+
+/// `--orient <file>::<symbol> --impact` in text (T-RUST-19EZ, since
+/// 0.7.0): only the symbol header and the chain — product first, the
+/// rest apart with its own total, every row (no cap), and a
+/// `not assured` section only when there is something to warn about.
+fn print_impact(impacts: &[mcview_views::orient::SymbolImpact]) {
+    for imp in impacts {
+        println!(
+            "\n  IMPACT — {}   {}:{}   {}",
+            display(&imp.symbol),
+            display(&imp.file),
+            imp.line,
+            imp.state
+        );
+        if imp.product.is_empty() && imp.other.is_empty() {
+            println!(
+                "  no firm uses — nothing reaches this symbol with firm evidence; \
+                 that alone does not prove it is safe to delete."
+            );
+        } else {
+            println!("  product: {} files", imp.product_total);
+            for r in &imp.product {
+                println!("    {}", impacto_linea(r));
+            }
+            println!("  other: {} files", imp.other_total);
+            for r in &imp.other {
+                println!("    {}", impacto_linea(r));
+            }
+        }
+        if !imp.ambiguous_uses.is_empty() || !imp.module_terminated.is_empty() {
+            println!("  not assured:");
+            if !imp.ambiguous_uses.is_empty() {
+                println!(
+                    "    ambiguous uses on the way ({}): not followed",
+                    imp.ambiguous_uses.len()
+                );
+                for u in &imp.ambiguous_uses {
+                    let quien = if u.module_ref {
+                        "(module-level)".to_owned()
+                    } else {
+                        display(&u.symbol)
+                    };
+                    if u.line > 0 {
+                        println!(
+                            "      ← {}  {}:{}",
+                            quien,
+                            display(&u.file),
+                            u.line
+                        );
+                    } else {
+                        println!("      ← {}  {}", quien, display(&u.file));
+                    }
+                }
+            }
+            for end in &imp.module_terminated {
+                let donde = if end.line > 0 {
+                    format!("{}:{}", display(&end.file), end.line)
+                } else {
+                    display(&end.file)
+                };
+                let importers: Vec<String> =
+                    end.importers.iter().map(|f| display(f)).collect();
+                println!(
+                    "    branch ends at a module-level use in {} (uses {}); \
+                     other files import {}: {}",
+                    donde,
+                    display(&end.uses),
+                    display(&end.file),
+                    importers.join(", ")
+                );
+            }
+        }
+    }
+}
+
+/// `--orient <file>::<symbol> --impact` (T-RUST-19EZ, since 0.7.0):
+/// the impact chain alone, in text or JSON, with the same error
+/// shapes `--orient` gives (unresolved target exits 2).
+fn run_impact(ctx: &mut Ctx) {
+    let target = ctx.args.orient.clone().expect("orient target present");
+    let as_json = ctx.args.json;
+    match ctx.index.impact(&target) {
+        Err(mcview_views::orient::OrientError::Resolve {
+            error,
+            modules,
+            coincidencias,
+        }) => {
+            if as_json {
+                let out = serde_json::json!({
+                    "error": error,
+                    "modules": modules,
+                    "coincidencias": coincidencias,
+                });
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json_for_display(out)).unwrap()
+                );
+            } else {
+                print_orient_error(&mut std::io::stderr(), &error, &modules, &coincidencias);
+            }
+            std::process::exit(2);
+        }
+        Err(mcview_views::orient::OrientError::Message { error }) => {
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json_for_display(
+                        serde_json::json!({"error": error})
+                    ))
+                    .unwrap()
+                );
+            } else {
+                eprintln!("mcview: {}", mcview_views::display_message(&error));
+            }
+            std::process::exit(2);
+        }
+        Ok(impacts) => {
+            if as_json {
+                let out = serde_json::json!({
+                    "target": target,
+                    "kind": "symbol",
+                    "impact": impacts,
+                });
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json_for_display(out)).unwrap()
+                );
+            } else {
+                print_impact(&impacts);
+            }
+        }
+    }
+}
+
 pub(crate) fn run(ctx: &mut Ctx) {
     let args = &ctx.args;
     let Some(target) = &args.orient else { return };
+    if args.impact {
+        run_impact(ctx);
+        return;
+    }
     let index = &mut ctx.index;
     let cfg_path = ctx.cfg_path.clone();
     match index.orient_with(target, !args.no_twins) {

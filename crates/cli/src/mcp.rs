@@ -47,6 +47,7 @@ const CAVEAT_PRIMITIVES: &str = "A deviation is a REIMPLEMENTATION CANDIDATE, no
 const CAVEAT_COHESION: &str = "Cohesion below 0.15 does not mean 'split it': it means it is not a unit, it is crosscutting infrastructure. It is computed over the complete graph; `--hierarchy` measures it without hubs and gives a different number.";
 const ORIENT_ERROR_CAVEAT: &str = "The target did not resolve, and nothing was guessed: a silently mis-resolved target returns a brief about something else.";
 const CAVEAT_LATENCY: &str = "Structure, not execution: there are no timings. A seam is a pattern declared in `[latency]` (a glob with `*`), not an observed call. An `await` inside an `if` shows up even if it never runs; a dynamically built seam is invisible. Edges are UNAMBIGUOUS (`strong_edges`) up to the depth cap: what is ambiguous never descends.";
+const CAVEAT_IMPACT: &str = "Impact follows firm uses only, module-level constants included (`via`): ambiguous uses are named under ambiguous_uses and never followed, and a branch that ends at a module-level use is named under module_terminated. It follows executing code: a file that only uses a derived type does not appear.";
 const CAVEAT_DIFF: &str = "Typed signals, never a single score: a composite number is unfalsifiable. Only `net_symbols` is validated against history; change heat and concentration are NOT validated. A 0 can also mean 'not measured' if the change touches an excluded area.";
 const ROUTE_LIST_CAVEAT: &str = "Pick one by name. Routes are declared because the junctions between repositories are strings, not calls.";
 
@@ -571,6 +572,48 @@ fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
     use mcview_views::orient::OrientError;
     let target = arg_string(args, "target")?;
     let want = |k: &str| args.get(k).is_some_and(truthy);
+    // T-RUST-19EZ (since 0.7.0): `impact: true` answers only the chain
+    // that reaches this symbol — no brief, no route (the CLI rejects
+    // `--impact` with `--flow`/`--html`/`--mermaid` the same way).
+    if want("impact") {
+        if want("flow") {
+            return Err(CallErr::Tool(obj(vec![
+                (
+                    "error",
+                    Value::String(
+                        "impact cannot combine with flow: ask for one or the other"
+                            .to_owned(),
+                    ),
+                ),
+                ("caveat", Value::String(CAVEAT_IMPACT.to_owned())),
+            ])));
+        }
+        return match server.index.impact(&target) {
+            Err(OrientError::Resolve {
+                error,
+                modules,
+                coincidencias,
+            }) => Err(CallErr::Tool(obj(vec![
+                ("error", Value::String(error)),
+                ("modules", serde_json::json!(modules)),
+                ("coincidencias", serde_json::json!(coincidencias)),
+                ("caveat", Value::String(ORIENT_ERROR_CAVEAT.to_owned())),
+            ]))),
+            Err(OrientError::Message { error }) => Ok(obj(vec![
+                ("error", Value::String(error)),
+                ("caveat", Value::String(CAVEAT_IMPACT.to_owned())),
+            ])),
+            Ok(impacts) => Ok(obj(vec![
+                ("target", Value::String(target)),
+                ("kind", Value::String("symbol".to_owned())),
+                (
+                    "impact",
+                    serde_json::to_value(&impacts).unwrap_or(Value::Null),
+                ),
+                ("caveat", Value::String(CAVEAT_IMPACT.to_owned())),
+            ])),
+        };
+    }
     let brief = match server.index.orient_with(&target, want("twins")) {
         Err(OrientError::Resolve {
             error,

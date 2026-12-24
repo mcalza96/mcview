@@ -180,6 +180,36 @@ struct TypeAliasIndex {
     por_ruta: BTreeMap<String, BTreeSet<String>>,
 }
 
+/// El sufijo de `sym` tras el prefijo `prefijo` (con su `::`), si `sym`
+/// empieza con ese módulo. Con prefijo vacío el sufijo es `sym` entero.
+fn sufijo_tras_modulo<'a>(sym: &'a str, prefijo: &str) -> Option<&'a str> {
+    if prefijo.is_empty() {
+        return Some(sym);
+    }
+    if sym == prefijo {
+        return Some("");
+    }
+    match sym.strip_prefix(prefijo) {
+        Some(r) if r.starts_with("::") => Some(r),
+        _ => None,
+    }
+}
+
+/// Une un módulo base con un sufijo de módulo (con su `::` inicial o pelado).
+fn unir_modulo(base: &str, sufijo: &str) -> String {
+    if base.is_empty() {
+        return sufijo.trim_start_matches("::").to_string();
+    }
+    if sufijo.is_empty() {
+        return base.to_string();
+    }
+    if sufijo.starts_with("::") {
+        format!("{base}{sufijo}")
+    } else {
+        format!("{base}::{sufijo}")
+    }
+}
+
 /// El módulo escrito ante el dueño en una ruta `modulo::X::m`, si lo hay.
 fn modulo_de_ruta(path: &str) -> Option<String> {
     let segs: Vec<&str> = path.split("::").collect();
@@ -621,6 +651,13 @@ struct RsCtx {
     /// `crate::raiz`) → (ruta real arraigada, es `pub use`): ata una ruta
     /// escrita vía alias/reexport con el módulo definidor.
     aliases: BTreeMap<String, (String, bool)>,
+    /// T-RUST-19EU: archivo -> módulo real que la cadena de `mod` desde la
+    /// raíz del crate le asigna (con `#[path]` puede diferir del módulo de
+    /// archivo); solo archivos alcanzados desde una raíz.
+    modulos_reales: BTreeMap<String, String>,
+    /// T-RUST-19EU: archivo -> módulo que el extractor dedujo de su ruta
+    /// (el espejo contra el que se calcula el sufijo en línea de un símbolo).
+    modulos_archivo: BTreeMap<String, String>,
     has_crates_dir: bool,
     root_is_crates: bool,
 }
@@ -691,6 +728,106 @@ impl RsCtx {
         self.pub_reach = pub_reach;
         self.any_reach = any_reach;
         self.aliases = aliases;
+    }
+
+    /// T-RUST-19EU: recorre el árbol de módulos de los archivos analizados
+    /// (lectura textual en `reexports`) y guarda el módulo real de cada
+    /// archivo alcanzado, para aceptar rutas escritas contra módulos
+    /// declarados con `#[path]`. Sin fuente legible el mapa queda vacío.
+    fn cargar_modulos_ruta(
+        &mut self,
+        root: &std::path::Path,
+        rels: &BTreeSet<String>,
+    ) {
+        let (reales, archivo) = reexports::modulos_reales(root, rels);
+        self.modulos_reales = reales;
+        self.modulos_archivo = archivo;
+    }
+
+    /// T-RUST-19EU: el módulo real del símbolo `t` (el de su archivo tras
+    /// seguir la cadena de `mod`, más su sufijo en línea), si su archivo
+    /// fue alcanzado desde una raíz de crate.
+    fn modulo_real_de_simbolo(&self, idx: &ResolveIndex, t: SymId) -> Option<String> {
+        let real = self.modulos_reales.get(idx.file(t))?;
+        let archivo = self
+            .modulos_archivo
+            .get(idx.file(t))
+            .map(|s| s.as_str())
+            .unwrap_or("");
+        let sym = idx.symmod(t).unwrap_or("");
+        let sufijo = sufijo_tras_modulo(sym, archivo)?;
+        Some(unir_modulo(real, sufijo))
+    }
+
+    /// T-RUST-19EU: si el módulo real de `t` es `qmods` (el módulo de una
+    /// ruta escrita).
+    fn modulo_real_cuadra(&self, idx: &ResolveIndex, t: SymId, qmods: &str) -> bool {
+        self.modulo_real_de_simbolo(idx, t)
+            .is_some_and(|m| m == qmods)
+    }
+
+    /// T-RUST-19EU: los módulos que una ruta relativa ya resuelta por el
+    /// extractor contra el módulo de archivo del llamante (`super::`,
+    /// hijo, `self::`) nombra en módulos reales: se prueba cada cantidad
+    /// de `super::` que la ruta pudo haber consumido y se reescribe el
+    /// prefijo del llamante de archivo al real. Vacío si el llamante no
+    /// está en el mapa o su módulo real coincide con el de archivo.
+    fn modulos_candidato_relativo(
+        &self,
+        idx: &ResolveIndex,
+        rel: &str,
+        line: i64,
+        qmods: &str,
+    ) -> Vec<String> {
+        let Some(real_caller) = self.modulos_reales.get(rel) else {
+            return Vec::new();
+        };
+        let archivo_caller = self
+            .modulos_archivo
+            .get(rel)
+            .cloned()
+            .unwrap_or_else(|| reexports::modulo_de_rel(rel).join("::"));
+        if *real_caller == archivo_caller {
+            return Vec::new();
+        }
+        if qmods.is_empty() {
+            return Vec::new();
+        }
+        let caller_orig = idx
+            .owner(rel, line)
+            .and_then(|s| idx.symmod(s))
+            .map(|s| s.to_owned())
+            .unwrap_or_else(|| archivo_caller.clone());
+        let Some(sufijo) = sufijo_tras_modulo(&caller_orig, &archivo_caller) else {
+            return Vec::new();
+        };
+        let caller_true = unir_modulo(real_caller, sufijo);
+        let orig: Vec<&str> = if caller_orig.is_empty() {
+            Vec::new()
+        } else {
+            caller_orig.split("::").collect()
+        };
+        let verdadero: Vec<&str> = if caller_true.is_empty() {
+            Vec::new()
+        } else {
+            caller_true.split("::").collect()
+        };
+        let q: Vec<&str> = qmods.split("::").collect();
+        let mut out: Vec<String> = Vec::new();
+        let max_k = orig.len().min(verdadero.len());
+        for k in 0..=max_k {
+            let pref = &orig[..orig.len() - k];
+            if q.len() >= pref.len() && &q[..pref.len()] == pref {
+                let mut cand: Vec<&str> =
+                    verdadero[..verdadero.len() - k].to_vec();
+                cand.extend(q[pref.len()..].iter().copied());
+                let cand_s = cand.join("::");
+                if !out.contains(&cand_s) {
+                    out.push(cand_s);
+                }
+            }
+        }
+        out
     }
 
     /// T-RUST-19EC retorno: la ruta real que nombra `path` tras seguir el
@@ -1229,11 +1366,17 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // Paso 2 — resolución cross-file y razones de raíz. En proyectos Rust
     // la resolución lleva el contexto de crates (T-RUST-07F, espejo de
     // `rs.py`); en los demás, `None` y la resolución genérica de siempre.
-    let rs_ctx = if cfg.language == "rust" {
+    let mut rs_ctx = if cfg.language == "rust" {
         Some(RsCtx::load(&cfg.root))
     } else {
         None
     };
+    // T-RUST-19EU: el mapa de módulos reales (`#[path]`) se carga aparte
+    // de los crates del workspace: vale también sin árbol `crates/`.
+    if let Some(ctx) = rs_ctx.as_mut() {
+        let rels: BTreeSet<String> = facts_by_file.keys().cloned().collect();
+        ctx.cargar_modulos_ruta(&cfg.root, &rels);
+    }
     // T-RUST-19B: en TypeScript la resolución de estáticos no relativos lee
     // los tsconfig/jsconfig bajo `cfg.root` (perezoso con memo, como `RsCtx`
     // pero por llamante); en los demás lenguajes, `None`.
@@ -3019,7 +3162,13 @@ fn refer_rust_inner(
         qname = last;
         for &t in targets {
             let mod_of = idx.symmod(t).unwrap_or("");
-            if mod_of == qmods && idx.name(t) == qname {
+            // T-RUST-19EU: vale el módulo de archivo del extractor y el
+            // módulo real tras seguir la cadena de `mod`/`#[path]`: una
+            // ruta `crate::a::f` acierta contra un módulo `a` cargado por
+            // `#[path]` aunque su archivo viva en otra carpeta.
+            if (mod_of == qmods || ctx.modulo_real_cuadra(idx, t, qmods))
+                && idx.name(t) == qname
+            {
                 qhits.push(t);
             }
         }
@@ -3037,6 +3186,25 @@ fn refer_rust_inner(
                                 qhits.push(t);
                             }
                         }
+                    }
+                }
+            }
+        }
+        // T-RUST-19EU: sin acierto, una ruta relativa resuelta contra el
+        // módulo de archivo del llamante (`super::`/`self::`/hijo) puede
+        // nombrar el módulo real de un destino bajo un `#[path]`: se
+        // reescribe el prefijo del llamante y se acepta el acierto contra
+        // el módulo real del candidato.
+        if qhits.is_empty() {
+            let candidatos = ctx.modulos_candidato_relativo(idx, rel, line, qmods);
+            if !candidatos.is_empty() {
+                for &t in targets {
+                    if idx.name(t) == qname
+                        && ctx
+                            .modulo_real_de_simbolo(idx, t)
+                            .is_some_and(|m| candidatos.contains(&m))
+                    {
+                        qhits.push(t);
                     }
                 }
             }
@@ -3074,7 +3242,34 @@ fn refer_rust_inner(
     // resuelta) no la sombrea ningún local; el despacho por trait/tipo
     // tampoco (04Q4). El nombre pelado o vía `use` sí paga el chequeo.
     let module_absolute = !qhits.is_empty() && qname == name && path.contains("::");
-    if !module_absolute && !despacho_calificado(path, name) {
+    // T-RUST-19EU (2): el recorte por locales solo descarta nombres
+    // sueltos. Una ruta escrita de dos o más segmentos (`crate::a::f`,
+    // `a::f`, `Tipo::f`) nombra un símbolo, no la variable, aunque no se
+    // haya podido resolver a un acierto por ruta: sin acierto ya no lo
+    // tapaba el local homónimo del llamante. La única ruta calificada que
+    // sigue pagando el recorte es la que el extractor sintetiza para un
+    // nombre pelado del mismo archivo (`<módulo del llamante>::<nombre>`
+    // sin acierto): el extractor además deja pelados los pelados que la
+    // función liga, así que ni esa ni la vía `use` resucitan por acá.
+    let modulo_llamante = source.and_then(|s| idx.symmod(s)).unwrap_or("");
+    // La ruta que el extractor sintetiza para un pelado del mismo archivo
+    // es `<módulo del llamante>::<nombre>`; sin módulo conocido en los
+    // hechos, el último segmento de esa ruta es el nombre del archivo
+    // llamante (el candado de `trait_dispatch` arma los hechos a mano así).
+    let pelada_sintetizada = path.contains("::")
+        && ((!modulo_llamante.is_empty() && path == format!("{modulo_llamante}::{name}"))
+            || (modulo_llamante.is_empty()
+                && path.rsplit_once("::").is_some_and(|(m, _)| {
+                    let archivo = rel.rsplit('/').next().unwrap_or(rel);
+                    let tallo = archivo.strip_suffix(".rs").unwrap_or(archivo);
+                    !tallo.is_empty() && m == tallo
+                })));
+    let ruta_escrita_calificada =
+        path.contains("::") && qname == name && !pelada_sintetizada;
+    if !module_absolute
+        && !ruta_escrita_calificada
+        && !despacho_calificado(path, name)
+    {
         if lexico {
             if let Some(src) = source {
                 if idx.locales(src).is_some_and(|bound| bound.contains(name)) {

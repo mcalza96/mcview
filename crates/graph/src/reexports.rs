@@ -11,7 +11,7 @@
 //! límites de caracteres ASCII buscados con `find`: ningún índice de
 //! byte cae dentro de un carácter multibyte.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Prefijo común de las dos lecturas de `use`: visibilidad opcional
 /// (`pub` → 1, `pub(…)` → 2, pelado → 0) seguida de `use` y un espacio.
@@ -509,4 +509,517 @@ pub(crate) fn alias_de(
         }
     }
     None
+}
+
+// ---------------------------------------------------------------------
+// T-RUST-19EU: módulos reales tras `#[path]`.
+//
+// El extractor deduce el módulo de un símbolo de la ruta del archivo
+// (`src/cmd/a.rs` → `cmd::a`), pero un `#[path = "cmd/a.rs"] mod a;` en la
+// raíz declara el módulo `a`, no `cmd::a`: toda ruta escrita contra `a`
+// (`crate::a::…`) erraba el módulo definidor. Acá se recorre el árbol de
+// módulos desde cada raíz de crate siguiendo las declaraciones `mod`
+// (convencionales y con `#[path]`, también dentro de `mod x { … }` en
+// línea) y se asigna a cada archivo alcanzado su módulo real, para que la
+// resolución acepte tanto el módulo de archivo como el real. La lectura es
+// textual, como el resto de este módulo; sin fuente legible no hay mapa y
+// la resolución cae a la de siempre (fail-open).
+//
+// Reglas de ruta relativa de Rust, verificadas contra `rustc`:
+// - `#[path]` pende de la base del módulo que declara: la raíz y el
+//   `mod.rs` usan el directorio de su archivo; un archivo `foo.rs`
+//   convencional usa el directorio de su padre; un módulo en línea suma
+//   su nombre al directorio del módulo que lo envuelve.
+// - Un módulo convencional cuelga del directorio de su módulo padre;
+//   cargado por `#[path]`, su propio directorio pasa a ser el que contiene
+//   su archivo (sus hijos convencionales penden de ahí, no de `<stem>/`).
+// - Un `#[path]` que sale de la raíz del proyecto o apunta a un archivo
+//   fuera del conjunto analizado no se sigue ni provoca error.
+
+#[derive(Clone, Debug, PartialEq)]
+enum Tok {
+    Ident(String),
+    Str(String),
+    Punct(char),
+    Otro,
+}
+
+/// Tokeniza lo mínimo para buscar `mod`: saltea comentarios (de línea y
+/// de bloque anidados), strings normales y crudos (con su valor) y
+/// literales de carácter; los lifetimes quedan como `'` + identificador.
+fn tokenizar(src: &str) -> Vec<Tok> {
+    let b: Vec<char> = src.chars().collect();
+    let mut out: Vec<Tok> = Vec::new();
+    let mut i = 0usize;
+    while i < b.len() {
+        let c = b[i];
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if c == '/' && b.get(i + 1) == Some(&'/') {
+            while i < b.len() && b[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == '/' && b.get(i + 1) == Some(&'*') {
+            let mut profundidad = 1i32;
+            i += 2;
+            while i < b.len() && profundidad > 0 {
+                if b[i] == '/' && b.get(i + 1) == Some(&'*') {
+                    profundidad += 1;
+                    i += 2;
+                } else if b[i] == '*' && b.get(i + 1) == Some(&'/') {
+                    profundidad -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        if c == '"' {
+            i += 1;
+            let mut valor = String::new();
+            while i < b.len() {
+                match b[i] {
+                    '\\' if i + 1 < b.len() => {
+                        match b[i + 1] {
+                            '"' => valor.push('"'),
+                            '\\' => valor.push('\\'),
+                            otro => {
+                                valor.push('\\');
+                                valor.push(otro);
+                            }
+                        }
+                        i += 2;
+                    }
+                    '"' => {
+                        i += 1;
+                        break;
+                    }
+                    otro => {
+                        valor.push(otro);
+                        i += 1;
+                    }
+                }
+            }
+            out.push(Tok::Str(valor));
+            continue;
+        }
+        if c == 'r' || c == 'b' {
+            // String crudo (`r#"…"#`, `br#"…"#`) o byte string (`b"…"`):
+            // solo se reconoce la forma cruda; la de bytes la sigue el
+            // brazo de `"` en la próxima vuelta.
+            let mut j = i + 1;
+            if c == 'b' && b.get(j) == Some(&'r') {
+                j += 1;
+            }
+            let hashes = b[j..]
+                .iter()
+                .take_while(|&&x| x == '#')
+                .count();
+            if (c == 'r' || (c == 'b' && j > i + 1)) && b.get(j + hashes) == Some(&'"') {
+                let inicio = j + hashes + 1;
+                let mut k = inicio;
+                while k < b.len() {
+                    if b[k] == '"'
+                        && b[k + 1..]
+                            .iter()
+                            .take(hashes)
+                            .all(|&x| x == '#')
+                    {
+                        let valor: String = b[inicio..k].iter().collect();
+                        out.push(Tok::Str(valor));
+                        i = k + 1 + hashes;
+                        break;
+                    }
+                    k += 1;
+                }
+                if k >= b.len() {
+                    i = b.len();
+                }
+                continue;
+            }
+            if c == 'b' && b.get(i + 1) == Some(&'"') {
+                i += 1;
+                continue;
+            }
+        }
+        if c == '\'' {
+            // Literal de carácter (`'x'`, `'\''`, `'\n'`): token opaco.
+            // Lifetime (`'a` sin cierre): solo la comilla es puntuación.
+            let mut j = i + 1;
+            if b.get(j) == Some(&'\\') {
+                j += 1;
+                while j < b.len() && b[j] != '\'' {
+                    j += 1;
+                }
+                if j < b.len() {
+                    out.push(Tok::Otro);
+                    i = j + 1;
+                    continue;
+                }
+            } else if j < b.len() && b[j] != '\'' && b.get(j + 1) == Some(&'\'') {
+                out.push(Tok::Otro);
+                i = j + 2;
+                continue;
+            }
+            out.push(Tok::Punct('\''));
+            i += 1;
+            continue;
+        }
+        if c.is_alphabetic() || c == '_' {
+            let inicio = i;
+            while i < b.len() && (b[i].is_alphanumeric() || b[i] == '_') {
+                i += 1;
+            }
+            out.push(Tok::Ident(b[inicio..i].iter().collect()));
+            continue;
+        }
+        out.push(Tok::Punct(c));
+        i += 1;
+    }
+    out
+}
+
+/// Los valores `path = "…"` de los grupos de atributos pendientes
+/// (incluido `cfg_attr(…, path = "…")`).
+fn rutas_en_atributos(grupos: &[Vec<Tok>]) -> Vec<String> {
+    let mut out = Vec::new();
+    for grupo in grupos {
+        for w in grupo.windows(3) {
+            if w[0] == Tok::Ident("path".to_owned())
+                && w[1] == Tok::Punct('=')
+            {
+                if let Tok::Str(valor) = &w[2] {
+                    out.push(valor.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Una declaración `mod` hallada en un archivo.
+struct DeclMod {
+    nombre: String,
+    /// Valores de `#[path]`: vacío = convencional o en línea.
+    rutas: Vec<String>,
+    /// Módulos en línea que la envuelven, de afuera hacia adentro.
+    inline: Vec<String>,
+    en_linea: bool,
+}
+
+/// Escanea las declaraciones `mod` de un archivo (cualquier `pub`, con
+/// sus atributos y su cadena de módulos en línea).
+fn decls_mod(src: &str) -> Vec<DeclMod> {
+    let toks = tokenizar(src);
+    let mut out: Vec<DeclMod> = Vec::new();
+    let mut pila: Vec<Option<String>> = Vec::new();
+    let mut pendientes: Vec<Vec<Tok>> = Vec::new();
+    let mut i = 0usize;
+    while i < toks.len() {
+        if toks[i] == Tok::Punct('#') && toks.get(i + 1) == Some(&Tok::Punct('[')) {
+            let mut grupo: Vec<Tok> = Vec::new();
+            let mut profundidad = 0i32;
+            let mut j = i + 1;
+            while j < toks.len() {
+                grupo.push(toks[j].clone());
+                match toks[j] {
+                    Tok::Punct('[') => profundidad += 1,
+                    Tok::Punct(']') => {
+                        profundidad -= 1;
+                        if profundidad == 0 {
+                            j += 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+            pendientes.push(grupo);
+            i = j;
+            continue;
+        }
+        if let Tok::Ident(id) = &toks[i] {
+            if id == "mod" {
+                if let Some(Tok::Ident(nombre)) = toks.get(i + 1) {
+                    let inline: Vec<String> =
+                        pila.iter().filter_map(|o| o.clone()).collect();
+                    match toks.get(i + 2) {
+                        Some(Tok::Punct(';')) => {
+                            out.push(DeclMod {
+                                nombre: nombre.clone(),
+                                rutas: rutas_en_atributos(&pendientes),
+                                inline,
+                                en_linea: false,
+                            });
+                            pendientes.clear();
+                            i += 3;
+                            continue;
+                        }
+                        Some(Tok::Punct('{')) => {
+                            out.push(DeclMod {
+                                nombre: nombre.clone(),
+                                rutas: Vec::new(),
+                                inline,
+                                en_linea: true,
+                            });
+                            pendientes.clear();
+                            pila.push(Some(nombre.clone()));
+                            i += 3;
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            i += 1;
+            continue;
+        }
+        match toks[i] {
+            Tok::Punct('{') => {
+                pila.push(None);
+                pendientes.clear();
+            }
+            Tok::Punct('}') => {
+                pila.pop();
+            }
+            Tok::Punct(';') => {
+                pendientes.clear();
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Dir de crate de un `rel` (espejo de `crate_dir_of_rel` del extractor):
+/// `crates/<dir>/…`, o `<dir>/…` cuando la raíz es el árbol `crates/`.
+fn crate_dir_de_rel(rel: &str) -> Option<&str> {
+    let partes: Vec<&str> = rel.split('/').collect();
+    if partes.len() >= 4
+        && partes[0] == "crates"
+        && matches!(partes[2], "src" | "tests" | "benches" | "examples")
+    {
+        return Some(partes[1]);
+    }
+    if partes.len() >= 3 && matches!(partes[1], "src" | "tests" | "benches" | "examples") {
+        return Some(partes[0]);
+    }
+    None
+}
+
+/// El módulo que el extractor deduce de la ruta de `rel`: crate (si lo
+/// hay) + segmentos de archivo, sobre `modulo_de_archivo` para el resto
+/// de la ruta (espejo de `file_base`/`file_mods` del extractor, con su
+/// raíz extra de `tests/`/`benches/`/`examples/`).
+pub(crate) fn modulo_de_rel(rel: &str) -> Vec<String> {
+    let mut out: Vec<String> = crate_dir_de_rel(rel)
+        .map(|d| d.replace('-', "_"))
+        .into_iter()
+        .collect();
+    let mut rest = rel;
+    if let Some(dir) = crate_dir_de_rel(rel) {
+        let bajo_crates = format!("crates/{dir}/");
+        let pelado = format!("{dir}/");
+        if let Some(s) = rest.strip_prefix(bajo_crates.as_str()) {
+            rest = s;
+        } else if let Some(s) = rest.strip_prefix(pelado.as_str()) {
+            rest = s;
+        }
+    }
+    let Some((top, tail)) = rest.split_once('/') else {
+        return out;
+    };
+    match top {
+        "src" => out.extend(modulo_de_archivo(std::path::Path::new(tail))),
+        "tests" | "benches" | "examples" => {
+            out.push(top.to_owned());
+            out.extend(modulo_de_archivo(std::path::Path::new(tail)));
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Los segmentos del directorio que contiene `rel`.
+fn segmentos_padre(rel: &str) -> Vec<String> {
+    let mut segs: Vec<&str> = rel.split('/').collect();
+    segs.pop();
+    segs.retain(|s| !s.is_empty());
+    segs.iter().map(|s| s.to_string()).collect()
+}
+
+/// Si `rel` es raíz de crate: `lib.rs`/`main.rs` bajo `src/(bin/)` o un
+/// archivo de primer nivel de `tests/`/`benches/`/`examples/` (o su
+/// `main.rs` a un nivel). Un `mod.rs` de ayuda bajo `tests/` no siembra:
+/// llega por el árbol desde su test.
+fn es_raiz_crate(rel: &str) -> bool {
+    let mut rest = rel;
+    if let Some(dir) = crate_dir_de_rel(rel) {
+        let bajo_crates = format!("crates/{dir}/");
+        let pelado = format!("{dir}/");
+        if let Some(s) = rest.strip_prefix(bajo_crates.as_str()) {
+            rest = s;
+        } else if let Some(s) = rest.strip_prefix(pelado.as_str()) {
+            rest = s;
+        }
+    }
+    let Some((top, tail)) = rest.split_once('/') else {
+        return false;
+    };
+    let segs: Vec<&str> = tail.split('/').filter(|s| !s.is_empty()).collect();
+    let Some(archivo) = segs.last().copied() else {
+        return false;
+    };
+    match top {
+        "src" => {
+            (matches!(archivo, "lib.rs" | "main.rs") && segs.len() == 1)
+                || (segs.first() == Some(&"bin")
+                    && (segs.len() == 2
+                        || (segs.len() == 3 && archivo == "main.rs")))
+        }
+        "tests" | "benches" | "examples" => {
+            segs.len() == 1 || (segs.len() == 2 && archivo == "main.rs")
+        }
+        _ => false,
+    }
+}
+
+/// Une `base` con una ruta de `#[path]` y la normaliza (`.`/`..`). `None`
+/// si es absoluta o sale de la raíz del proyecto.
+fn normalizar_ruta_path(base: &[String], ruta: &str) -> Option<Vec<String>> {
+    if ruta.starts_with('/') || ruta.starts_with('\\') {
+        return None;
+    }
+    let mut out: Vec<String> = base.to_vec();
+    for seg in ruta.split(['/', '\\']) {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                if out.pop().is_none() {
+                    return None;
+                }
+            }
+            otro => out.push(otro.to_string()),
+        }
+    }
+    Some(out)
+}
+
+/// Asigna a cada archivo alcanzado desde una raíz de crate su módulo
+/// real, siguiendo `mod` convencionales y con `#[path]` (varios `#[path]`
+/// por `mod`: cada archivo destino recibe el mismo módulo). Devuelve
+/// `(rel -> módulo real, rel -> módulo de archivo)`; solo entran los
+/// archivos alcanzados.
+pub(crate) fn modulos_reales(
+    root: &std::path::Path,
+    rels: &BTreeSet<String>,
+) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+    let mut decls: BTreeMap<String, Vec<DeclMod>> = BTreeMap::new();
+    for rel in rels {
+        if let Ok(src) = std::fs::read_to_string(root.join(rel)) {
+            decls.insert(rel.clone(), decls_mod(&src));
+        }
+    }
+    // rel -> (módulo real, directorio para hijos, base de `#[path]`)
+    let mut reales: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut dirs: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut bases: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut cola: VecDeque<String> = VecDeque::new();
+    for rel in rels {
+        if es_raiz_crate(rel) && !reales.contains_key(rel) {
+            let padre = segmentos_padre(rel);
+            reales.insert(rel.clone(), modulo_de_rel(rel));
+            dirs.insert(rel.clone(), padre.clone());
+            bases.insert(rel.clone(), padre);
+            cola.push_back(rel.clone());
+        }
+    }
+    while let Some(rel) = cola.pop_front() {
+        let Some(modulo_archivo) = reales.get(&rel).cloned() else {
+            continue;
+        };
+        let dir_archivo = dirs.get(&rel).cloned().unwrap_or_default();
+        let base_archivo = bases.get(&rel).cloned().unwrap_or_default();
+        let Some(declaraciones) = decls.get(&rel) else {
+            continue;
+        };
+        for decl in declaraciones {
+            if decl.en_linea {
+                continue;
+            }
+            let mut modulo_decl = modulo_archivo.clone();
+            modulo_decl.extend(decl.inline.iter().cloned());
+            let mut dir_decl = dir_archivo.clone();
+            dir_decl.extend(decl.inline.iter().cloned());
+            if decl.rutas.is_empty() {
+                // Convencional: `<dir>/<nombre>.rs` o `<dir>/<nombre>/mod.rs`.
+                let mut con_rs = dir_decl.clone();
+                con_rs.push(format!("{}.rs", decl.nombre));
+                let mut con_mod = dir_decl.clone();
+                con_mod.push(decl.nombre.clone());
+                con_mod.push("mod.rs".to_owned());
+                let (destino, es_mod_rs) = if rels.contains(&con_rs.join("/")) {
+                    (con_rs, false)
+                } else if rels.contains(&con_mod.join("/")) {
+                    (con_mod, true)
+                } else {
+                    continue;
+                };
+                let clave = destino.join("/");
+                if reales.contains_key(&clave) {
+                    continue;
+                }
+                let mut modulo_destino = modulo_decl.clone();
+                modulo_destino.push(decl.nombre.clone());
+                let mut dir_destino = dir_decl.clone();
+                dir_destino.push(decl.nombre.clone());
+                reales.insert(clave.clone(), modulo_destino);
+                dirs.insert(clave.clone(), dir_destino.clone());
+                bases.insert(
+                    clave.clone(),
+                    if es_mod_rs { dir_destino } else { dir_decl.clone() },
+                );
+                cola.push_back(clave);
+            } else {
+                // `#[path]`: desde la base del módulo que declara (el
+                // archivo si está pelado; su directorio si es en línea).
+                let base_decl = if decl.inline.is_empty() {
+                    base_archivo.clone()
+                } else {
+                    dir_decl.clone()
+                };
+                for ruta in &decl.rutas {
+                    let Some(destino) = normalizar_ruta_path(&base_decl, ruta)
+                    else {
+                        continue;
+                    };
+                    let clave = destino.join("/");
+                    if !rels.contains(&clave) || reales.contains_key(&clave) {
+                        continue;
+                    }
+                    let mut modulo_destino = modulo_decl.clone();
+                    modulo_destino.push(decl.nombre.clone());
+                    let padre = segmentos_padre(&clave);
+                    reales.insert(clave.clone(), modulo_destino);
+                    dirs.insert(clave.clone(), padre.clone());
+                    bases.insert(clave.clone(), padre);
+                    cola.push_back(clave);
+                }
+            }
+        }
+    }
+    let mut archivo: BTreeMap<String, String> = BTreeMap::new();
+    let mut reales_out: BTreeMap<String, String> = BTreeMap::new();
+    for (rel, segs) in reales {
+        archivo.insert(rel.clone(), modulo_de_rel(&rel).join("::"));
+        reales_out.insert(rel, segs.join("::"));
+    }
+    (reales_out, archivo)
 }

@@ -1368,6 +1368,30 @@ fn run_view(args: &[&str], stdin: Option<&str>, root: &Path, budget: Duration) -
     }
 }
 
+/// What a relative path must save to replace the whole one.
+const NEAR_SAVES: usize = 20;
+
+/// `path` as an import in `target` would write it when that is near and
+/// clearly shorter (`./b.ts`, `../x/b.ts`), else as it is: a short path is
+/// easier to use whole.
+fn near(target: &str, path: &str) -> String {
+    let base: Vec<&str> = target.split('/').collect();
+    let base = &base[..base.len() - 1];
+    let parts: Vec<&str> = path.split('/').collect();
+    let common = base.iter().zip(&parts).take_while(|(a, b)| a == b).count();
+    let up = base.len() - common;
+    if common == 0 || common >= parts.len() || up > 2 {
+        return display(path);
+    }
+    let prefix = if up == 0 { "./".to_owned() } else { "../".repeat(up) };
+    let rel = format!("{prefix}{}", parts[common..].join("/"));
+    if rel.len() + NEAR_SAVES <= path.len() {
+        display(&rel)
+    } else {
+        display(path)
+    }
+}
+
 fn pct(v: &Value) -> String {
     format!("{:.2}%", v.as_f64().unwrap_or(0.0))
 }
@@ -1403,7 +1427,7 @@ fn render_orient_with(
         pct(&v["mass_pct"])
     ));
 
-    let files = |key: &str, total: &str, ambiguous: &str, label: &str| -> Option<String> {
+    let files = |key: &str, total: &str, ambiguous: &str, label: &str, shown: usize| -> Option<String> {
         let list = v[key].as_array()?;
         let n = v[total].as_u64().unwrap_or(list.len() as u64);
         let amb = v[ambiguous].as_u64().unwrap_or(0);
@@ -1416,12 +1440,16 @@ fn render_orient_with(
         }
         let names: Vec<String> = list
             .iter()
-            .take(6)
-            .filter_map(|e| e["file"].as_str().map(display))
+            .take(shown)
+            .filter_map(|e| Some(near(target, e["file"].as_str()?)))
             .collect();
         let noun = if n == 1 { "file" } else { "files" };
-        let mut s = format!("{label} ({n} {noun}, heaviest first): {}", names.join(", "));
-        if n as usize > names.len() {
+        let mut s = if names.is_empty() {
+            format!("{label}: {n} {noun}")
+        } else {
+            format!("{label} ({n} {noun}, heaviest first): {}", names.join(", "))
+        };
+        if !names.is_empty() && n as usize > names.len() {
             s.push_str(&format!(" (+{} more)", n as usize - names.len()));
         }
         if amb > 0 {
@@ -1437,12 +1465,15 @@ fn render_orient_with(
         "incoming_total",
         "incoming_ambiguous",
         "Used by",
+        6,
     ));
     lines.extend(files(
         "outgoing",
         "outgoing_total",
         "outgoing_ambiguous",
         "Depends on",
+        // Its imports name them, and the file is about to be read.
+        if verbose { 6 } else { 0 },
     ));
 
     let mut optional = Vec::new();
@@ -1504,10 +1535,14 @@ fn render_orient_with(
             .iter()
             .take(4)
             .filter_map(|h| {
+                let loc = h["loc"].as_str()?;
                 Some(format!(
                     "{} ({})",
                     display(h["symbol"].as_str()?),
-                    display(h["loc"].as_str()?)
+                    display(match loc.strip_prefix(target) {
+                        Some(line) if target.len() >= NEAR_SAVES => line,
+                        _ => loc,
+                    })
                 ))
             })
             .collect();
@@ -1517,7 +1552,7 @@ fn render_orient_with(
     let tail = if caveat {
         format!("Full view: mcview --orient {shown_target}\n{NAMES_ARE_DATA}\n{CAVEAT}")
     } else {
-        format!("Full view: mcview --orient {shown_target}\n{NAMES_ARE_DATA}")
+        NAMES_ARE_DATA.to_owned()
     };
     Some(fit(lines, optional, &tail))
 }

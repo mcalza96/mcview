@@ -160,6 +160,12 @@ pub(crate) fn walk(
                 continue;
             };
             let rel = r.to_string_lossy().replace('\\', "/");
+            // T-RUST-19FP: dentro de una carpeta condicional rescatada
+            // solo entra lo seguido por git; lo demás ni siquiera cuenta
+            // en el orden ni en la huella.
+            if !excludes.allows_file(&rel) {
+                continue;
+            }
             seq.push(rel.clone());
             // T-RUST-19FA: un `package.json` no se recoge como hechos,
             // pero sí entra en la huella del árbol y en los manifiestos

@@ -20,7 +20,8 @@ pub mod worktree;
 mod tmp_test;
 
 pub use config::{absolute, archivo_es_producto, avisar_enlaces_omitidos, create_state_dir, discover, enlace_archivo_dentro, is_git_tree, latency_sinks_of, split_surface_target, state_path_ok, take_state_link_seen, Config, LatencySink, PrimitiveDecl, DEFAULT_IGNORED};
-pub use exclude::{relative_dir, DirExcludes, DirRule};
+pub use exclude::{relative_dir, DirExcludes, DirRule, CONDITIONAL_IGNORED};
+pub use worktree::tracked_files;
 pub use facts::{AwaitStep, BlockEntry, BranchMark, CfgCond, ConstMember, ConstTable, ConstUse, DeclField, DecoratorEntry, DeferredReceiver, FileFacts, FnReturn, FunctionWaits, ImplMethod, ImportBinding, KNOWN_RECEIVER_PATH_PREFIX, LocaleScope, MacroUse, MethodOwner, PatternReceiver, PY_GLOBALS_REF_PATH, PY_IMPORT_PATH_PREFIX, PY_MODULE_PATH_PREFIX, PyImport, ReceiverStep, Reexport, RefSite, SkeletonEntry, StringLit, SuspenseBoundary, SymbolFact, TS_SPEC_PATH_PREFIX, TypeAlias, UNKNOWN_RECEIVER_PATH_PREFIX};
 pub use display::{display, display_json_value, display_message, is_forbidden, DISPLAY_MAX};
 pub use jsonc::sin_comentarios_jsonc;

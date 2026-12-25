@@ -27,6 +27,31 @@ pub fn repo_root() -> PathBuf {
 }
 
 
+/// Corre `git` en `dir` con la identidad mínima de los fixtures y
+/// devuelve su stdout recortado; si git falla, el test cae acá con el
+/// stderr de git. Las rutas van con `/` (Windows incluido).
+pub fn git_en(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
 pub fn run(dir: &Path, args: &[&str]) -> (i32, String, String) {
     let out = Command::new(bin())
         .args(args)

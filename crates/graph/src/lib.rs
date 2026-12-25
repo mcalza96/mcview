@@ -5608,17 +5608,61 @@ fn enlazar_constantes_19ey(
     }
     // Línea real de cada miembro directo, por archivo definidor.
     let mut member_lines: BTreeMap<String, BTreeMap<String, u32>> = BTreeMap::new();
+    // T-RUST-19FL (punto A): un miembro que llega a otra constante de
+    // otro archivo (`accion` nombra a `conSesion`, que vive en base)
+    // deja además una fila de módulo en el archivo definidor de la
+    // constante intermedia, a la línea del miembro: ese archivo
+    // también depende del destino, aunque nadie use después la
+    // constante exterior. La expansión se recuerda por constante.
+    let mut via_uses: BTreeMap<String, Vec<ViaUse>> = BTreeMap::new();
+    let mut expandidas: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
     for (rel, mapa) in &tablas {
         for tabla in mapa.values() {
             for miembro in &tabla.members {
-                if let MiembroResuelto::Simbolos(ids) =
-                    resolver_miembro_19ey(g, idx, &tablas, &imports, ts, rel, miembro)
-                {
-                    for sid in ids {
-                        let entrada = member_lines.entry(rel.to_owned()).or_default();
-                        let cur = entrada.entry(sid).or_insert(miembro.line);
-                        if miembro.line < *cur {
-                            *cur = miembro.line;
+                match resolver_miembro_19ey(g, idx, &tablas, &imports, ts, rel, miembro) {
+                    MiembroResuelto::Simbolos(ids) => {
+                        for sid in ids {
+                            let entrada = member_lines.entry(rel.to_owned()).or_default();
+                            let cur = entrada.entry(sid).or_insert(miembro.line);
+                            if miembro.line < *cur {
+                                *cur = miembro.line;
+                            }
+                        }
+                    }
+                    MiembroResuelto::Constante(f, n) => {
+                        if f != *rel {
+                            let targets = expandidas
+                                .entry((f.clone(), n.clone()))
+                                .or_insert_with_key(|(df, dn)| {
+                                    let mut targets: BTreeSet<String> = BTreeSet::new();
+                                    let mut vistos: BTreeSet<(String, String)> =
+                                        BTreeSet::new();
+                                    expandir_constante_19ey(
+                                        g,
+                                        idx,
+                                        &tablas,
+                                        &imports,
+                                        ts,
+                                        df,
+                                        dn,
+                                        &mut vistos,
+                                        &mut targets,
+                                    );
+                                    targets
+                                });
+                            for sid in targets.iter() {
+                                let fila = ViaUse {
+                                    origin: String::new(),
+                                    symbol: String::new(),
+                                    file: rel.clone(),
+                                    line: miembro.line,
+                                    via: miembro.name.clone(),
+                                };
+                                let lista = via_uses.entry(sid.clone()).or_default();
+                                if !lista.contains(&fila) {
+                                    lista.push(fila);
+                                }
+                            }
                         }
                     }
                 }
@@ -5629,12 +5673,10 @@ fn enlazar_constantes_19ey(
     // Usos: identidad de la constante según el import o el namespace
     // del archivo que la usa; el dueño sale del índice (sus locales
     // tapan al nombre, como en cualquier sitio léxico).
-    let mut via_uses: BTreeMap<String, Vec<ViaUse>> = BTreeMap::new();
     // T-RUST-19FJ: una constante exportada por un paquete propio se usa
     // en cientos de sitios; su definición y su expansión se buscan una
     // vez por (archivo, nombre).
     let mut definidas: BTreeMap<(String, String), Option<(String, String)>> = BTreeMap::new();
-    let mut expandidas: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
     let mut definir = |g: &Graph, ts: &mut Option<&mut TsCtx>, sig: String, nombre: &str| {
         definidas
             .entry((sig, nombre.to_owned()))

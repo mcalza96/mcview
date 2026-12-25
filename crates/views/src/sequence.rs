@@ -720,6 +720,63 @@ pub struct ReachSymbol {
     pub through_type: bool,
 }
 
+/// File -> `line:name` of each symbol reached in it, with a final `~` when
+/// only a type leads to it (`ReachResult::through_types`). Without the mark
+/// and joined to the file with `:`, an entry is the symbol's id again.
+pub type SymbolsByFile = BTreeMap<String, Vec<String>>;
+
+/// The whole reach by file, each file in one part only.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ReachByFile {
+    /// Some of its code is reached by calls.
+    pub code: SymbolsByFile,
+    /// Only a type leads to it, or only its types are reached, and it does
+    /// have code: a method call that did not resolve leaves just the type.
+    pub to_check: SymbolsByFile,
+    /// The graph has no function or class in it, only types (and, in Rust,
+    /// constants). What the extractor does not see as code lands here too.
+    pub only_types: SymbolsByFile,
+}
+
+impl ReachByFile {
+    /// `reach` must come from this same `graph`.
+    pub fn new(graph: &Graph, reach: &ReachResult) -> Self {
+        let idx = graph.index();
+        let through_types: BTreeSet<&str> =
+            reach.through_types_ids.iter().map(String::as_str).collect();
+        let mut all = SymbolsByFile::new();
+        let mut by_calls: BTreeSet<&str> = BTreeSet::new();
+        for s in reach.reachable_ids.iter().filter_map(|sid| idx.get(sid)) {
+            let past = through_types.contains(s.id.as_str());
+            if !past && s.kind != "type" {
+                by_calls.insert(&s.file);
+            }
+            let mark = if past { "~" } else { "" };
+            all.entry(s.file.clone())
+                .or_default()
+                .push(format!("{}:{}{mark}", s.line, s.name));
+        }
+        let with_code: BTreeSet<&str> = graph
+            .symbols
+            .iter()
+            .filter(|s| s.kind != "type")
+            .map(|s| s.file.as_str())
+            .collect();
+        let mut out = Self::default();
+        for (file, symbols) in all {
+            let part = if by_calls.contains(file.as_str()) {
+                &mut out.code
+            } else if with_code.contains(file.as_str()) {
+                &mut out.to_check
+            } else {
+                &mut out.only_types
+            };
+            part.insert(file, symbols);
+        }
+        out
+    }
+}
+
 /// A successful `reach_all` (Python's dict without the `error` key).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReachResult {

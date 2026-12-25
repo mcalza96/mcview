@@ -1,57 +1,17 @@
-# mcview — structural understanding, computed from today's AST
+# mcview — structural understanding
 
-Call mcview at two moments: BEFORE you change a file, and BEFORE you write new code. It answers
-from today's code in one call what otherwise takes reading twenty files, and it cannot be stale.
+Answers from today's code, in one call, what otherwise takes reading many files.
 
-## Which tool, by the question you are asking
+- Before editing code you did not write: `mcview_orient` (`impact: true` on a function: what breaks if it changes).
+- Before writing a function or module: `mcview_exists`, then `mcview_process` with `all: true` from the entry you extend.
+- After a change: `mcview_diff` against the base branch.
 
-- "What breaks if I change this file / module / symbol? Who uses it, what does it depend on?"
-  → `mcview_orient` (call it before your first edit of a file you did not write)
-- "What breaks if I change this function?" → `mcview_orient` with `impact: true`
-- "Does something like this already exist?" → `mcview_exists` (milliseconds; call it BEFORE
-  writing a new function or module)
-- "Everything this entry point reaches, before I add to it" → `mcview_process` with `all: true`
-- "What happens, step by step, when X?" → `mcview_process`
-- "Is this code dead? What is alive only through a test or an ambiguous name?" → `mcview_status`
-- "Every copy of this logic" → `mcview_duplicates`
-- "What did my change do to the structure?" → `mcview_diff`
-- "What is central here?" → `mcview_map`
-- "How does a request get from A to B, across repositories?" → `mcview_route`
-- "Draw how the system works" → `mcview_blueprint`
-- No config yet → every tool says so; run `mcview --init`.
+Firm evidence can be relied on; weak evidence is only a shared name. To find a symbol or read its source, use search.
 
-On the CLI (`mcview`, the same binary), the command for each question:
+On the CLI (`mcview`, the same binary):
 
 {{card}}
 
-## Common chains
-
-- Before writing: `mcview_exists` on your draft → `mcview_process` with `all: true` from the entry
-  you are extending. The branches a step-by-step narrative prunes are where a second
-  implementation of something that already exists gets born.
-- Before editing: `mcview_orient` on the file → read the users it lists with firm evidence.
-- After a change: `mcview_diff` against the base branch.
-
-"Who uses it" here separates FIRM evidence from names that are only ambiguous (weak evidence),
-which a plain call index does not. Use a code index for "where is symbol X, show me its source";
-use mcview for "what depends on this, what already exists, what is dead". Do not read a
-retrieval index's missing edge as dead code: on one 6.2k-symbol repository that turned 70
-hypotheses into 3,810.
-
-## `ask_the_user`: stop
-
-A result with a top-level `ask_the_user` rests on something nobody declared (for example, a
-flow's starting point inferred from mass). Stop and ask the user, with the candidates it lists,
-before reporting anything built on it. A flow that begins in the wrong place is a wrong answer,
-not a partial one, and the reader cannot tell.
-
-## Carry the `caveat`
-
-Every result has a `caveat` field; carry it into what you report.
-- `mass` is structural centrality, measured NOT to predict execution. Never "the most important code".
-- `DEAD_CANDIDATE` is a hypothesis, never a deletion order. A duplicate is a shape, not debt.
-- Flow is structure, not execution. It tells you WHICH code to read, never that you may skip
-  reading it, and it never authorises a change on its own.
-
-`--k`, `--hierarchy`, `--islands` and the full multi-view comparison take minutes on a large
-repo and stay on the CLI: ask the user to run them.
+If a result has `ask_the_user`, it rests on something nobody declared: stop and ask the user, with the candidates it lists.
+Carry each result's `caveat` into what you report. `DEAD_CANDIDATE` is a hypothesis: nothing here authorises a deletion or a change by itself.
+`--k`, `--hierarchy`, `--islands` and the full multi-view comparison take minutes on a large repo: ask the user to run them.

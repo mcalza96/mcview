@@ -685,13 +685,17 @@ fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
                 let scope =
                     serde_json::to_value(server.index.impact_scope())
                         .unwrap_or(Value::Null);
-                Ok(obj(vec![
+                let mut v = obj(vec![
                     ("target", Value::String(target)),
                     ("kind", Value::String("symbol".to_owned())),
                     ("impact", impact_v),
                     ("scope", scope),
                     ("caveat", Value::String(CAVEAT_IMPACT.to_owned())),
-                ]))
+                ]);
+                if !want("full") {
+                    crate::mcp_brief::impact(&mut v);
+                }
+                Ok(v)
             }
         };
     }
@@ -731,6 +735,9 @@ fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
     v["caveat"] = Value::String(format!("{CAVEAT_MASS} {CAVEAT_COHESION}"));
     if want("twins") {
         v["twins_caveat"] = Value::String(CAVEAT_TWINS.to_owned());
+    }
+    if !want("full") {
+        crate::mcp_brief::orient(&mut v);
     }
     Ok(v)
 }
@@ -1352,10 +1359,12 @@ fn impact_symbol_text(imp: &Value) -> String {
             entries.push(format!("\"{key}\": {}", compact_json(v)));
         }
     }
-    entries.push(format!(
-        "\"product_files\": {}",
-        compact_json(&files_of("product_files"))
-    ));
+    if o.contains_key("product_files") {
+        entries.push(format!(
+            "\"product_files\": {}",
+            compact_json(&files_of("product_files"))
+        ));
+    }
     let product = o
         .get("product")
         .and_then(Value::as_array)
@@ -1373,10 +1382,12 @@ fn impact_symbol_text(imp: &Value) -> String {
     if let Some(v) = o.get("other_total") {
         entries.push(format!("\"other_total\": {}", compact_json(v)));
     }
-    entries.push(format!(
-        "\"other_files\": {}",
-        compact_json(&files_of("other_files"))
-    ));
+    if o.contains_key("other_files") {
+        entries.push(format!(
+            "\"other_files\": {}",
+            compact_json(&files_of("other_files"))
+        ));
+    }
     for (k, v) in o {
         if !handled.contains(&k.as_str()) {
             entries.push(format!("{}: {}", compact_json(&Value::String(k.clone())), compact_json(v)));

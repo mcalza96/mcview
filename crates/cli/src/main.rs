@@ -11,6 +11,7 @@ mod check_dead;
 mod init;
 mod invocaciones;
 mod mcp;
+mod mcp_brief;
 mod modo;
 mod procedencia;
 #[cfg(test)]

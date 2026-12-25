@@ -1,36 +1,37 @@
 [
   {
     "name": "mcview_orient",
-    "description": "Who uses this file, module or symbol, what does it depend on, what breaks if I change it? Call it before your first edit of code you did not write. PRIMARY TOOL — call FIRST when you need to understand an area before touching it. Given a module, a path or a symbol it returns mass, cohesion, grades of liveness, who uses it, what it depends on, how you get in, what the paths cross first (the guards), where it reaches, and one concrete path you can verify by reading three functions. Answers 'how is X built', 'what do I touch if I change X', 'does this already exist'. With `impact: true` on a symbol (since 0.7.0) it answers only what breaks if that function changes: the complete chain of files that reach it.",
+    "description": "PRIMARY TOOL. Who uses this file, module or symbol, what it depends on, and what breaks if it changes. Call it before your first edit of code you did not write.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "target": {
           "type": "string",
-          "description": "A declared module, a file/directory path, a symbol name, or a seam literal (a table, an RPC, a route, a tool name). Accepted forms (since 0.7.0): `name`, `path::symbol`, `path:symbol`, `path:line`, `path:line:symbol`, `path#symbol`."
+          "description": "Module, file, directory, symbol, or seam literal (table, RPC, route, tool name). Forms: `name`, `path::symbol`, `path:symbol`, `path:line`, `path:line:symbol`, `path#symbol`."
         },
         "flow": {
           "type": "boolean",
-          "default": false,
-          "description": "Include the route: how you get in, what it crosses, where it reaches. Off by default: turn it on for the route, leave it off for a faster census-only brief."
+          "description": "Add the route: how you get in, what it crosses, where it reaches."
         },
         "twins": {
           "type": "boolean",
-          "default": false,
-          "description": "Include structural twins ('does this already exist'). Costs an order of magnitude more — turn on when about to WRITE."
+          "description": "Add structural twins. About ten times slower: use it when about to write."
         },
         "impact": {
           "type": "boolean",
-          "default": false,
-          "description": "For a SYMBOL target only (since 0.7.0): answer only the full chain that breaks if this function changes — every file that reaches it directly or indirectly through firm uses (module-level constants included, flagged `via`), product first and the rest apart, shortest path per file, no cap. A module-level use ends its branch and is named under module_terminated when other files import that file; ambiguous uses are named under ambiguous_uses and never followed. It follows executing code: a file that only uses a derived type does not appear. Incompatible with `flow`."
+          "description": "For a symbol: only the files that break if it changes, through any number of firm uses, product first. Ambiguous uses are named, not followed; a file that only uses a derived type does not appear. Not with `flow`."
+        },
+        "full": {
+          "type": "boolean",
+          "description": "Return a long answer whole; otherwise it is abbreviated and says what was left out."
         },
         "project": {
           "type": "string",
-          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+          "description": "mcview.<name>.toml"
         },
         "projectPath": {
           "type": "string",
-          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+          "description": "Repository, if not the server's folder"
         }
       },
       "required": [
@@ -40,50 +41,46 @@
   },
   {
     "name": "mcview_process",
-    "description": "Everything an entry point reaches (all: true), or what happens step by step from it. What happens and IN WHAT ORDER from an entry point — the narrative of a turn, step by step. Use it for process questions ('what happens when a user sends a message', 'how is the answer assembled') rather than place questions. A graph has no before and after; this reads the call order the AST keeps.",
+    "description": "What happens, step by step and in order, from an entry point; with `all: true`, everything it can reach.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "target": {
           "type": "string",
-          "description": "Entry point: a symbol name, a file or a declared module. Accepted forms (since 0.7.0): `name`, `path::symbol`, `path:symbol`, `path:line`, `path:line:symbol`, `path#symbol`. Use «project▸target» to cross repositories («project▸file:symbol» for one exact symbol there)."
+          "description": "Entry point: symbol, file or module. Forms: `name`, `path::symbol`, `path:symbol`, `path:line`, `path:line:symbol`, `path#symbol`. «project▸target» crosses repositories."
         },
         "to": {
           "type": "string",
-          "description": "Destination. Accepted forms (since 0.7.0): `name`, `path::symbol`, `path:symbol`, `path:line`, `path:line:symbol`, `path#symbol`. With it, nothing on a path to the destination is pruned by mass — which is usually the step that explains how the result is assembled."
+          "description": "Destination, same forms. Nothing on a path to it is pruned."
         },
         "all": {
           "type": "boolean",
-          "default": false,
-          "description": "Answer the OTHER question: not what happens in what order, but the whole SET of symbols this entry can reach — every line of work, weighted by the chain, plus the symbols above the floor with their location. Use it before WRITING, to see the ramifications the narrative prunes (it descends the heaviest call). Follows only unambiguous edges; `weak_only` counts what a name several symbols share would add. Incompatible with `to`."
+          "description": "The whole set of symbols the entry reaches, unordered. Use it before writing. Not with `to`."
         },
         "weak": {
           "type": "boolean",
-          "default": false,
-          "description": "With `all`, also follow edges that rest only on a name several symbols share (`new`, `as_str`). Off by default: that reach is not reach you can stand on."
+          "description": "With `all`, also follow edges that rest only on a shared name."
         },
         "full": {
           "type": "boolean",
-          "default": false,
-          "description": "With `all`, add `reachable_ids`: the sorted id of EVERY reached symbol (under the same edge rule as `reachable`), not only those above the floor. For comparing or intersecting the reach of several entries."
+          "description": "With `all`, add `reachable_ids`: every reached symbol."
         },
         "runtime": {
           "type": "boolean",
-          "default": false,
-          "description": "Mark which steps were SEEN executing, from the probe census. It confirms; it never rules out."
+          "description": "Mark the steps seen executing. It confirms; it never rules out."
         },
         "depth": {
           "type": "number",
           "default": 4,
-          "description": "With `all`, it does not prune anything: it only sets how deep the narrative used to MEASURE what fraction of the reach it would have shown."
+          "description": "With `all`, only the depth of the narrative used as comparison."
         },
         "project": {
           "type": "string",
-          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+          "description": "mcview.<name>.toml"
         },
         "projectPath": {
           "type": "string",
-          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+          "description": "Repository, if not the server's folder"
         }
       },
       "required": [
@@ -93,25 +90,24 @@
   },
   {
     "name": "mcview_route",
-    "description": "How does a request get from A to B, across repositories? Everything a message can traverse between two points of the WORKSPACE, across repositories. Returns the DAG that contains every path (not a sample), the exact chokepoints (proven by removal), and where it crosses from one repo to another.",
+    "description": "Every path a request can take between two points, across repositories, with the points it must cross.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "name": {
           "type": "string",
-          "description": "A route declared in [[routes]] of mcview.workspace.toml. Omit to list the declared ones."
+          "description": "Route declared in [[routes]] of mcview.workspace.toml. Omit to list them."
         },
         "projectPath": {
           "type": "string",
-          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+          "description": "Repository, if not the server's folder"
         }
-      },
-      "required": []
+      }
     }
   },
   {
     "name": "mcview_exists",
-    "description": "Does something like this already exist? Does this already exist? Checks a snippet or a file against the index by NAME and by SHAPE. Call it BEFORE writing a new function or module — this is the anti-duplication question, and it is the cheapest one here (milliseconds).",
+    "description": "Does this already exist? Compares code with the index by name and by shape, in milliseconds. Call it before writing a function or module.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -121,19 +117,19 @@
         },
         "path": {
           "type": "string",
-          "description": "Where it would live. Its extension picks the language the content is read in and compared against (.rs, .ts, .go, .py, ...)."
+          "description": "Where it would live; its extension sets the language."
         },
         "lang": {
           "type": "string",
-          "description": "Language id (rust, typescript, go, python, astro) when path is omitted or has no extension. Without either, the content is read as Python."
+          "description": "rust, typescript, go, python or astro, when `path` has no extension. Default: python."
         },
         "project": {
           "type": "string",
-          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+          "description": "mcview.<name>.toml"
         },
         "projectPath": {
           "type": "string",
-          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+          "description": "Repository, if not the server's folder"
         }
       },
       "required": [
@@ -143,49 +139,47 @@
   },
   {
     "name": "mcview_blueprint",
-    "description": "THE SKELETON OF A CONCEPTUAL DIAGRAM — call this when you have to DRAW how the system works for somebody who is not going to read the code. It returns the nodes (lines of work), the edges between them with TWO counts, the doors a user enters through, and the CUTS where the graph provably stops. It deliberately leaves `responsibility` empty on every node: that is your job, and it is the only part of the drawing no measurement gives.\nTHE CONTRACT, and it is not advice: do NOT add a node or an edge that is not in this output. Whoever reads your diagram is not going to check it against the code — an invented connection is worse for them than no diagram at all. An edge with `unambiguous: 0` resolved only through a shared name (measured on a real repo: 208 references between two modules, all of them the word `get`) — draw it dashed or leave it out. And draw the cuts AS CUTS: past a dispatch the target is chosen by name, and an arrow across it invents a call that does not happen.",
+    "description": "The nodes, edges, entrances and cuts for a diagram of how the system works. Do not add a node or edge that is not in the output. Draw an edge with `unambiguous: 0` dashed or leave it out, and draw the cuts as cuts. `responsibility` comes empty: you write it.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "project": {
           "type": "string",
-          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+          "description": "mcview.<name>.toml"
         },
         "projectPath": {
           "type": "string",
-          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+          "description": "Repository, if not the server's folder"
         }
-      },
-      "required": []
+      }
     }
   },
   {
     "name": "mcview_map",
-    "description": "What is central in this project? Where the system goes: usage mass per file, computed as a random walk seeded at the declared entry points. Answers 'what is central here'. Read the caveat — this is centrality, not importance, and it is measured NOT to predict execution.",
+    "description": "What is central here: structural mass per file. Centrality, not importance or execution.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "limit": {
           "type": "number",
-          "description": "Max rows to return.",
+          "description": "Max rows.",
           "default": 25,
           "minimum": 0
         },
         "project": {
           "type": "string",
-          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+          "description": "mcview.<name>.toml"
         },
         "projectPath": {
           "type": "string",
-          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+          "description": "Repository, if not the server's folder"
         }
-      },
-      "required": []
+      }
     }
   },
   {
     "name": "mcview_status",
-    "description": "Is this code dead, or alive only through a test or an ambiguous name? Symbols at one grade of liveness. 'Alive' is not a boolean: ALIVE_PRODUCT_WEAK (alive only through an ambiguous name) and ALIVE_NOT_PRODUCT (reachable, but never from a product root — a test, a script, or a directory declared in `dirs` and left out of `product_dirs`) are where entropy lives. DEAD_CANDIDATE is a hypothesis, never a deletion order. NO_DIRECT_USE (since 0.7.0): a query, not a level — functions with no firm direct use.",
+    "description": "Is this code dead, or alive only through a test or an ambiguous name? Symbols at one level of liveness. DEAD_CANDIDATE is a hypothesis, never a deletion order.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -199,127 +193,123 @@
             "DEAD_CANDIDATE",
             "NO_DIRECT_USE"
           ],
-          "description": "Omit for the census summary of all levels."
+          "description": "ALIVE_PRODUCT_WEAK: alive only through an ambiguous name. ALIVE_NOT_PRODUCT: only from tests, scripts or non-product folders. NO_DIRECT_USE: functions with no firm direct use. Omit for the totals."
         },
         "limit": {
           "type": "number",
-          "description": "Max rows to return.",
+          "description": "Max rows.",
           "default": 25,
           "minimum": 0
         },
         "project": {
           "type": "string",
-          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+          "description": "mcview.<name>.toml"
         },
         "projectPath": {
           "type": "string",
-          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+          "description": "Repository, if not the server's folder"
         }
-      },
-      "required": []
+      }
     }
   },
   {
     "name": "mcview_locks",
-    "description": "Connection contracts. A component is protected by a test; a connection is not — 'every request crosses the tenant resolver' is a property of every path. Without arguments it runs the contracts declared in the .toml. With from/to it PROPOSES where a lock is worth putting, and emits the TOML block.",
+    "description": "Checks the connection contracts declared in the .toml ('every request crosses the tenant resolver'). With `from` and `to`, proposes where to put one.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "from": {
           "type": "string",
-          "description": "Propose mode: the origin."
+          "description": "Origin."
         },
         "to": {
           "type": "string",
-          "description": "Propose mode: the sink."
+          "description": "Sink."
         },
         "project": {
           "type": "string",
-          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+          "description": "mcview.<name>.toml"
         },
         "projectPath": {
           "type": "string",
-          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+          "description": "Repository, if not the server's folder"
         }
-      },
-      "required": []
+      }
     }
   },
   {
     "name": "mcview_primitives",
-    "description": "Conceptual duplication, stage 1: the functions that reimplement a declared primitive. Lists every function using a raw marker ([primitives.<name>] raw: a call path like nix::sys::signal::kill, or a call with its literal like Command::new(\"kill\")) outside its canonical implementation. Without [primitives] in the .toml the answer is empty.",
+    "description": "Functions that reimplement a primitive declared in [primitives] of the .toml, outside its canonical implementation.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "project": {
           "type": "string",
-          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+          "description": "mcview.<name>.toml"
         },
         "projectPath": {
           "type": "string",
-          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+          "description": "Repository, if not the server's folder"
         }
-      },
-      "required": []
+      }
     }
   },
   {
     "name": "mcview_seams",
-    "description": "The literals through which this project joins others — routes, tool names, tables, RPCs. The seam between projects is made of STRINGS, so no call graph crosses it and no single-repo tool sees it. With workspace=true it joins every project's catalog and also reports SHARED STATE: two projects touching one table without ever calling each other, which is usually where the authorization surface lives.",
+    "description": "The strings that join this project to others: routes, tool names, tables, RPCs.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "workspace": {
           "type": "boolean",
-          "default": false
+          "description": "Join the catalogs of all projects and report the tables they share."
         },
         "project": {
           "type": "string",
-          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+          "description": "mcview.<name>.toml"
         },
         "projectPath": {
           "type": "string",
-          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+          "description": "Repository, if not the server's folder"
         }
-      },
-      "required": []
+      }
     }
   },
   {
     "name": "mcview_diff",
-    "description": "What did my change do to the structure? What a change did to the repository, against a git ref. Returns typed signals — never a single score, because a composite number is unfalsifiable and the moment it becomes a gate the number gets optimized instead of the code.",
+    "description": "What did my change do to the structure? Typed signals against a git ref, never a single score.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "ref": {
           "type": "string",
-          "description": "Git ref to compare against (e.g. HEAD, HEAD~1, a branch)."
+          "description": "Git ref to compare against (HEAD, HEAD~1, a branch)."
         },
         "fan_in": {
           "type": "integer",
           "default": 5,
-          "description": "`new_edges` lists the firm edges the change adds into a symbol that already had at least this many firm callers in the base."
+          "description": "`new_edges` lists firm edges into symbols that already had this many firm callers."
         },
         "from": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Entries whose firm reach is compared between `ref` and HEAD (repeatable `--from` in the CLI). For each entry, `alcance_perdido` lists the symbols it reached at `ref` and no longer reaches, with their HEAD liveness level; an entry gone from HEAD says so and still lists what it reached. Firm reach only: it does not cross processes."
+          "description": "Entries whose firm reach is compared; `alcance_perdido` lists what each no longer reaches."
         },
         "limit": {
           "type": "integer",
           "default": 25,
           "minimum": 0,
-          "description": "Maximum lost symbols listed per entry in `alcance_perdido`; `perdidos_fuera` counts the ones the limit left out."
+          "description": "Max lost symbols per entry; `perdidos_fuera` counts the rest."
         },
         "project": {
           "type": "string",
-          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+          "description": "mcview.<name>.toml"
         },
         "projectPath": {
           "type": "string",
-          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+          "description": "Repository, if not the server's folder"
         }
       },
       "required": [
@@ -329,62 +319,60 @@
   },
   {
     "name": "mcview_init",
-    "description": "Not served here: run `mcview --init` in the repository when another tool says there is no config. It derives a starter mcview.toml from what the project already declares, with the provenance of every root written next to it, for a human to review before believing numbers.",
+    "description": "Not served here: run `mcview --init` in the repository when a tool says there is no config.",
     "inputSchema": {
       "type": "object",
-      "properties": {},
-      "required": []
+      "properties": {}
     }
   },
   {
     "name": "mcview_duplicates",
-    "description": "Where is every copy of this logic? ALL structural duplicates of the project — every identical (Type-1/2) group and every near (Type-3) pair, uncapped (unlike the orient twins preview, capped at 4+4 places). With target, only the groups/pairs that touch that module, path or symbol. Answers 'list every duplication', not 'does this already exist' (that's mcview_orient with twins=true).",
+    "description": "Where is every copy of this logic? All identical groups and near pairs, uncapped.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "target": {
           "type": "string",
-          "description": "Optional. A declared module, a file/directory path, or a symbol name. Accepted forms (since 0.7.0): `name`, `path::symbol`, `path:symbol`, `path:line`, `path:line:symbol`, `path#symbol`. Omit (or all=true) for the whole project."
+          "description": "Only those that touch this module, path or symbol. Same forms as in mcview_orient."
         },
         "all": {
           "type": "boolean",
           "default": true,
-          "description": "List every duplicate. This mode never previews or caps: all=true is the default behaviour and is accepted for symmetry with the CLI `--duplicates [--all]`."
+          "description": "Accepted for symmetry with the CLI; the list is always complete."
         },
         "project": {
           "type": "string",
-          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+          "description": "mcview.<name>.toml"
         },
         "projectPath": {
           "type": "string",
-          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+          "description": "Repository, if not the server's folder"
         }
-      },
-      "required": []
+      }
     }
   },
   {
     "name": "mcview_latency",
-    "description": "Which awaits block a Next.js navigation and where: the chain Next runs (proxy/middleware, layouts, page or route) and, from each link over UNAMBIGUOUS edges, the `[latency]` seams in three sections — serial awaits that could be parallelized, seams reached more than once, and awaits before the first boundary (no loading.tsx, no Suspense). Structure, not execution: no timings.",
+    "description": "Which awaits block a Next.js navigation: serial ones, repeated seams, and those before the first boundary. Structure, no timings.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "target": {
           "type": "string",
-          "description": "A Next route (/portal/planta/[id]) or a page.tsx/route.ts file."
+          "description": "A Next route (/users/[id]) or a page.tsx/route.ts file."
         },
         "depth": {
           "type": "number",
           "default": 4,
-          "description": "How deep to descend over unambiguous edges from each chain link."
+          "description": "How deep to descend from each link."
         },
         "project": {
           "type": "string",
-          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+          "description": "mcview.<name>.toml"
         },
         "projectPath": {
           "type": "string",
-          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+          "description": "Repository, if not the server's folder"
         }
       },
       "required": [
@@ -394,21 +382,21 @@
   },
   {
     "name": "mcview_calls",
-    "description": "Where does each call inside one function go, and how was it resolved? Every call site of the target in appearance order: destination (file:line, or several with the list capped at 10 by weight plus an omitted count), the resolution recorded where the graph decided (qualified-path, trait, self, annotation, constructor, return, field, same-file, by-name-only, or unresolved), the receiver type when known, and whether the edge is strong. Sites with no destination in the project are listed as unresolved, never omitted. Answers 'where does this call go and can I trust the map', not 'what runs the whole flow' (mcview_process).",
+    "description": "Where each call inside one function goes and how it was resolved, unresolved ones included.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "target": {
           "type": "string",
-          "description": "A function. Accepted forms (since 0.7.0): `name`, `path::symbol`, `path:symbol`, `path:line`, `path:line:symbol`, `path#symbol`. A name defined more than once is an error listing the exact ids."
+          "description": "A function. Same forms as in mcview_orient."
         },
         "project": {
           "type": "string",
-          "description": "Workspace project to measure (uses mcview.<name>.toml). Omit for the default."
+          "description": "mcview.<name>.toml"
         },
         "projectPath": {
           "type": "string",
-          "description": "Absolute path to the repository to measure. Omit to use the directory the server was started in — pass it explicitly when the server is installed globally and serves more than one repo."
+          "description": "Repository, if not the server's folder"
         }
       },
       "required": [

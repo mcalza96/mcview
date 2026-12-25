@@ -884,11 +884,11 @@ fn tool_process(
         let weak = args.get("weak").map(truthy).unwrap_or(false);
         let outcome = alcanzar(&vgraph, &pcfg, &rank, &target, entrada.as_ref(), &opts, weak);
         let mut v: Value =
-            serde_json::from_str(&crate::cmd_sequence::reach_json(
-            &outcome,
-            args.get("full").map(truthy).unwrap_or(false),
-        ))
-        .unwrap_or(Value::Null);
+            serde_json::from_str(&crate::cmd_sequence::reach_json(&outcome, false))
+                .unwrap_or(Value::Null);
+        if args.get("full").map(truthy).unwrap_or(false) {
+            crate::mcp_brief::reach(&mut v, &vgraph, &outcome);
+        }
         if let Value::Object(m) = &mut v {
             if !m.contains_key("error") {
                 m.insert("caveat".to_owned(), Value::String(CAVEAT_REACH.to_owned()));
@@ -1445,7 +1445,7 @@ fn text_result(payload: &Value) -> Value {
                 // T-RUST-19FB: the impact answer is the one exception
                 // to the pretty printer (see `impact_text`).
                 Value::String(
-                    impact_text(payload).unwrap_or_else(|| {
+                    impact_text(payload).or_else(|| crate::mcp_brief::reach_text(payload)).unwrap_or_else(|| {
                         serde_json::to_string_pretty(&json_for_display(payload.clone()))
                             .unwrap_or_default()
                     }),

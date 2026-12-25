@@ -63,7 +63,7 @@
         },
         "full": {
           "type": "boolean",
-          "description": "With `all`, add `reachable_ids`: every reached symbol."
+          "description": "With `all`, every reached symbol under its file, files that only declare types apart."
         },
         "runtime": {
           "type": "boolean",

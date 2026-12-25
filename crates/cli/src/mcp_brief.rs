@@ -4,7 +4,9 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Map, Value};
+use mcview_views::graph::Graph;
+use mcview_views::sequence::{ReachByFile, ReachOutcome};
+use serde_json::{json, Map, Value};
 
 /// Above this many characters an answer is abbreviated.
 const ORIENT_LIMIT: usize = 8_000;
@@ -63,6 +65,57 @@ pub(crate) fn orient(v: &mut Value) {
     v["abbreviated"] = Value::from(
         "Long answer: each `*_omitted` counts the items left out of the list it names. Repeat the call with `full: true` to get them all.",
     );
+}
+
+/// `mcview_process` with `all` and `full`: every reached symbol under its
+/// file, the files with no code apart. The weighted list is left out: it repeats
+/// symbols that are already here, and the call without `full` gives it.
+pub(crate) fn reach(v: &mut Value, graph: &Graph, outcome: &ReachOutcome) {
+    let (Value::Object(m), ReachOutcome::Reached(r)) = (v, outcome) else {
+        return;
+    };
+    for k in ["symbols", "floor", "not_listed"] {
+        m.remove(k);
+    }
+    let by_file = ReachByFile::new(graph, r);
+    for (key, part) in [
+        ("files", &by_file.code),
+        ("files_to_check", &by_file.to_check),
+        ("files_only_types", &by_file.only_types),
+    ] {
+        if key == "files" || !part.is_empty() {
+            m.insert(key.to_owned(), json!(part));
+        }
+    }
+    let mut note = "Every reached symbol, as `line:name` under its file. `files`: code reached by calls. `files_to_check`: only a type leads there; a call may still. `files_only_types`: mcview found no function or class in the file. A final `~` marks a symbol only a type leads to.".to_owned();
+    if r.weak_only.is_some() {
+        note.push_str(" All of it stands on firm links; `weak_only` counts what doubtful ones would add, NOT listed here.");
+    }
+    m.insert("list".to_owned(), Value::from(note));
+}
+
+/// That answer as text: one line per file instead of one per symbol.
+pub(crate) fn reach_text(payload: &Value) -> Option<String> {
+    let shown = crate::cmd_common::json_for_display(payload.clone());
+    let m = shown.as_object()?;
+    if !(m.contains_key("list") && m.contains_key("files")) {
+        return None;
+    }
+    let text = |v: &Value| serde_json::to_string(v).unwrap_or_default();
+    let entries: Vec<String> = m
+        .iter()
+        .map(|(k, v)| match v.as_object() {
+            Some(files) if k.starts_with("files") && !files.is_empty() => {
+                let rows: Vec<String> = files
+                    .iter()
+                    .map(|(f, s)| format!("{}:{}", text(&Value::from(f.as_str())), text(s)))
+                    .collect();
+                format!("\"{k}\": {{\n{}\n}}", rows.join(",\n"))
+            }
+            _ => format!("\"{k}\": {}", text(v)),
+        })
+        .collect();
+    Some(format!("{{\n{}\n}}", entries.join(",\n")))
 }
 
 /// A folder: its own files, its subfolders and how many files are below.

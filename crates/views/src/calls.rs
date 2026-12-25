@@ -32,6 +32,29 @@ pub struct CallRow {
     pub target_count: usize,
     /// Destinations past the cap, never listed in full.
     pub omitted_target_count: usize,
+    /// The inner function the call is written in, when it is not the body of
+    /// the target itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<String>,
+}
+
+/// The target and the functions written inside it, each with its name if it
+/// is an inner one: what an inner function calls is code of the outer one.
+/// Only a function has them here, not a class with its methods. Two symbols
+/// with the same lines do not tell which one is inside, so neither is.
+fn with_inner<'a>(graph: &'a Graph, id: &'a str) -> Vec<(&'a str, Option<&'a str>)> {
+    let mut out = vec![(id, None)];
+    if let Some(t) = graph.symbol(id).filter(|t| t.kind == "function") {
+        out.extend(
+            graph
+                .symbols
+                .iter()
+                .filter(|s| s.kind == "function" && s.file == t.file && s.id != t.id)
+                .filter(|s| s.line >= t.line && s.end <= t.end && (s.line, s.end) != (t.line, t.end))
+                .map(|s| (s.id.as_str(), Some(s.name.as_str()))),
+        );
+    }
+    out
 }
 
 /// The `--calls` answer for one target symbol.
@@ -61,12 +84,14 @@ pub fn calls_for(
         .map(|w| ((w.origin.as_str(), w.target.as_str()), w.weight))
         .collect();
     let mut calls: Vec<CallRow> = Vec::new();
-    if let Some(sites) = graph.call_sites.get(&id) {
-        for s in sites {
+    let owners = with_inner(graph, &id);
+    let has_inner = owners.len() > 1;
+    for (owner, within) in owners {
+        for s in graph.call_sites.get(owner).into_iter().flatten() {
             let mut destinos: Vec<&String> = s.targets.iter().chain(s.weak_targets.iter()).collect();
             destinos.sort_by(|a, b| {
-                let wa = weights.get(&(id.as_str(), a.as_str())).copied().unwrap_or(0.0);
-                let wb = weights.get(&(id.as_str(), b.as_str())).copied().unwrap_or(0.0);
+                let wa = weights.get(&(owner, a.as_str())).copied().unwrap_or(0.0);
+                let wb = weights.get(&(owner, b.as_str())).copied().unwrap_or(0.0);
                 wb.partial_cmp(&wa)
                     .unwrap_or(std::cmp::Ordering::Equal)
                     .then_with(|| a.cmp(b))
@@ -86,8 +111,13 @@ pub fn calls_for(
                 omitted_target_count: target_count - shown.len(),
                 targets: shown,
                 target_count,
+                within: within.map(str::to_owned),
             });
         }
+    }
+    // Without inner functions the rows keep the graph's own order.
+    if has_inner {
+        calls.sort_by_key(|c| c.line);
     }
     let by_name_only_count = calls
         .iter()

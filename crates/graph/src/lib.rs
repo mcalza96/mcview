@@ -2334,6 +2334,31 @@ fn resolve(
             // venir de un `export *` (o reexportación) a un paquete
             // externo con certeza, también es externo; si algún archivo
             // propio de la cadena lo define, gana el propio.
+            //
+            // `X.m` where `X` is `export * as X from "./x"`: `m` belongs to
+            // that module and to nothing else, so a homonym elsewhere in the
+            // project never gets the link.
+            let espacio = match (
+                spec_marcado,
+                origin.strip_prefix(mcview_facts::MEMBER_OF_ORIGIN_PREFIX),
+            ) {
+                (Some(m), Some(x)) => {
+                    resolver_spec_ts(rel, m, g, &mut ts_ctx.as_deref_mut(), Some(x)).and_then(
+                        |a| espacio_por_cadena(g, &mut ts_ctx.as_deref_mut(), &a, x),
+                    )
+                }
+                _ => None,
+            };
+            if let Some(archivo) = &espacio {
+                let destinos = sym_ids(
+                    idx,
+                    destinos_por_cadena(g, idx, &mut ts_ctx.as_deref_mut(), archivo, name),
+                );
+                if !destinos.is_empty() {
+                    emitir_ts_resuelto(out, rel, *line, *fuerza, name, &destinos, es_llamada);
+                    continue;
+                }
+            }
             let mut externo = match spec_marcado {
                 Some(m) => {
                     if let Some(ts) = ts_ctx.as_deref_mut() {
@@ -2343,6 +2368,11 @@ fn resolve(
                     }
                 }
                 None => false,
+            };
+            externo |= espacio.is_some();
+            let origin = match spec_marcado {
+                Some(_) => "",
+                None => origin,
             };
             if !externo {
                 if let Some(m) = spec_marcado {
@@ -6708,6 +6738,41 @@ fn seguir_cadena(
         }
     }
     destinos.into_iter().collect()
+}
+
+/// The file `buscado` stands for when the chain from `primero` exports it as
+/// a whole module (`export * as buscado from "./x"`). `None` when it is
+/// anything else, or defined on the way.
+fn espacio_por_cadena(
+    g: &Graph,
+    ts: &mut Option<&mut TsCtx>,
+    primero: &str,
+    buscado: &str,
+) -> Option<String> {
+    let mut vistos: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut pila = vec![(primero.to_owned(), buscado.to_owned(), 0)];
+    while let Some((arch, nombre, prof)) = pila.pop() {
+        if prof > TOPE_REEXPORT || !vistos.insert((arch.clone(), nombre.clone())) {
+            continue;
+        }
+        if !directos_por_nombre(g, &arch, &nombre).is_empty() {
+            return None;
+        }
+        for (exp, orig, spec) in g.reexports.get(&arch).cloned().unwrap_or_default() {
+            let espacio = exp == nombre && orig == "*";
+            if !espacio && exp != nombre && (exp != "*" || nombre == "default") {
+                continue;
+            }
+            let sigue = if exp == "*" { nombre.clone() } else { orig };
+            if let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts, Some(&sigue)) {
+                if espacio {
+                    return Some(sig);
+                }
+                pila.push((sig, sigue, prof + 1));
+            }
+        }
+    }
+    None
 }
 
 /// T-RUST-19FG (punto 4): `true` cuando el nombre `nombre` no lo define

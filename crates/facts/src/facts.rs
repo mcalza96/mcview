@@ -64,6 +64,11 @@ pub const PY_GLOBALS_REF_PATH: &str = "<module-globals>";
 /// archivos; si no, el sitio se resuelve exactamente como hoy.
 pub const TS_SPEC_PATH_PREFIX: &str = "<ts-spec>:";
 
+/// Prefix in `RefSite::origin` of a TypeScript member site `X.m` whose `X`
+/// is a named import; the exported name of `X` follows. The module itself
+/// travels in `path` ([`TS_SPEC_PATH_PREFIX`]).
+pub const MEMBER_OF_ORIGIN_PREFIX: &str = "member-of:";
+
 /// Prefijo en `RefSite::path` de un sitio `valor.nombre` cuyo receptor
 /// tiene origen conocido sin especificador de módulo que decidir
 /// (T-RUST-19FG): una tabla constante local (`API.f` con

@@ -3040,6 +3040,20 @@ fn spec_receptor_de_propiedad(
     spec_de_raiz(raiz_de_cadena(obj), src, receptores, memo)
 }
 
+/// The exported name behind `X` in `X.m`, when `X` is a named import and the
+/// member hangs directly from it.
+fn importado_receptor<'a>(
+    propiedad: Node,
+    src: &str,
+    importados: &'a BTreeMap<String, (String, String)>,
+) -> Option<&'a str> {
+    let obj = propiedad.parent()?.child_by_field_name("object")?;
+    if obj.kind() != "identifier" {
+        return None;
+    }
+    importados.get(text(obj, src)).map(|(x, _)| x.as_str())
+}
+
 /// T-RUST-19FG: el nombre de la tabla constante local de la que cuelga
 /// el acceso cuyo miembro es `propiedad`, cuando la raíz de la cadena
 /// es esa tabla (sin un local que la tape) y el miembro está entre los
@@ -3695,11 +3709,17 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     // T-RUST-19BE (rework): a site is a call only when the node is the
     // callee of a call/new expression (bare identifier or the member
     // expression carrying a property); type and field reads are not.
+    // `<Comp/>` calls the component too; `<div>` names no function.
     let en_funcion = |node: Node| -> bool {
         node.parent().is_some_and(|p| {
-            matches!(p.kind(), "call_expression" | "new_expression")
-                && p.child_by_field_name("function")
-                    .is_some_and(|f| f.id() == node.id())
+            let campo = match p.kind() {
+                "call_expression" => "function",
+                "new_expression" => "constructor",
+                "jsx_opening_element" | "jsx_self_closing_element" => "name",
+                _ => return false,
+            };
+            p.child_by_field_name(campo).is_some_and(|f| f.id() == node.id())
+                && (campo != "name" || !text(node, src).starts_with(|c: char| c.is_lowercase()))
         })
     };
     let propiedad_llamada = |node: Node| -> bool {
@@ -4016,6 +4036,14 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                         &spec,
                         &mut ref_sites,
                     );
+                    // `X.m` with a named `X`: the graph needs to know which
+                    // export `X` is, since it may be `export * as X`.
+                    if let (Some(x), Some(sitio)) = (
+                        importado_receptor(n, src, &valor_importado),
+                        ref_sites.last_mut(),
+                    ) {
+                        sitio.origin = format!("{}{x}", mcview_facts::MEMBER_OF_ORIGIN_PREFIX);
+                    }
                 } else if let Some(raiz_tabla) =
                     receptor_tabla_conocida(n, src, &const_tables, &mut tapados)
                 {

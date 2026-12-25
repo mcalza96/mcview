@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 - `--sequence` and `mcview_sequence` without a destination: every call the entry itself makes is shown (it used to stop at 8), and types are no longer steps. The answer says how many types were named (`types_left_out` in JSON). Deeper levels keep the cap of 8, and `--to` and `--all` do not change.
+- Rust: `use crate::m::{self, X}` now binds the module, so `m::f()` is a firm use instead of an ambiguous one.
+- Rust and Go: the platform variants of one function (`#[cfg(unix)]` next to `#[cfg(windows)]`, `f_linux.go` next to `f_other.go`) are one destination, not homonyms. `--sequence` shows the first variant as the step; `--all`, `--impact` and `--orient` count every variant.
 
 ## [0.7.1] - 2026-12-25
 

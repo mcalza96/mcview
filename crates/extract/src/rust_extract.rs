@@ -3259,6 +3259,12 @@ fn use_argument(node: Node) -> Option<Node> {
 /// fail-open for them through its own glob flag.
 fn use_bindings(arg: Node, prefix: &[String], src: &str, out: &mut Vec<(String, Vec<String>)>) {
     match arg.kind() {
+        // `use a::b::{self, C};` binds the module `b` itself.
+        "self" => {
+            if let Some(last) = prefix.last() {
+                out.push((last.clone(), prefix.to_vec()));
+            }
+        }
         "identifier" => {
             let t = text(arg, src).to_owned();
             if !t.is_empty() {
@@ -3284,6 +3290,10 @@ fn use_bindings(arg: Node, prefix: &[String], src: &str, out: &mut Vec<(String, 
                 if let Some(segs) = path_segments(p, src) {
                     let mut full = prefix.to_vec();
                     full.extend(segs);
+                    // `{self as m}` names the prefix, not a child `self`.
+                    if full.len() > 1 && full.last().is_some_and(|s| s == "self") {
+                        full.pop();
+                    }
                     out.push((text(a, src).to_owned(), full));
                 }
             }

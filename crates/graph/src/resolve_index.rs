@@ -9,7 +9,7 @@
 use crate::intern::{InternTable, SymId};
 use crate::Graph;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 /// Banderas del filtro TS (T-OPT-03) que cambian el predicado sobre un
@@ -85,6 +85,8 @@ pub(crate) struct ResolveIndex {
     // despacho calificado los consulta por target y comparaba Strings.
     dueno: HashMap<SymId, SymId>,
     impl_traits: HashMap<SymId, HashSet<SymId>>,
+    /// Build conditions by symbol (`Graph::build_conds`).
+    build_conds: HashMap<SymId, BTreeSet<String>>,
     /// archivo → nombres exportados (por nombre o default) como conjunto
     /// (T-OPT-03): `exportada` deja de recorrer listas.
     exportados: HashMap<String, HashSet<String>>,
@@ -238,6 +240,11 @@ impl ResolveIndex {
             .iter()
             .map(|(k, ts)| (intern.get(k), ts.iter().map(|t| intern.intern(t)).collect()))
             .collect();
+        let build_conds = g
+            .build_conds
+            .iter()
+            .map(|(k, conds)| (intern.get(k), conds.clone()))
+            .collect();
         Self {
             intern,
             by_file,
@@ -256,6 +263,7 @@ impl ResolveIndex {
             file_id,
             dueno,
             impl_traits,
+            build_conds,
             exportados,
             filtrados: RefCell::new(HashMap::new()),
         }
@@ -323,6 +331,34 @@ impl ResolveIndex {
 
     pub(crate) fn impl_traits(&self, id: SymId) -> Option<&HashSet<SymId>> {
         self.impl_traits.get(&id)
+    }
+
+    /// Whether `targets` is a single destination: one symbol, or the build
+    /// variants of one function (`#[cfg(unix)] fn f` next to
+    /// `#[cfg(windows)] fn f`). The language only accepts the same name twice
+    /// in one module with one owner when the conditions exclude each other;
+    /// equal conditions (two `//go:build ignore` scripts) are not variants,
+    /// and neither are the methods of a trait impl.
+    pub(crate) fn one_destination(&self, targets: &[SymId]) -> bool {
+        let Some((&first, rest)) = targets.split_first() else {
+            return false;
+        };
+        if rest.is_empty() {
+            return true;
+        }
+        let place = |id: SymId| {
+            let dir = self.file(id).rsplit_once('/').map_or("", |(d, _)| d);
+            (self.symmod(id).unwrap_or(dir), self.dueno(id))
+        };
+        let mut seen: Vec<&BTreeSet<String>> = Vec::with_capacity(targets.len());
+        targets.iter().all(|&id| {
+            let Some(conds) = self.build_conds.get(&id) else {
+                return false;
+            };
+            let distinct = !seen.contains(&conds);
+            seen.push(conds);
+            distinct && place(id) == place(first) && self.impl_traits(id).is_none()
+        })
     }
 
     pub(crate) fn name_id(&self, s: &str) -> Option<SymId> {

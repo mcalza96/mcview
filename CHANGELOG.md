@@ -7,11 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-25
+
+Agents read less from mcview, and uses written in JavaScript are followed.
+
+**Tokens.** One editing task on Mantine (change functions and everything that
+depends on them), with one model (Hy4 flash), 7 runs per side:
+
+| Median of 7 runs | Without mcview | mcview before this change | mcview 0.7.1 |
+| --- | --- | --- | --- |
+| Input tokens, cached ones included | 4.45 M | 5.96 M | 4.97 M |
+| Input tokens not read from cache | 0.16 M | 0.28 M | 0.30 M |
+
+- 0.7.1 reads 17 % fewer input tokens than the previous mcview (p = 0.019).
+- **It does not save tokens on this task compared with not using mcview**, and
+  it still sends more uncached tokens, which usually cost more.
+- Quality did not fall: the automatic grader accepted 5, 4 and 6 of 7 runs.
+  With that few runs, this does not show that quality improved.
+- The groups did not all run at the same time.
+
+**Large JavaScript projects take longer the first time.** The first analysis of
+Babel went from 4.7 to 14.2 seconds, because its JavaScript is now read.
+
+### Added
+
+- MCP: `full: true` in `mcview_orient` returns an abbreviated answer whole.
+
+### Changed
+
 - Uses written in JavaScript files (`.js`, `.jsx`, `.mjs`, `.cjs`) are now followed like TypeScript ones — JavaScript over 256 KB is not read and is counted in the measured scope, and JavaScript itself never reports duplicates, homonyms or dead candidates.
-- Mixed Go/Rust + TypeScript/Python repositories now resolve each file with its own language's rules (e.g. `tsconfig` aliases under `language = "go"`), and same-name lookups no longer cross languages.
-- JavaScript names no longer fall back to unrelated same-name symbols: a file's own top-level declaration wins, `value.name` does not reach another script's top-level declaration (except through `window` or `globalThis`), a script does not see a module's exports without importing them, and a package that is not the project's is external.
 - MCP: long `mcview_orient` answers are abbreviated. They say what was left out, and `full: true` returns them whole; the CLI `--json` output does not change. Tool descriptions and server instructions are shorter.
 - Hook notices are shorter: nearby paths are relative, dependencies are a count, and the full-view command appears once per session.
+
+### Fixed
+
+- Mixed Go/Rust + TypeScript/Python repositories now resolve each file with its own language's rules (e.g. `tsconfig` aliases under `language = "go"`), and same-name lookups no longer cross languages.
+- JavaScript names no longer fall back to unrelated same-name symbols: a file's own top-level declaration wins, `value.name` does not reach another script's top-level declaration (except through `window` or `globalThis`), a script does not see a module's exports without importing them, and a package that is not the project's is external.
 
 ## [0.7.0] - 2026-12-25
 

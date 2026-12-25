@@ -371,7 +371,8 @@ if let Some(entry) = args.sequence.clone() {
             {
                 println!("  ── EVERY REACHED SYMBOL ({}) ──", r.reachable_ids.len());
                 for id in &r.reachable_ids {
-                    println!("  {}", display(id));
+                    let past = r.through_types_ids.binary_search(id).is_ok();
+                    println!("  {}{}", display(id), if past { "  ~type" } else { "" });
                 }
             }
         }

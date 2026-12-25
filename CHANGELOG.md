@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- `--sequence` and `mcview_sequence` without a destination: every call the entry itself makes is shown (it used to stop at 8), and types are no longer steps. The answer says how many types were named (`types_left_out` in JSON). Deeper levels keep the cap of 8, and `--to` and `--all` do not change.
+
 ## [0.7.1] - 2026-12-25
 
 Agents read less from mcview, and uses written in JavaScript are followed.

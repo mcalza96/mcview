@@ -186,8 +186,10 @@ costs a review.
 
 ### The narrative, and the set it cuts out of
 
-`--sequence` answers *what happens and in what order*. To stay readable it descends the heaviest
-call at each level, so it is a **narrative with a cut**. `--all` answers the other question —
+`--sequence` answers *what happens and in what order*. It shows every
+call the entry itself makes; below that, to stay readable, it descends the 8 heaviest calls of each
+step, so it is a **narrative with a cut** (it says how many it left out). Types do not run, so they
+are counted, not narrated. `--all` answers the other question —
 *which edges can this flow take at all* — and it is a **set**, not an order:
 
 ```

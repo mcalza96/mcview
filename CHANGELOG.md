@@ -33,6 +33,11 @@ count neither way; a function without an answer counts as fully missed.
 - Extra files are possible too: in the Prisma repository, also used during
   development, about one listed file in four is not affected.
 - Python, Go and Rust were not part of this comparison.
+- In a repository that mixes languages, check `language` in `mcview.toml`.
+  With a `go.mod` or a `Cargo.toml` at the root, `--init` picks that
+  language, and TypeScript imports through path aliases (`@/…`) are then not
+  followed: `--impact` reports those uses as ambiguous and lists almost
+  nothing. Set `language = "typescript"` to analyse the TypeScript side.
 
 **Tokens.** On one private TypeScript repository, an agent (Hy4 flash) asked
 which files five functions affect read a median of 2.2 million tokens with

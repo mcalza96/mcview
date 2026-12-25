@@ -509,18 +509,19 @@ fn ayuda_y_documentacion_nombran_el_impacto_y_su_que_sigue() {
     assert!(mcp_ref.contains("impact"), "skill mcp.md names impact");
     let skill = leer("skills/mcview/SKILL.md");
     assert!(skill.contains("--impact"), "SKILL.md names --impact");
-    // The changelog's Unreleased section carries the (since ...) mark.
+    // The changelog's section of the release that shipped the flag carries
+    // the (since ...) mark.
     let change = leer("CHANGELOG.md");
-    let unreleased = change
-        .split("[Unreleased]")
+    let released = change
+        .split("\n## [0.7.0]")
         .nth(1)
-        .expect("Unreleased section")
+        .expect("0.7.0 section")
         .split("\n## ")
         .next()
         .expect("section end");
-    assert!(unreleased.contains("--impact"), "{unreleased}");
+    assert!(released.contains("--impact"), "{released}");
     assert!(
-        unreleased.contains("(since 0.7.0)"),
-        "the since mark travels with the new flag: {unreleased}"
+        released.contains("(since 0.7.0)"),
+        "the since mark travels with the new flag: {released}"
     );
 }

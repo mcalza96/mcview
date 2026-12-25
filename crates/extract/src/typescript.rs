@@ -333,7 +333,8 @@ fn is_functional(node: Node, src: &str) -> bool {
 /// `declare`, bloque ambiental), queda la primera. Dos funciones del
 /// mismo nombre en contenedores distintos (otro ámbito, otra clase, ramas
 /// de un `if`) nunca se juntan, y dos cuerpos seguidos sin firmas tampoco
-/// (redeclaración corriente, no sobrecarga).
+/// (redeclaración corriente, no sobrecarga). T-RUST-19FM: los comentarios
+/// entre hermanas no cortan la racha; otra sentencia entre medio sí.
 fn firmas_sobrecarga_suprimidas(root: Node, src: &str) -> BTreeSet<usize> {
     fn desenvolver(mut n: Node) -> Node {
         loop {
@@ -385,6 +386,12 @@ fn firmas_sobrecarga_suprimidas(root: Node, src: &str) -> BTreeSet<usize> {
         };
         for hija in children_of(cont) {
             if !hija.is_named() {
+                continue;
+            }
+            // T-RUST-19FM: un comentario (línea, bloque o JSDoc) entre
+            // firmas, o entre la última firma y el cuerpo, no corta la
+            // racha; cualquier otra sentencia entre medio sí.
+            if hija.kind() == "comment" {
                 continue;
             }
             let decl = desenvolver(hija);

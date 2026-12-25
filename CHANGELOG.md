@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-25
+
+`--orient <file>::<symbol> --impact` answers "what is affected if I change
+this function?", and imports resolve in many more projects.
+
+**How far to trust `--impact`.** Before this release we compared it once with
+the TypeScript compiler on five public repositories that were not used to
+develop it, 60 random functions each. Files that only re-export the function
+count neither way; a function without an answer counts as fully missed.
+
+| Repository | Listed files that are right | Affected files that are listed |
+| --- | --- | --- |
+| better-auth | 100.0 % | 95.6 % |
+| OpenMAIC | 100.0 % | 96.0 % |
+| AiToEarn | 97.2 % | 95.4 % |
+| agentmemory | 99.8 % | 89.6 % |
+| styled-components | 97.0 % | 14.5 % |
+
+- Our target was 95 % on both columns: three of the five reach it.
+- **A file that is not listed may still be affected.** In styled-components
+  nearly everything goes through one `Proxy` object that mcview does not
+  follow. Two projects used during development, zod and jest, list 69 % and
+  51 % of the affected files.
+- Extra files are possible too: in the Prisma repository, also used during
+  development, about one listed file in four is not affected.
+- Python, Go and Rust were not part of this comparison.
+- In a repository that mixes languages, check `language` in `mcview.toml`.
+  With a `go.mod` or a `Cargo.toml` at the root, `--init` picks that
+  language, and TypeScript imports through path aliases (`@/…`) are then not
+  followed: `--impact` reports those uses as ambiguous and lists almost
+  nothing. Set `language = "typescript"` to analyse the TypeScript side.
+
+**Tokens.** On one private TypeScript repository, an agent (Hy4 flash) asked
+which files five functions affect read a median of 2.2 million tokens with
+mcview and 5.9 million without it (8 runs each, not run at the same time),
+with equally correct answers. That is one model and one kind of question; we
+have not shown a saving on everyday coding tasks.
+
 When you upgrade:
 
 - `project.root` in `mcview.toml` without a git repository has to stay

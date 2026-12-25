@@ -14,6 +14,26 @@ use mcview_views::sequence::{
     TraceOptions, TraceOutcome,
 };
 
+/// `trace_json` plus how many types the walk named without counting them as
+/// steps; the key is absent when there were none.
+pub(crate) fn trace_json_with_types(
+    graph: &mcview_views::Graph,
+    outcome: &mcview_views::sequence::TraceOutcome,
+) -> String {
+    let text = trace_json(outcome);
+    let TraceOutcome::Traced(r) = outcome else {
+        return text;
+    };
+    let types = mcview_views::sequence::types_left_out(graph, r);
+    match serde_json::from_str::<serde_json::Value>(&text) {
+        Ok(mut v) if types != 0 => {
+            v["types_left_out"] = types.into();
+            serde_json::to_string_pretty(&v).unwrap_or(text)
+        }
+        _ => text,
+    }
+}
+
 /// JSON de `trace` con las claves exactas de `views/sequence.py`.
 pub(crate) fn trace_json(outcome: &mcview_views::sequence::TraceOutcome) -> String {
     match outcome {
@@ -363,7 +383,7 @@ if let Some(entry) = args.sequence.clone() {
         _ => None,
     };
     if args.json {
-        println!("{}", trace_json(&outcome));
+        println!("{}", trace_json_with_types(graph_ref, &outcome));
         return codigo_json(error, &entry);
     }
     if let Some(e) = error {

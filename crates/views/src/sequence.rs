@@ -308,6 +308,10 @@ fn step(
         if target == sid || !vistos_destino.insert(target.clone()) {
             continue; // the same function called thrice is ONE narrative step
         }
+        // A type never runs: it is not a step (`types_left_out` counts them).
+        if inside.is_none() && idx.get(&target).is_some_and(|t| t.kind == "type") {
+            continue;
+        }
         ordered.push((line, target));
     }
 
@@ -330,7 +334,11 @@ fn step(
                 .partial_cmp(&rank.get(a.1.as_str()).copied().unwrap_or(0.0))
                 .unwrap_or(Ordering::Equal)
         });
-        by_mass.truncate(top);
+        // What the entry itself calls is the question: at the default cap that
+        // level is whole. A caller asking for fewer gets fewer everywhere.
+        if !(seen.is_empty() && top == TOPE_POR_NIVEL) {
+            by_mass.truncate(top);
+        }
         node.pruned = ordered.len() - by_mass.len();
         chosen = by_mass;
     }
@@ -551,6 +559,30 @@ fn trace_core(
         candidates: Vec::new(),
         excluded: Vec::new(),
     }))
+}
+
+/// Distinct types named by the expanded steps of a walk without
+/// destination: they are not steps, and the answer says how many there were.
+pub fn types_left_out(graph: &Graph, r: &TraceResult) -> usize {
+    fn descend(graph: &Graph, idx: &SymbolIndex, n: &StepNode, out: &mut BTreeSet<String>) {
+        if n.steps.is_empty() && n.repeats.is_some() {
+            return; // cut by depth or by a cycle: not expanded
+        }
+        for (_, t) in graph.call_order.get(&n.id).into_iter().flatten() {
+            if t != &n.id && idx.get(t).is_some_and(|s| s.kind == "type") {
+                out.insert(t.clone());
+            }
+        }
+        for s in &n.steps {
+            descend(graph, idx, s, out);
+        }
+    }
+    if r.dst.is_some() {
+        return 0;
+    }
+    let mut out = BTreeSet::new();
+    descend(graph, &graph.index(), &r.tree, &mut out);
+    out.len()
 }
 
 // ------------------------------------------------------------------- reach
@@ -1104,6 +1136,12 @@ pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> Str
         f.push(String::new());
     }
     report_descend(&idx, cfg, &r.tree, 0, &mut f);
+    let types = types_left_out(graph, r);
+    if types != 0 {
+        f.push(format!(
+            "\n  {types} types are named along the way; they do not run, so they are not steps"
+        ));
+    }
     f.join("\n") + "\n"
 }
 

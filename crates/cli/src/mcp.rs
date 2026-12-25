@@ -945,7 +945,7 @@ fn tool_process(
     };
     let (vgraph, rank, pcfg, entrada) = ground(server, dst.as_deref())?;
     let outcome = trazar(&vgraph, &pcfg, &rank, &target, entrada.as_ref(), &opts);
-    let mut v: Value = serde_json::from_str(&crate::cmd_sequence::trace_json(&outcome)).unwrap_or(Value::Null);
+    let mut v: Value = serde_json::from_str(&crate::cmd_sequence::trace_json_with_types(&vgraph, &outcome)).unwrap_or(Value::Null);
     if let Value::Object(m) = &mut v {
         m.insert("caveat".to_owned(), Value::String(CAVEAT_ORDER.to_owned()));
         if let TraceOutcome::Traced(r) = &outcome {

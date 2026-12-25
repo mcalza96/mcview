@@ -41,5 +41,6 @@ mod render_parity;
 mod rust_19bo;
 mod seams_parity;
 mod sequence_parity;
+mod sequence_steps_072;
 mod services_route_locks_parity;
 mod walkthrough_parity;

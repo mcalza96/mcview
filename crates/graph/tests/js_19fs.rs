@@ -250,9 +250,10 @@ fn js_commonjs_es_modulo_y_su_nombre_libre_no_se_une() {
 }
 
 // Punto 2 (contraste): un `.js` pelado, sin marcas CommonJS ni ES, es un
-// script global y sus nombres libres sí se unen como hoy.
+// script global: no ve lo que exporta un módulo sin importarlo, así que
+// su nombre libre no se une a él.
 #[test]
-fn js_sin_marcas_es_script_y_su_nombre_libre_se_une() {
+fn js_sin_marcas_es_script_y_su_nombre_libre_no_se_une_a_un_modulo() {
     let mapa = hechos_por_ruta(vec![
         (
             "origen.ts",
@@ -271,8 +272,8 @@ fn js_sin_marcas_es_script_y_su_nombre_libre_se_une() {
     let llamador = id_de(&g, "suelto.js", "llamador_libre");
     let destino = id_de(&g, "origen.ts", "destino_libre");
     assert!(
-        aristas(&g, &llamador).contains(&destino),
-        "el script .js comparte nombres libres con otros archivos: {:?}",
+        !aristas(&g, &llamador).contains(&destino),
+        "el script .js no alcanza la exportación de un módulo: {:?}",
         aristas(&g, &llamador)
     );
 }

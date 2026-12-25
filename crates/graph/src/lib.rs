@@ -2066,6 +2066,18 @@ fn resolve(
     // no une sus nombres libres pelados a otros archivos: un nombre simple
     // sin enlace ni marca solo puede ser un global o un símbolo propio.
     let js_modulo = mcview_extract::is_javascript_path(rel) && facts.is_module;
+    // Líneas donde un `.js` nombra el objeto global: ahí `window.nombre`
+    // sí lleva a la declaración suelta de otro script.
+    let lineas_objeto_global: BTreeSet<_> = if mcview_extract::is_javascript_path(rel) {
+        facts
+            .ref_sites
+            .iter()
+            .filter(|s| matches!(s.1.as_str(), "window" | "globalThis" | "self" | "global"))
+            .map(|s| s.0)
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
     for (line, name, fuerza, lexico, path, es_macro_sitio, origin, es_llamada) in sitios {
         // T-RUST-19EB: un método sobre una variable de patrón cuyo campo
         // se declara en otro archivo sintetiza la ruta del tipo del
@@ -2113,10 +2125,13 @@ fn resolve(
         // TypeScript el `None` deja el pase intacto.
         let solo_ts = lang_es("typescript");
         let filtro = |importado: bool, lexico: bool, externo: bool| TsFiltro {
-            es_modulo: facts.is_module,
+            // Un script JavaScript tampoco ve lo que exporta un módulo sin
+            // importarlo: solo ambientales y topes de otros scripts.
+            es_modulo: facts.is_module || mcview_extract::is_javascript_path(rel),
             importado,
             lexico,
             externo,
+            miembro_js: false,
         };
         // T-RUST-19FG (punto 3): la clave de un objeto literal no es
         // uso de nada: su sitio marcado se omite entero, sin arista
@@ -2427,7 +2442,13 @@ fn resolve(
                 rs_ctx,
                 &rs_uses,
                 rs_glob,
-                Some(&filtro(false, *lexico, externo)),
+                Some(&TsFiltro {
+                    miembro_js: !*lexico
+                        && !receptor_conocido
+                        && mcview_extract::is_javascript_path(rel)
+                        && !lineas_objeto_global.contains(line),
+                    ..filtro(false, *lexico, externo)
+                }),
                 debil_si_libre,
                 *es_macro_sitio,
                 origin,
@@ -4440,7 +4461,7 @@ struct TsCtx {
     /// un paquete con nombre propio nunca es externo.
     nombres_paquetes: Option<std::rc::Rc<BTreeSet<String>>>,
     /// T-RUST-19FA: memo (dir del llamante, paquete) → externo cierto.
-    externos: BTreeMap<(String, String), bool>,
+    externos: BTreeMap<(String, String, bool), bool>,
     /// T-RUST-19FJ: paquetes propios del proyecto por `name` (escaneo
     /// del disco bajo el tope, una vez por construcción), con las
     /// entradas declaradas listas para sondar. Dos `package.json` con
@@ -5277,7 +5298,10 @@ impl TsCtx {
         // así que un `package.json` sobre la raíz medida (hasta la
         // carpeta del toml) también puede declarar el paquete.
         let dir = self.en_espacio(dir_de(llamante));
-        let clave = (dir.clone(), paquete.clone());
+        // En un `.js`, un paquete que no es del proyecto es externo aunque
+        // ningún `package.json` lo declare: nada más puede nombrarlo.
+        let js = mcview_extract::is_javascript_path(llamante);
+        let clave = (dir.clone(), paquete.clone(), js);
         if let Some(hit) = self.externos.get(&clave) {
             return *hit;
         }
@@ -5305,7 +5329,7 @@ impl TsCtx {
                 }
                 d = padre_de(d);
             }
-            declarado && !self.nombres_de_paquetes().contains(&paquete)
+            (declarado || js) && !self.nombres_de_paquetes().contains(&paquete)
         };
         self.externos.insert(clave, resultado);
         resultado
@@ -6286,7 +6310,17 @@ fn resolver_miembro_19ey(
     if !directos.is_empty() || g.es_modules.contains(archivo) {
         return MiembroResuelto::Simbolos(directos);
     }
-    MiembroResuelto::Simbolos(por_nombre_global(&miembro.name))
+    let mut globales = por_nombre_global(&miembro.name);
+    if mcview_extract::is_javascript_path(archivo) {
+        // Un script `.js` solo ve ambientales y topes de otros scripts.
+        globales.retain(|sid| {
+            g.symbols.get(sid).is_some_and(|s| {
+                !g.es_modules.contains(&s.file)
+                    || g.ambient.contains(&(s.file.clone(), s.name.clone()))
+            })
+        });
+    }
+    MiembroResuelto::Simbolos(globales)
 }
 
 /// T-RUST-19EY: símbolos que una constante alcanza, siguiendo la cadena
@@ -6933,6 +6967,10 @@ struct TsFiltro {
     /// mismo archivo (una función local homónima sigue recibiendo sus
     /// usos); ningún símbolo de otro archivo recibe el sitio.
     externo: bool,
+    /// Miembro de un valor cualquiera en un `.js` (`valor.nombre`): un
+    /// valor no lleva a la variable suelta de otro script. La excepción,
+    /// el objeto global (`window.nombre`), la descarta el llamante.
+    miembro_js: bool,
 }
 
 /// T-RUST-19C: el pase global por nombre de la fila TypeScript (reglas 0
@@ -6989,13 +7027,22 @@ fn filtrar_ts(
             .copied()
             .filter(|&t| idx.file_of(t) == rel_id),
     );
+    // En JavaScript, un nombre suelto declarado en el nivel superior del
+    // propio archivo es ese: ningún homónimo de otro archivo compite.
+    if f.lexico
+        && mcview_extract::is_javascript_path(rel)
+        && mismos.iter().any(|&t| idx.top_level(t))
+    {
+        return mismos;
+    }
     let banderas = ResolveIndex::banderas(name.chars().count() == 1, f.es_modulo, f.lexico);
     let externos = idx.candidatos_externos(clave, targets, banderas);
     mismos.extend(
         externos
             .iter()
             .copied()
-            .filter(|&t| idx.file_of(t) != rel_id),
+            .filter(|&t| idx.file_of(t) != rel_id)
+            .filter(|&t| !(f.miembro_js && idx.es_suelto_de_script(t))),
     );
     mismos
 }

@@ -227,6 +227,7 @@ When you upgrade:
   declared — an enum member, a class/interface/type property, a
   parameter, `catch` binding or destructuring key — is not a use of
   a same-named symbol either; the shorthand `{ ok }` still is.
+- TypeScript/JavaScript (since 0.7.0): `X.f()` (also `X?.f()`, `X["f"]` and `X.g.f()`) with `X` imported from a specifier that resolves to no project file no longer counts as a firm use of a same-named top-level symbol in another file; it stays ambiguous, so it does not drag that file into `--impact`, while an own package with no entry found keeps its firm reading and a certainly external specifier still joins nothing.
 - TypeScript and JavaScript (since 0.7.0): `tsconfig.json`/`jsconfig.json`
   are now read as TypeScript reads them: `//` and `/* */` comments,
   trailing commas and a leading BOM no longer discard every `paths`

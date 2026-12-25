@@ -107,6 +107,11 @@ pub const PY_IMPORT_PATH_PREFIX: &str = "<py-import>:";
 /// sitio si su único destino en firme sería una función libre. Sin
 /// la marca, el sitio se resuelve como hasta hoy (hechos anteriores
 /// a la marca conservan su lectura).
+/// T-RUST-19FK (since 0.7.0): la misma ambigüedad cubre una clase,
+/// un tipo o una constante de nivel superior como destino único, y
+/// en Python todo acceso por atributo que no resolvió directo
+/// contra un módulo propio (el receptor no lleva por sí solo al
+/// destino).
 pub const UNKNOWN_RECEIVER_PATH_PREFIX: &str = "<unknown-receiver>:";
 
 /// One reference site `(line, name, fuerza, lexico)` in walk order, plus
@@ -139,6 +144,12 @@ pub struct RefSite {
     /// de un par de objeto literal (`{ ok: true }`), que no es uso de
     /// ningún símbolo; el grafo omite ese sitio entero. Se omite si
     /// está vacío para que los hechos existentes lean igual.
+    /// T-RUST-19FK (since 0.7.0): en la misma fila, `"decl-name"`
+    /// marca el nombre de una declaración —miembro de enum,
+    /// propiedad o método de clase/interfaz/tipo, ligadura de
+    /// parámetro, `catch` o desestructuración— que nombra lo que se
+    /// está creando y no al homónimo de otro archivo; el grafo omite
+    /// ese sitio entero, igual que la clave.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub origin: String,
     /// T-RUST-19BE (rework ronda 1): the extractor marked this site as an

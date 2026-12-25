@@ -187,6 +187,21 @@ When you upgrade:
   keep their firm resolution. In TypeScript, an object-literal key
   (`{ ok: true }`) is no longer a use either; the shorthand (`{ ok }`)
   still is.
+- A name after a dot (`x.f`, `x?.f`, `x["f"]`) no longer counts as a
+  firm use of a same-named module-level symbol of another file
+  (since 0.7.0) in TypeScript/JavaScript and Python: it is firm only
+  when the receiver leads to that symbol — an imported module or
+  namespace (also through a re-export chain), a constant table that
+  contains it, the class that owns the member, or a known receiver
+  type. An imported receiver that is not a module (an object, an
+  enum, an instance) gives no firmness by itself, so `stores.auth`
+  and `Svc.Asana` stay ambiguous for a free function, class, type or
+  constant of a third file instead of dragging it into `--impact`.
+  The use does not disappear: it becomes ambiguous, so it does not
+  create false dead candidates. In TypeScript the name being
+  declared — an enum member, a class/interface/type property, a
+  parameter, `catch` binding or destructuring key — is not a use of
+  a same-named symbol either; the shorthand `{ ok }` still is.
 - TypeScript and JavaScript (since 0.7.0): `tsconfig.json`/`jsconfig.json`
   are now read as TypeScript reads them: `//` and `/* */` comments,
   trailing commas and a leading BOM no longer discard every `paths`

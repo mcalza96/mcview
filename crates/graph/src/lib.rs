@@ -2012,8 +2012,11 @@ fn resolve(
         };
         // T-RUST-19FG (punto 3): la clave de un objeto literal no es
         // uso de nada: su sitio marcado se omite entero, sin arista
-        // ni fila de sitio.
-        if solo_ts && origin == "object-key" {
+        // ni fila de sitio. T-RUST-19FK (punto 4): lo mismo para el
+        // nombre de una declaración (miembro de enum, propiedad de
+        // clase/interfaz/tipo, ligadura de parámetro, `catch` o
+        // desestructuración), que nombra lo que se está creando.
+        if solo_ts && (origin == "object-key" || origin == "decl-name") {
             continue;
         }
         // T-RUST-19FA: un sitio marcado (`TS_SPEC_PATH_PREFIX` + spec)
@@ -2128,7 +2131,17 @@ fn resolve(
             continue;
         }
         if solo_ts {
-            if let Some((importado, spec)) = facts.imports.get(name) {
+            // T-RUST-19FK: el enlace de import (`imports`: nombre local
+            // → importado) solo gobierna lecturas simples (`lexico`).
+            // Un nombre tras un punto (`stores.auth`, `ns["f"]`) no es
+            // el importado homónimo del archivo: su receptor manda, y
+            // entra por la rama de receptor marcado de abajo.
+            let enlace_import = if *lexico {
+                facts.imports.get(name)
+            } else {
+                None
+            };
+            if let Some((importado, spec)) = enlace_import {
                 if refer_ts_importado(
                     g,
                     idx,
@@ -2246,6 +2259,25 @@ fn resolve(
                     }
                 }
             }
+            // T-RUST-19FK (punto 3): un receptor marcado cuyo
+            // especificador resuelve a un archivo propio que no
+            // define el nombre (ni su cadena de reexportes) no lleva
+            // a él: es un valor importado (objeto, enum, instancia),
+            // no el módulo. El sitio queda ambiguo para los destinos
+            // de nivel superior; sin archivo resuelto se conserva la
+            // lectura de hoy.
+            let mut debil_si_libre = !receptor_conocido;
+            if !externo && !debil_si_libre {
+                if let Some(m) = spec_marcado {
+                    if let Some(archivo) =
+                        resolver_espec(rel, m, &g.by_file, ts_ctx.as_deref_mut())
+                    {
+                        if !nombre_definido_en_cadena(g, &mut ts_ctx, &archivo, name) {
+                            debil_si_libre = true;
+                        }
+                    }
+                }
+            }
             refer(
                 g,
                 idx,
@@ -2261,7 +2293,7 @@ fn resolve(
                 &rs_uses,
                 rs_glob,
                 Some(&filtro(false, *lexico, externo)),
-                !receptor_conocido,
+                debil_si_libre,
                 *es_macro_sitio,
                 origin,
                 sintetica.clone(),
@@ -2390,7 +2422,18 @@ fn resolve(
                 &rs_uses,
                 rs_glob,
                 None,
-                receptor_desconocido,
+                // T-RUST-19FK: un acceso por atributo marcado que
+                // llega aquí no resolvió directo contra un módulo
+                // propio (la ruta lleva atributos intermedios, no
+                // resolvió, o el receptor es de origen desconocido):
+                // el receptor no lleva por sí solo a un destino de
+                // nivel superior de otro archivo. Los métodos
+                // conservan la firmeza por el predicado de
+                // `refer_sin_rust`. Sin marca (hechos anteriores a
+                // 19FG/19FK) el sitio se lee como hasta hoy.
+                receptor_desconocido
+                    || mod_py_marcado.is_some()
+                    || mod_py_relativo.is_some(),
                 *es_macro_sitio,
                 origin,
                 sintetica.clone(),
@@ -4242,6 +4285,10 @@ struct TsCtx {
     /// reexportes no cambian mientras se resuelve, y un barril grande se
     /// consulta una vez por sitio que lo usa.
     cadenas: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    /// T-RUST-19FK: (archivo, nombre) → el nombre lo define un símbolo
+    /// de nivel superior en ese archivo o en algún archivo alcanzado
+    /// siguiendo sus reexportaciones ([`nombre_definido_en_cadena`]).
+    definidos: BTreeMap<(String, String), bool>,
 }
 
 /// T-RUST-19FJ: un `package.json` propio del proyecto, ya destilado a lo
@@ -4449,6 +4496,7 @@ impl TsCtx {
             declaradas: BTreeMap::new(),
             nombres_paquetes: None,
             cadenas: BTreeMap::new(),
+            definidos: BTreeMap::new(),
             externos: BTreeMap::new(),
             paquetes: None,
         }
@@ -5927,6 +5975,73 @@ fn barrel_solo_externo(
     hay_externo
 }
 
+/// T-RUST-19FK (punto 3): `true` cuando `nombre` lo define un símbolo
+/// de nivel superior del archivo `primero` o de algún archivo que la
+/// cadena de reexportaciones de ese archivo alcanza (estrella,
+/// explícita o por namespace: `export * as ns`), siguiendo las
+/// reexportaciones con tope y sin ciclos. Es la prueba de que un
+/// receptor marcado con ese especificador sí lleva al destino
+/// (`ns.f()`, también por una cadena de namespace); si ningún
+/// archivo de la cadena define el nombre, el receptor es un valor
+/// importado (objeto, enum, instancia) y el acceso no es firme para
+/// el homónimo de otro archivo. Ante la duda —la cadena supera el
+/// tope— `true`: como hasta hoy. Memoizado en el contexto.
+fn nombre_definido_en_cadena(
+    g: &Graph,
+    ts: &mut Option<&mut TsCtx>,
+    primero: &str,
+    nombre: &str,
+) -> bool {
+    let clave = (primero.to_owned(), nombre.to_owned());
+    if let Some(hit) = ts.as_deref().and_then(|c| c.definidos.get(&clave)) {
+        return *hit;
+    }
+    let definido = {
+        use std::collections::VecDeque;
+        let mut vistos: BTreeSet<String> = BTreeSet::new();
+        let mut cola: VecDeque<(String, usize)> = VecDeque::new();
+        cola.push_back((primero.to_owned(), 0));
+        let mut hallado = false;
+        while let Some((arch, prof)) = cola.pop_front() {
+            if prof > TOPE_REEXPORT {
+                hallado = true;
+                break;
+            }
+            if !vistos.insert(arch.clone()) {
+                continue;
+            }
+            let por_alias = g
+                .export_aliases
+                .get(&arch)
+                .and_then(|m| m.get(nombre))
+                .is_some_and(|local| {
+                    directos_por_nombre(g, &arch, local)
+                        .iter()
+                        .any(|sid| g.top_level.contains(sid))
+                });
+            if por_alias
+                || directos_por_nombre(g, &arch, nombre)
+                    .iter()
+                    .any(|sid| g.top_level.contains(sid))
+            {
+                hallado = true;
+                break;
+            }
+            for (_exp, _orig, spec) in g.reexports.get(&arch).cloned().unwrap_or_default() {
+                let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts) else {
+                    continue;
+                };
+                cola.push_back((sig, prof + 1));
+            }
+        }
+        hallado
+    };
+    if let Some(c) = ts.as_deref_mut() {
+        c.definidos.insert(clave, definido);
+    }
+    definido
+}
+
 /// Arista de import estático no relativo (T-RUST-19B): el especificador ya
 /// viaja resuelto en `path` por la fila TS y aquí se mapea al archivo vía
 /// tsconfig. Devuelve verdadero cuando el spec resolvió a un archivo
@@ -6547,10 +6662,15 @@ fn refer_sin_rust(
     // `debil_si_libre` lo calcula el llamante por lenguaje: en TS, la
     // ausencia de receptor de módulo conocido; en Python, la marca
     // explícita de valor desconocido del extractor.
+    // T-RUST-19FK: la misma regla cubre clase, tipo y constante de
+    // nivel superior como destino, y el llamante la pide también
+    // cuando el receptor marcado no lleva al destino (punto 3:
+    // receptor importado que no es módulo). Sigue sin tocar a los
+    // métodos: un miembro sí se alcanza por su receptor.
     let debil_libre = !lexico
         && debil_si_libre
         && targets.len() == 1
-        && idx.es_funcion_libre(targets[0]);
+        && idx.es_objetivo_tras_punto(targets[0]);
     let unambiguous = targets.len() == 1 && !debil_libre;
     let cuota = fuerza / targets.len() as f64;
     let metodo_nativo = !lexico && is_builtin_method(name);

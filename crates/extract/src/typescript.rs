@@ -2475,6 +2475,29 @@ fn receptor_tabla_conocida(
     (!tapado_por_un_local(raiz, src, memo)).then(|| nombre_raiz.to_owned())
 }
 
+/// T-RUST-19FK (punto 4): `true` cuando el `property_identifier` es
+/// el nombre que una declaración está creando —miembro de enum
+/// (con o sin valor), propiedad o método de una clase, propiedad o
+/// método de una interfaz o de un tipo, o la clave de una
+/// desestructuración— y no un acceso a una propiedad existente.
+fn es_declaracion_de_propiedad(n: Node) -> bool {
+    n.parent().is_some_and(|p| {
+        matches!(
+            p.kind(),
+            "enum_assignment"
+                | "enum_body"
+                | "public_field_definition"
+                | "method_definition"
+                | "accessor_definition"
+                | "abstract_property_definition"
+                | "property_signature"
+                | "method_signature"
+                | "abstract_method_signature"
+                | "pair_pattern"
+        )
+    })
+}
+
 /// T-RUST-19FA: si `clave` es la clave de un par del patrón de un
 /// `const { clave: local } = require("spec")`, su especificador. La
 /// clave no es un uso del homónimo: es el nombre de la propiedad pedida
@@ -3044,11 +3067,56 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     .parent()
                     .is_some_and(|p| declares_kind(p.kind()).is_some());
                 if !own_declaration {
-                    // T-RUST-19FA: un identificador de cláusula de
-                    // reexportación (`export { z } from "…"`) lleva el
-                    // especificador marcado; el grafo suprime el
-                    // homónimo solo si el paquete es con certeza externo.
-                    if let Some(spec) = spec_reexport_de(n, src).filter(|s| spec_marcable(s)) {
+                    // T-RUST-19FK (punto 4): un identificador que liga
+                    // (parámetro, `catch`, valor de una
+                    // desestructuración, nombre de un declarador, lado
+                    // izquierdo de un `for-in/of`) no es un uso del
+                    // homónimo: viaja con la marca de declaración y el
+                    // grafo omite el sitio entero. Los usos posteriores
+                    // del nombre ligado siguen su sitio normal (y el
+                    // recorte por locales del grafo).
+                    let es_ligadura = match n.parent().map(|p| p.kind()) {
+                        Some(
+                            "catch_clause"
+                            | "pair_pattern"
+                            | "array_pattern"
+                            | "rest_pattern"
+                            | "for_in_statement",
+                        ) => true,
+                        // En un parámetro o patrón con defecto
+                        // (`w = z`) solo el primer hijo nombrado
+                        // liga; el valor por defecto es un uso.
+                        Some(
+                            "required_parameter"
+                            | "optional_parameter"
+                            | "assignment_pattern",
+                        ) => n
+                            .parent()
+                            .and_then(|p| p.named_child(0))
+                            .is_some_and(|l| l.id() == n.id()),
+                        Some("variable_declarator") => n
+                            .parent()
+                            .and_then(|p| p.child_by_field_name("name"))
+                            .is_some_and(|nm| nm.id() == n.id()),
+                        _ => false,
+                    };
+                    if es_ligadura {
+                        ref_sites.push(RefSite {
+                            is_call: false,
+                            line: (n.start_position().row + 1) as u32,
+                            name: text(n, src).to_owned(),
+                            fuerza: 1.0,
+                            lexico: true,
+                            path: String::new(),
+                            origin: "decl-name".to_owned(),
+                        });
+                    } else if let Some(spec) =
+                        spec_reexport_de(n, src).filter(|s| spec_marcable(s))
+                    {
+                        // T-RUST-19FA: un identificador de cláusula de
+                        // reexportación (`export { z } from "…"`) lleva el
+                        // especificador marcado; el grafo suprime el
+                        // homónimo solo si el paquete es con certeza externo.
                         add_marcado(n, 1.0, true, en_funcion(n), &spec, &mut ref_sites);
                     } else {
                         add_estatico(n, 1.0, true, en_funcion(n), &mut ref_sites);
@@ -3092,6 +3160,39 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                         lexico: false,
                         path: String::new(),
                         origin: "object-key".to_owned(),
+                    });
+                    continue;
+                }
+                // T-RUST-19FK (punto 4): la clave pedida a un
+                // `require` desestructurado sí nombra un miembro del
+                // módulo requerido y conserva su marca de 19FA; el
+                // nombre de una declaración (miembro de enum,
+                // propiedad de clase/interfaz/tipo, clave de otra
+                // desestructuración) no es uso de ningún homónimo:
+                // viaja con la marca de declaración y el grafo omite
+                // el sitio entero.
+                if let Some(spec) =
+                    spec_clave_require(n, src).filter(|s| spec_marcable(s))
+                {
+                    add_marcado(
+                        n,
+                        ATTRIBUTE_WEIGHT,
+                        false,
+                        propiedad_llamada(n),
+                        &spec,
+                        &mut ref_sites,
+                    );
+                    continue;
+                }
+                if es_declaracion_de_propiedad(n) {
+                    ref_sites.push(RefSite {
+                        is_call: false,
+                        line: (n.start_position().row + 1) as u32,
+                        name: text(n, src).to_owned(),
+                        fuerza: ATTRIBUTE_WEIGHT,
+                        lexico: false,
+                        path: String::new(),
+                        origin: "decl-name".to_owned(),
                     });
                     continue;
                 }

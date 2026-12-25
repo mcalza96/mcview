@@ -145,3 +145,119 @@ fn impacto_exacto_punto4_punto1_sin_exportar() {
         "el homonimo no hereda el impacto del import"
     );
 }
+
+// Devolución 2: una constante que sale solo como `default` (o detrás
+// de un reexporte del default) se enlaza igual con la entrada en
+// `dist` que apuntando a la fuente (`src`): la misma lista de
+// archivos de `--impact` en ambas, y no vacía (el importador está).
+fn impacto_devolucion2(
+    nombre: &str,
+    en_dist: bool,
+    base: &str,
+    core: &str,
+    a: &str,
+) -> Vec<String> {
+    let dir = fixture(nombre);
+    write(
+        &dir,
+        "mcview.toml",
+        "[project]\nname = \"mini19fn2\"\nroot = \".\"\nlanguage = \"typescript\"\n\n\
+         [roots]\ndirs = [\"packages/\", \"src/\"]\nproduct_dirs = [\"packages/\", \"src/\"]\n",
+    );
+    let entrada = if en_dist {
+        "./dist/core.mjs"
+    } else {
+        "./src/exports/core.ts"
+    };
+    write(
+        &dir,
+        "packages/lib/package.json",
+        &format!("{{\"name\":\"@fn/lib\",\"exports\":{{\"./core\":\"{entrada}\"}}}}\n"),
+    );
+    write(&dir, "packages/lib/src/base.ts", base);
+    write(&dir, "packages/lib/src/exports/core.ts", core);
+    write(&dir, "packages/app/src/a.ts", a);
+    let mut archivos = archivos_producto(&dir.0, "packages/lib/src/base.ts::firma19d2");
+    archivos.sort();
+    archivos
+}
+
+#[test]
+fn impacto_default_constante_dist_igual_src() {
+    let base_fn = "export function firma19d2() { return 1; }\n";
+    let base_default = "export function firma19d2() { return 1; }\n\
+                        const d = { con: firma19d2 };\n\
+                        export default d;\n";
+    let imp = "import { firma19d2 } from \"../base\";\n";
+    let a_default = "import d from \"@fn/lib/core\";\nexport const usa19 = d;\n";
+    // (base, core, a) de las seis formas del ticket y las dos de
+    // reexporte del default desde `base`.
+    let formas: Vec<(&str, &str, String, &str)> = vec![
+        (
+            "forma1",
+            base_fn,
+            format!("{imp}const d = {{ con: firma19d2 }};\nexport default d;\n"),
+            a_default,
+        ),
+        (
+            "forma2",
+            base_fn,
+            format!("{imp}const d = firma19d2();\nexport default d;\n"),
+            a_default,
+        ),
+        (
+            "forma3",
+            base_fn,
+            format!(
+                "{imp}type Td2 = {{ con: unknown }};\n\
+                 const d: Td2 = {{ con: firma19d2 }};\nexport default d;\n"
+            ),
+            a_default,
+        ),
+        (
+            "forma4",
+            base_fn,
+            format!("{imp}const d = {{ con: firma19d2 }};\nexport {{ d as default }};\n"),
+            a_default,
+        ),
+        (
+            "forma5",
+            base_fn,
+            format!("{imp}const d = {{ con: firma19d2 }};\nexport default d;\n"),
+            "import { default as d } from \"@fn/lib/core\";\nexport const usa19 = d;\n",
+        ),
+        (
+            "forma6",
+            base_fn,
+            format!(
+                "{imp}const d = {{ con: firma19d2 }};\n\
+                 export {{ d as e }};\nexport default d;\n"
+            ),
+            "import * as n from \"@fn/lib/core\";\nexport const usa19 = n.default;\n",
+        ),
+        (
+            "reexporte1",
+            base_default,
+            "export { default } from \"../base\";\n".to_owned(),
+            a_default,
+        ),
+        (
+            "reexporte2",
+            base_default,
+            "export { default as d } from \"../base\";\n".to_owned(),
+            "import { d } from \"@fn/lib/core\";\nexport const usa19 = d;\n",
+        ),
+    ];
+    for (nombre, base, core, a) in formas {
+        let en_src = impacto_devolucion2(&format!("{nombre}-src"), false, base, &core, a);
+        let en_dist = impacto_devolucion2(&format!("{nombre}-dist"), true, base, &core, a);
+        assert_eq!(
+            en_dist, en_src,
+            "{nombre}: la entrada en dist da otra lista que apuntando a la fuente"
+        );
+        assert!(
+            en_src.contains(&"packages/app/src/a.ts".to_owned()),
+            "{nombre}: el importador no está en el impacto (src): {en_src:?}"
+        );
+    }
+}

@@ -1423,11 +1423,21 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     if let Some(ts) = ts_ctx.as_mut() {
         for (rel, f) in facts_by_file.iter() {
             for t in &f.const_tables {
-                if !t.exports.is_empty() {
-                    ts.const_exports_19fn
+                // Devolución 2: una constante exportada solo como
+                // `default` no lleva nombre en `exports` (el alias
+                // `default` no entra ahí ni en `export_aliases`); su
+                // marca es `default` en este conjunto, sembrada cuando
+                // `default_exports` nombra a la tabla.
+                let es_default = f.default_exports.iter().any(|d| d == &t.name);
+                if !t.exports.is_empty() || es_default {
+                    let set = ts
+                        .const_exports_19fn
                         .entry(rel.clone())
-                        .or_default()
-                        .extend(t.exports.iter().cloned());
+                        .or_default();
+                    set.extend(t.exports.iter().cloned());
+                    if es_default {
+                        set.insert("default".to_owned());
+                    }
                 }
             }
         }
@@ -4311,6 +4321,8 @@ struct TsCtx {
     /// módulo exportados en él (las `exports` de sus tablas de hechos:
     /// una constante que no es función no es símbolo ni entra en
     /// `named_exports`, pero sí puede ser el nombre importado).
+    /// Devolución 2: una constante exportada solo como `default`
+    /// siembra además la marca `default`.
     const_exports_19fn: BTreeMap<String, BTreeSet<String>>,
     /// T-RUST-19FA: memo por `package.json` (rel al tope) de los nombres
     /// de dependencia declarados con versión no local (sin
@@ -5874,7 +5886,8 @@ fn exporta_el_nombre_19fn(
             ) else {
                 return false;
             };
-            defs.iter().any(|d| cs.contains(d))
+            !defs.is_empty()
+                && (cs.contains("default") || defs.iter().any(|d| cs.contains(d)))
         }) {
             return true;
         }
@@ -5889,9 +5902,15 @@ fn exporta_el_nombre_19fn(
             .cloned()
             .unwrap_or_default()
             .iter()
-            .filter(|(exp, _, _)| exp == "default")
-            .any(|(_, orig, spec)| {
-                let sig_nombre = if orig == "*" { "*" } else { orig.as_str() };
+            .filter(|(exp, _, _)| exp == "default" || exp == "*")
+            .any(|(exp, orig, spec)| {
+                let sig_nombre = if exp == "*" {
+                    "default"
+                } else if orig == "*" {
+                    "*"
+                } else {
+                    orig.as_str()
+                };
                 resolver_spec_ts(archivo, spec, g, ts, Some(sig_nombre))
                     .is_some_and(|sig| {
                         exporta_el_nombre_19fn(g, ts, &sig, sig_nombre, prof + 1, vistos)

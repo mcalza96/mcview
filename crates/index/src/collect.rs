@@ -24,9 +24,20 @@ use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+/// T-RUST-19FS (punto 3): un archivo JavaScript de más de 256 KB no se lee
+/// (código empaquetado): la caminata lo cuenta y lo deja fuera.
+pub(crate) const JS_MAX_BYTES: u64 = 256 * 1024;
+
+/// T-RUST-19FS (punto 3): `true` si `rel` es un `.js` mayor del tope.
+pub(crate) fn js_grande(rel: &str, len: u64) -> bool {
+    mcview_extract::is_javascript_path(rel) && len > JS_MAX_BYTES
+}
+
 /// Extensiones leídas por lenguaje, espejo de `core.Project._files` (solo
 /// `.py`), `ts.TSProject._files` (EXTENSIONS menos `.d.ts`) y el registro
 /// de `mcview-extract` para el resto. Verbatim from the old CLI `wanted`.
+/// T-RUST-19FS (punto 1): la fila TypeScript también lee `.js`, `.jsx`,
+/// `.mjs` y `.cjs`; `.d.ts` sigue fuera.
 pub(crate) fn wanted(rel: &str, language: &str) -> bool {
     match language {
         "python" => rel.ends_with(".py"),
@@ -35,6 +46,10 @@ pub(crate) fn wanted(rel: &str, language: &str) -> bool {
                 || rel.ends_with(".tsx")
                 || rel.ends_with(".mts")
                 || rel.ends_with(".cts")
+                || rel.ends_with(".js")
+                || rel.ends_with(".jsx")
+                || rel.ends_with(".mjs")
+                || rel.ends_with(".cjs")
                 || rel.ends_with(".astro"))
                 && !rel.ends_with(".d.ts")
         }
@@ -75,6 +90,10 @@ pub(crate) struct Walk {
     /// the graph reads those too; the content hashes below move the
     /// derived key the same way.
     pub manifests: Vec<String>,
+    /// T-RUST-19FS (punto 3): archivos JavaScript que quedaron fuera por
+    /// pasar de [`JS_MAX_BYTES`]; el alcance medido (`impact_scope`) los
+    /// cuenta junto a los archivos por lenguaje.
+    pub js_omitted: usize,
 }
 
 /// `announce_excludes`: si el aviso de `[exclude].dirs` habla. Es `false`
@@ -137,6 +156,7 @@ pub(crate) fn walk(
         rows: &mut Vec<Row>,
         complete: &mut bool,
         omitted_outside_links: &mut usize,
+        omitted_js: &mut usize,
     ) {
         let entries = match std::fs::read_dir(dir) {
             Ok(e) => e,
@@ -204,7 +224,18 @@ pub(crate) fn walk(
                 *omitted_outside_links += 1;
                 continue;
             }
-            if es_manifiesto && !es_wanted {
+            // T-RUST-19FS (punto 3): un `.js` de más de 256 KB no se lee;
+            // cuenta como omitido y su fila de huella sí entra, para que
+            // encogerlo bajo el tope mueva la huella igual que cualquier
+            // archivo.
+            let largo = if meta.file_type().is_symlink() {
+                std::fs::metadata(&path).map(|m| m.len()).unwrap_or_else(|_| meta.len())
+            } else {
+                meta.len()
+            };
+            if es_wanted && js_grande(&rel, largo) {
+                *omitted_js += 1;
+            } else if es_manifiesto && !es_wanted {
                 manifests.push(rel.clone());
             } else {
                 files.push((rel.clone(), path.clone()));
@@ -231,6 +262,7 @@ pub(crate) fn walk(
                 rows,
                 complete,
                 omitted_outside_links,
+                omitted_js,
             );
         }
     }
@@ -241,6 +273,7 @@ pub(crate) fn walk(
     let mut rows = Vec::new();
     let mut complete = true;
     let mut omitted_outside_links = 0usize;
+    let mut omitted_js = 0usize;
     // T-SEG-05: la raíz real se calcula una vez por caminata; solo los
     // enlaces pagan comparar su destino contra ella.
     let root_canon = mcview_facts::worktree::canon(root);
@@ -261,6 +294,7 @@ pub(crate) fn walk(
         &mut rows,
         &mut complete,
         &mut omitted_outside_links,
+        &mut omitted_js,
     );
     excludes.warn_unmatched();
     if announce_excludes {
@@ -290,6 +324,7 @@ pub(crate) fn walk(
         walk_order,
         stamp,
         manifests,
+        js_omitted: omitted_js,
     }
 }
 

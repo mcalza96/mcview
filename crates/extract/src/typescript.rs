@@ -547,6 +547,45 @@ fn es_modulo(nodes: &[Node]) -> bool {
         .any(|n| matches!(n.kind(), "import_statement" | "export_statement"))
 }
 
+/// T-RUST-19FS (punto 2): `true` cuando el texto es un módulo CommonJS —
+/// una llamada pelada `require(…)`, un `module.exports` o un `exports.…`.
+/// Se mira el árbol, no el texto: la forma con espacios o entre comentarios
+/// no cuenta, y la estructura sí.
+fn es_js_commonjs(nodes: &[Node], src: &str) -> bool {
+    for &n in nodes {
+        match n.kind() {
+            "call_expression" => {
+                if let Some(f) = n.child_by_field_name("function") {
+                    if f.kind() == "identifier" && text(f, src) == "require" {
+                        return true;
+                    }
+                }
+            }
+            "member_expression" => {
+                let (Some(obj), Some(prop)) = (
+                    n.child_by_field_name("object"),
+                    n.child_by_field_name("property"),
+                ) else {
+                    continue;
+                };
+                if obj.kind() != "identifier"
+                    || !matches!(prop.kind(), "identifier" | "property_identifier")
+                {
+                    continue;
+                }
+                let obj = text(obj, src);
+                if obj == "exports"
+                    || (obj == "module" && text(prop, src) == "exports")
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// T-RUST-19C: la cláusula de un `import` estático en el árbol.
 fn clausula_import(n: Node) -> Option<Node> {
     n.child_by_field_name("clause").or_else(|| {
@@ -2854,6 +2893,61 @@ fn enlaces_require(nodes: &[Node], src: &str) -> BTreeMap<String, String> {
     mapa
 }
 
+/// T-RUST-19FS (punto 2): los nombres que un `.js` liga desestructurando
+/// un `require("spec")` (`const { a, b: c } = require(…)` → `(a, a, spec)`,
+/// `(c, b, spec)`), para que el grafo los resuelva por módulo igual que un
+/// import. Solo desestructurados: el objeto entero (`const R = require(…)`)
+/// ya viaja en [`enlaces_require`] como receptor de sus miembros.
+fn enlaces_require_destructurado(
+    nodes: &[Node],
+    src: &str,
+) -> Vec<(String, String, String)> {
+    let mut out: Vec<(String, String, String)> = Vec::new();
+    for &n in nodes {
+        if n.kind() != "variable_declarator" {
+            continue;
+        }
+        let Some(valor) = n.child_by_field_name("value") else {
+            continue;
+        };
+        let Some(spec) = spec_de_require_llamada(valor, src) else {
+            continue;
+        };
+        let Some(nombre) = n.child_by_field_name("name") else {
+            continue;
+        };
+        if nombre.kind() != "object_pattern" {
+            continue;
+        }
+        for h in children_of(nombre) {
+            match h.kind() {
+                "shorthand_property_identifier_pattern" => {
+                    let local = text(h, src).to_owned();
+                    if !local.is_empty() {
+                        out.push((local.clone(), local, spec.clone()));
+                    }
+                }
+                "pair_pattern" => {
+                    let importado = h
+                        .child_by_field_name("key")
+                        .map(|k| text(k, src).to_owned())
+                        .unwrap_or_default();
+                    let local = h
+                        .child_by_field_name("value")
+                        .filter(|v| v.kind() == "identifier")
+                        .map(|v| text(v, src).to_owned())
+                        .unwrap_or_default();
+                    if !local.is_empty() && !importado.is_empty() {
+                        out.push((local, importado, spec.clone()));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
 /// T-RUST-19FA: la raíz de la cadena receptora de un acceso (`a.b.c`,
 /// `a["b"].c` → el nodo `a`): sube por `object` mientras haya cadena.
 fn raiz_de_cadena(mut nodo: Node) -> Node {
@@ -4139,7 +4233,11 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         .collect();
 
     // T-RUST-19C: módulo ES, enlaces de valor y nombres ambientales.
-    let modulo = es_modulo(&nodes);
+    // T-RUST-19FS (punto 2): un `.js` CommonJS (`require(…`, `module.exports`
+    // o `exports.…`) también es un módulo a efectos del grafo.
+    let modulo = es_modulo(&nodes)
+        || (rel.is_some_and(|r| crate::is_javascript_path(r))
+            && es_js_commonjs(&nodes, src));
     let mut importes: BTreeMap<String, ImportBinding> = BTreeMap::new();
     for (local, (importado, spec)) in &valor_importado {
         importes.insert(
@@ -4149,6 +4247,17 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 spec: spec.clone(),
             },
         );
+    }
+    // T-RUST-19FS (punto 2): en un `.js`, lo desestructurado de un
+    // `require("spec")` enlaza como un import (local → importado, spec),
+    // para que el grafo lo siga por módulo hasta el archivo destino.
+    if rel.is_some_and(|r| crate::is_javascript_path(r)) {
+        for (local, importado, spec) in enlaces_require_destructurado(&nodes, src) {
+            importes.entry(local).or_insert(ImportBinding {
+                imported: importado,
+                spec,
+            });
+        }
     }
     let ambiente = ambientales(&nodes, src);
     let reexps = reexportaciones(&nodes, src);

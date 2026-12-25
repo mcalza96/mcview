@@ -94,23 +94,107 @@ pub(crate) fn primitive_decls(
 
 /// Reference sites in the range of `sym` that belong to it: the innermost
 /// enclosing function wins, so those of a nested function are its own.
+/// T-RUST-19FS (punto 5): the ranges of the strictly-smaller functions are
+/// merged once per call and a site is covered (or not) by binary search,
+/// instead of rescanning every function for every site of every function.
 fn own_sites<'a>(
     ff: &'a FileFacts,
     sym: &mcview_facts::SymbolFact,
 ) -> Vec<&'a mcview_facts::RefSite> {
+    let span_sym = sym.end.saturating_sub(sym.line);
+    let mut internos: Vec<(u32, u32)> = ff
+        .symbols
+        .iter()
+        .filter(|o| {
+            o.kind == "function"
+                && (o.line, &o.name) != (sym.line, &sym.name)
+                && o.end.saturating_sub(o.line) < span_sym
+        })
+        .map(|o| (o.line, o.end))
+        .collect();
+    internos.sort_unstable();
+    let mut fundidos: Vec<(u32, u32)> = Vec::with_capacity(internos.len());
+    for (a, b) in internos {
+        match fundidos.last_mut() {
+            Some(last) if a <= last.1 => {
+                if b > last.1 {
+                    last.1 = b;
+                }
+            }
+            _ => fundidos.push((a, b)),
+        }
+    }
+    let cubierto = |line: u32| {
+        let i = fundidos.partition_point(|&(a, _)| a <= line);
+        i > 0 && line <= fundidos[i - 1].1
+    };
     ff.ref_sites
         .iter()
-        .filter(|s| sym.line <= s.line && s.line <= sym.end)
-        .filter(|s| {
-            !ff.symbols.iter().any(|o| {
-                o.kind == "function"
-                    && (o.line, &o.name) != (sym.line, &sym.name)
-                    && o.line <= s.line
-                    && s.line <= o.end
-                    && (o.end - o.line) < (sym.end - sym.line)
-            })
-        })
+        .filter(|s| sym.line <= s.line && s.line <= sym.end && !cubierto(s.line))
         .collect()
+}
+
+/// T-RUST-19FS (punto 5): the own sites of every function of a file,
+/// computed once per file (one scan of the functions per site, instead of
+/// one scan per site per function). Slot `i` (parallel to `ff.symbols`)
+/// holds the sites whose innermost enclosing function is symbol `i`, with
+/// the same rule as [`own_sites`]: a candidate owns a site when no function
+/// of another `(line, name)` with a strictly smaller span also covers it.
+fn sitios_por_funcion<'a>(ff: &'a FileFacts) -> Vec<Vec<&'a mcview_facts::RefSite>> {
+    let mut out: Vec<Vec<&mcview_facts::RefSite>> = vec![Vec::new(); ff.symbols.len()];
+    let funciones: Vec<usize> = (0..ff.symbols.len())
+        .filter(|&i| ff.symbols[i].kind == "function")
+        .collect();
+    if funciones.is_empty() {
+        return out;
+    }
+    let span = |i: usize| ff.symbols[i].end.saturating_sub(ff.symbols[i].line);
+    for site in &ff.ref_sites {
+        let cand: Vec<usize> = funciones
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let o = &ff.symbols[i];
+                o.line <= site.line && site.line <= o.end
+            })
+            .collect();
+        if cand.is_empty() {
+            continue;
+        }
+        // Smallest span per distinct `(line, name)` among the candidates,
+        // best first: the winner supplies the threshold for the others.
+        let mut por_clave: Vec<(u32, &str, u32)> = Vec::new();
+        for &i in &cand {
+            let o = &ff.symbols[i];
+            let sp = span(i);
+            match por_clave
+                .iter_mut()
+                .find(|(l, n, _)| *l == o.line && *n == o.name)
+            {
+                Some(e) => {
+                    if sp < e.2 {
+                        e.2 = sp;
+                    }
+                }
+                None => por_clave.push((o.line, o.name.as_str(), sp)),
+            }
+        }
+        por_clave.sort_by_key(|e| e.2);
+        let (b1_line, b1_name, b1_span) = por_clave[0];
+        let b2_span = por_clave.get(1).map(|e| e.2);
+        for &i in &cand {
+            let o = &ff.symbols[i];
+            let umbral = if (o.line, o.name.as_str()) == (b1_line, b1_name) {
+                b2_span
+            } else {
+                Some(b1_span)
+            };
+            if umbral.is_none_or(|u| span(i) <= u) {
+                out[i].push(site);
+            }
+        }
+    }
+    out
 }
 
 /// Per-function match inputs for `views::primitives::analyze` over the
@@ -123,12 +207,15 @@ pub(crate) fn primitive_entries(
     use mcview_views::primitives::PrimitiveEntry;
     let mut out = Vec::new();
     for (rel, ff) in facts {
-        for sym in &ff.symbols {
+        // T-RUST-19FS (punto 5): the own sites of the file, marked once.
+        let propios = sitios_por_funcion(ff);
+        for (idx_sym, sym) in ff.symbols.iter().enumerate() {
             if sym.kind != "function" {
                 continue;
             }
-            let mut calls: Vec<String> = own_sites(ff, sym)
-                .into_iter()
+            let mut calls: Vec<String> = propios[idx_sym]
+                .iter()
+                .copied()
                 .map(|s| {
                     if !s.path.is_empty() {
                         s.path.clone()
@@ -486,6 +573,11 @@ pub(crate) fn homonym_entries_of(
     if cfg.is_external(rel) {
         return out;
     }
+    // T-RUST-19FS (punto 4): JavaScript se lee para seguir usos; no forma
+    // homónimos (copias compiladas o scripts copiados no son grupos).
+    if mcview_extract::is_javascript_path(rel) {
+        return out;
+    }
     // T-RUST-18Y: delegation evidence rides on the entries so the
     // chokepoint (`analyze`) can tell a layered call apart from a
     // real divergence. `file_refs` is per file: the names it
@@ -524,7 +616,9 @@ pub(crate) fn homonym_entries_of(
         .collect();
     file_refs.sort();
     file_refs.dedup();
-    for sym in &ff.symbols {
+    // T-RUST-19FS (punto 5): the own sites of the file, marked once.
+    let propios = sitios_por_funcion(ff);
+    for (idx_sym, sym) in ff.symbols.iter().enumerate() {
         if sym.kind != "function" {
             continue;
         }
@@ -558,7 +652,7 @@ pub(crate) fn homonym_entries_of(
         // Only TypeScript emits non-lexical sites, so
         // other languages keep `member_calls` empty (no behavior
         // change there).
-        let own = own_sites(ff, sym);
+        let own = &propios[idx_sym];
         let mut calls: Vec<String> = own
             .iter()
             .filter(|s| !s.name.is_empty() && s.lexico)
@@ -699,6 +793,11 @@ pub(crate) fn duplicate_entries(
         if cfg.excluded_from_duplicates(rel) {
             continue;
         }
+        // T-RUST-19FS (punto 4): JavaScript se lee para seguir usos; no
+        // forma duplicados (las copias compiladas quedan fuera).
+        if mcview_extract::is_javascript_path(rel) {
+            continue;
+        }
         for sym in &ff.symbols {
             if sym.kind != "function" {
                 continue;
@@ -795,9 +894,15 @@ pub(crate) fn services_declared(cfg: &FactsConfig) -> Vec<(String, String)> {
 /// contiene y las de una `fn` anidada no se filtran al padre. Los nombres
 /// que el propio símbolo liga (parámetros y locales) se descartan: una
 /// lectura de variable no es una llamada ni un acceso a campo o tipo.
-fn symbol_refs(facts: &FileFacts, sym: &mcview_facts::SymbolFact, lines: &[&str]) -> Vec<String> {
-    let mut out: BTreeSet<String> = own_sites(facts, sym)
-        .into_iter()
+fn symbol_refs(
+    facts: &FileFacts,
+    sym: &mcview_facts::SymbolFact,
+    lines: &[&str],
+    own: &[&mcview_facts::RefSite],
+) -> Vec<String> {
+    let mut out: BTreeSet<String> = own
+        .iter()
+        .copied()
         .filter(|s| !s.name.is_empty())
         .map(|s| s.name.clone())
         .collect();
@@ -924,7 +1029,10 @@ fn index_entries(facts: &FileFacts, rel: &str, src: &str) -> Vec<mcview_views::e
     use mcview_views::exists::IndexEntry;
     let lines: Vec<&str> = src.lines().collect();
     let mut out = Vec::new();
-    for sym in &facts.symbols {
+    // T-RUST-19FS (punto 5): the own sites of the file, marked once;
+    // classes keep the per-symbol merged-range rule (`own_sites`).
+    let propios = sitios_por_funcion(facts);
+    for (idx_sym, sym) in facts.symbols.iter().enumerate() {
         if sym.kind != "function" && sym.kind != "class" {
             continue;
         }
@@ -944,7 +1052,16 @@ fn index_entries(facts: &FileFacts, rel: &str, src: &str) -> Vec<mcview_views::e
             line: sym.line,
             kind: sym.kind.clone(),
             skeleton,
-            refs: symbol_refs(facts, sym, &lines),
+            refs: {
+                let propios_sym;
+                let own: &[&mcview_facts::RefSite] = if sym.kind == "function" {
+                    &propios[idx_sym]
+                } else {
+                    propios_sym = own_sites(facts, sym);
+                    &propios_sym
+                };
+                symbol_refs(facts, sym, &lines, own)
+            },
             ..IndexEntry::default()
         };
         // T-OPT-07: huella y firma una sola vez, aquí; la consulta las lee
@@ -1438,6 +1555,14 @@ fn build_exists_index(
             // T-SEG-05: la misma regla que `collect::walk`.
             if es_enlace && !mcview_facts::enlace_archivo_dentro(root_canon, &path, true) {
                 *omitted_outside_links += 1;
+                continue;
+            }
+            // T-RUST-19FS (punto 3): la misma regla que `collect::walk` —
+            // un `.js` de más de 256 KB no se lee.
+            let es_grande = std::fs::metadata(&path)
+                .map(|m| crate::collect::js_grande(&rel, m.len()))
+                .unwrap_or(false);
+            if es_grande {
                 continue;
             }
             out.push((rel, path));
@@ -2334,5 +2459,121 @@ mod tests {
         assert!(!ido.exists());
         assert!(!viejo.exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sitios_por_funcion_da_las_mismas_entradas_que_own_sites_19fs() {
+        // T-RUST-19FS (punto 5): en un archivo con funciones anidadas, el
+        // marcado por archivo da exactamente las entradas de la regla
+        // anterior (la función más interna gana cada sitio).
+        use super::{own_sites, sitios_por_funcion};
+        use mcview_facts::{FileFacts, RefSite, SymbolFact};
+        let sym = |name: &str, kind: &str, line: u32, end: u32| SymbolFact {
+            name: name.to_owned(),
+            kind: kind.to_owned(),
+            line,
+            end,
+            module: String::new(),
+        };
+        let site = |name: &str, line: u32| RefSite {
+            is_call: true,
+            line,
+            name: name.to_owned(),
+            fuerza: 1.0,
+            lexico: true,
+            path: String::new(),
+            origin: String::new(),
+        };
+        let facts = FileFacts {
+            symbols: vec![
+                sym("outer", "function", 1, 10),
+                sym("inner", "function", 3, 5),
+                sym("deep", "function", 4, 4),
+                sym("sibling", "function", 7, 9),
+                sym("Kls", "class", 12, 14),
+                sym("method", "function", 13, 13),
+            ],
+            ref_sites: vec![
+                site("en_outer", 2),
+                site("en_inner", 3),
+                site("en_deep", 4),
+                site("en_inner2", 5),
+                site("en_sibling", 8),
+                site("en_outer2", 10),
+                site("fuera", 11),
+                site("en_clase", 12),
+                site("en_metodo", 13),
+            ],
+            ..Default::default()
+        };
+        let propios = sitios_por_funcion(&facts);
+        let nombres = |idx: usize| -> Vec<&str> {
+            propios[idx].iter().map(|s| s.name.as_str()).collect()
+        };
+        assert_eq!(nombres(0), vec!["en_outer", "en_outer2"], "outer");
+        assert_eq!(nombres(1), vec!["en_inner", "en_inner2"], "inner");
+        assert_eq!(nombres(2), vec!["en_deep"], "deep");
+        assert_eq!(nombres(3), vec!["en_sibling"], "sibling");
+        assert!(nombres(4).is_empty(), "la clase no es función: sin sitios agrupados");
+        assert_eq!(nombres(5), vec!["en_metodo"], "method");
+        // Equivalence with the per-symbol rule on every function, and the
+        // class range keeps its module-level site through `own_sites`.
+        for (i, sym) in facts.symbols.iter().enumerate() {
+            if sym.kind != "function" {
+                continue;
+            }
+            let por_sym: Vec<&str> = own_sites(&facts, sym)
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect();
+            assert_eq!(nombres(i), por_sym, "equivalencia en {}", sym.name);
+        }
+        let de_clase: Vec<&str> = own_sites(&facts, &facts.symbols[4])
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(de_clase, vec!["en_clase"], "el sitio suelto de la clase");
+    }
+
+    #[test]
+    fn sitios_por_funcion_acota_el_trabajo_sin_reloj_19fs() {
+        // T-RUST-19FS (punto 5): un archivo con cientos de funciones y un
+        // sitio por función se marca completo en una pasada por archivo;
+        // la aserción exacta por slot es la prueba (sin reloj): el camino
+        // anterior rescaneaba todas las funciones por sitio y por función.
+        use super::sitios_por_funcion;
+        use mcview_facts::{FileFacts, RefSite, SymbolFact};
+        let n: u32 = 600;
+        let mut symbols = Vec::new();
+        let mut ref_sites = Vec::new();
+        for i in 0..n {
+            symbols.push(SymbolFact {
+                name: format!("f{i}"),
+                kind: "function".to_owned(),
+                line: 3 * i + 1,
+                end: 3 * i + 3,
+                module: String::new(),
+            });
+            ref_sites.push(RefSite {
+                is_call: true,
+                line: 3 * i + 2,
+                name: format!("s{i}"),
+                fuerza: 1.0,
+                lexico: true,
+                path: String::new(),
+                origin: String::new(),
+            });
+        }
+        let facts = FileFacts {
+            symbols,
+            ref_sites,
+            ..Default::default()
+        };
+        let propios = sitios_por_funcion(&facts);
+        assert_eq!(propios.len(), n as usize);
+        for i in 0..n as usize {
+            let got: Vec<&str> = propios[i].iter().map(|s| s.name.as_str()).collect();
+            assert_eq!(got, vec![format!("s{i}").as_str()], "slot {i}");
+        }
     }
 }

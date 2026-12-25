@@ -1830,6 +1830,11 @@ pub struct ImpactDoubts {
 pub struct ImpactScope {
     pub root: String,
     pub files_by_language: BTreeMap<String, usize>,
+    /// T-RUST-19FS: JavaScript files left unread for exceeding 256 KB
+    /// (bundled code); counted next to `files_by_language`. Omitted when
+    /// zero, like the other optional counts.
+    #[serde(default, skip_serializing_if = "es_cero_usize")]
+    pub js_omitted: usize,
     pub tests_declared: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,

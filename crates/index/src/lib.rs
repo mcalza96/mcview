@@ -228,6 +228,10 @@ pub struct Index {
     /// `@generated`/`DO NOT EDIT`/`Code generated` o `linguist-generated`
     /// en `.gitattributes`. Se calcula una vez sobre las claves de hechos.
     generated: Option<BTreeSet<String>>,
+    /// T-RUST-19FS (punto 3): JavaScript files the walk left unread for
+    /// exceeding 256 KB, counted at walk time (also on the fast path,
+    /// which always walks first).
+    js_omitted: usize,
 }
 
 /// The config's exclude patterns, compiled (shared by [`Index::open`] and
@@ -439,6 +443,7 @@ impl Index {
                             derived: None,
                             runtime: None,
                             generated: meta.generated,
+                            js_omitted: walk.js_omitted,
                         });
                     }
                 }
@@ -511,6 +516,7 @@ impl Index {
             derived: None,
             runtime: None,
             generated: None,
+            js_omitted: walk.js_omitted,
         })
     }
 
@@ -1271,6 +1277,7 @@ impl Index {
         mcview_views::orient::ImpactScope {
             root: self.cfg.root.to_string_lossy().replace('\\', "/"),
             files_by_language,
+            js_omitted: self.js_omitted,
             tests_declared,
             note: if tests_declared {
                 String::new()

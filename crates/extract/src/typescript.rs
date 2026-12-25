@@ -2078,8 +2078,10 @@ fn pelado_de_await(n: Node) -> Node {
 /// nombres) — sin bajar a ámbitos anidados (cada uno suma los suyos al
 /// entrar). Un nombre ligado dos veces en el ámbito con literales
 /// distintos sale con el último: el ámbito manda sobre el de fuera.
-fn dinamicos_declarados_en(ambito: Node, src: &str) -> BTreeMap<String, String> {
-    let mut out: BTreeMap<String, String> = BTreeMap::new();
+/// El `bool` dice si es el entero: en `m.x` el módulo exporta `x`, pero
+/// en `const { auth } = …; auth.x` exporta `auth`.
+fn dinamicos_declarados_en(ambito: Node, src: &str) -> BTreeMap<String, (String, bool)> {
+    let mut out: BTreeMap<String, (String, bool)> = BTreeMap::new();
     let mut pila: Vec<Node> = children_of(ambito);
     while let Some(n) = pila.pop() {
         if opens_other_scope(n.kind()) {
@@ -2091,12 +2093,12 @@ fn dinamicos_declarados_en(ambito: Node, src: &str) -> BTreeMap<String, String> 
                     if let Some(nombre) = n.child_by_field_name("name") {
                         match nombre.kind() {
                             "identifier" => {
-                                out.insert(text(nombre, src).to_owned(), lit);
+                                out.insert(text(nombre, src).to_owned(), (lit, true));
                             }
                             "object_pattern" => {
                                 for h in children_of(nombre) {
                                     if h.kind() == "shorthand_property_identifier_pattern" {
-                                        out.insert(text(h, src).to_owned(), lit.clone());
+                                        out.insert(text(h, src).to_owned(), (lit.clone(), false));
                                     }
                                 }
                             }
@@ -2181,6 +2183,20 @@ fn enlaces_dinamicos_archivo(
     (desestructurados, espacios)
 }
 
+/// T-RUST-19FL: `true` cuando el identificador es el blanco de un
+/// `typeof` en posición de tipo (`typeof X`, o `typeof X<…>`, que parsea
+/// como `instantiation_expression` con `X` en el campo `function`). Con
+/// `import type { X }` solo el espacio de tipos trae su especificador.
+fn es_blanco_de_typeof(n: Node) -> bool {
+    let Some(p) = n.parent() else {
+        return false;
+    };
+    p.kind() == "type_query"
+        || (p.kind() == "instantiation_expression"
+            && p.parent().is_some_and(|q| q.kind() == "type_query")
+            && p.child_by_field_name("function").is_some_and(|f| f.id() == n.id()))
+}
+
 /// T-RUST-19FL: paseo de una posición de tipo dentro del valor o la
 /// anotación de una constante de módulo (modo miembros): cada nombre de
 /// tipo —`type_identifier`, el blanco de un `typeof`, los argumentos de
@@ -2198,7 +2214,7 @@ fn paseo_tipo(
     n: Node,
     src: &str,
     bound: &BTreeSet<String>,
-    dyn_bound: &BTreeMap<String, String>,
+    dyn_bound: &BTreeMap<String, (String, bool)>,
     prof: u32,
     ctx: &PaseoCtx,
     members: &mut Vec<ConstMember>,
@@ -2251,6 +2267,7 @@ fn paseo_tipo(
             } else {
                 let spec = dyn_bound
                     .get(nombre)
+                    .map(|(spec, _)| spec)
                     .or_else(|| ctx.dinamicos.get(nombre))
                     .cloned()
                     .unwrap_or_default();
@@ -2291,7 +2308,7 @@ fn paseo_tipo(
         }
         "identifier" => {
             let nombre = text(n, src);
-            let spec = dyn_bound.get(nombre).or_else(|| {
+            let spec = dyn_bound.get(nombre).map(|(spec, _)| spec).or_else(|| {
                 if bound.contains(nombre) {
                     None
                 } else {
@@ -2389,7 +2406,7 @@ fn paseo_valor(
     n: Node,
     src: &str,
     bound: &BTreeSet<String>,
-    dyn_bound: &BTreeMap<String, String>,
+    dyn_bound: &BTreeMap<String, (String, bool)>,
     prof: u32,
     ctx: &PaseoCtx,
     members: &mut Vec<ConstMember>,
@@ -2431,8 +2448,8 @@ fn paseo_valor(
     // T-RUST-19FL: al entrar a una función, los nombres que ella liga
     // con su propio `import()` dinámico (desestructurado o entero) son
     // dinámicos en su interior aunque `ts_bound` los tape como locales.
-    let dyn_propios: Option<BTreeMap<String, String>> = if es_funcion_paseo(kind) {
-        let mut ligan: BTreeMap<String, String> = dyn_bound.clone();
+    let dyn_propios: Option<BTreeMap<String, (String, bool)>> = if es_funcion_paseo(kind) {
+        let mut ligan: BTreeMap<String, (String, bool)> = dyn_bound.clone();
         // Un parámetro homónimo tapa al enlace dinámico exterior; un
         // desestructurado propio de esta función vuelve a ligarlo.
         for nm in nombres_ligados_de_funcion(n, src) {
@@ -2441,7 +2458,7 @@ fn paseo_valor(
         ligan.extend(dinamicos_declarados_en(n, src));
         Some(ligan)
     } else if kind == "catch_clause" {
-        let mut ligan: BTreeMap<String, String> = dyn_bound.clone();
+        let mut ligan: BTreeMap<String, (String, bool)> = dyn_bound.clone();
         if let Some(p) = n.child_by_field_name("parameter") {
             for nm in names_of_pattern(p, src) {
                 ligan.remove(&nm);
@@ -2451,7 +2468,7 @@ fn paseo_valor(
     } else {
         None
     };
-    let eff_dyn: &BTreeMap<String, String> = dyn_propios.as_ref().unwrap_or(dyn_bound);
+    let eff_dyn: &BTreeMap<String, (String, bool)> = dyn_propios.as_ref().unwrap_or(dyn_bound);
     let anota_ns = |nombre: String, linea: u32, spec: &str,
                     members: &mut Vec<ConstMember>,
                     uses: &mut Vec<ConstUse>| {
@@ -2482,7 +2499,7 @@ fn paseo_valor(
             // (desestructurado o entero) vale con su especificador aunque
             // el ámbito lo tenga ligado como local; cualquier otro local
             // lo tapa como siempre.
-            let dyn_spec: Option<String> = eff_dyn.get(nombre).cloned().or_else(|| {
+            let dyn_spec: Option<String> = eff_dyn.get(nombre).map(|(spec, _)| spec.clone()).or_else(|| {
                 if eff.contains(nombre) {
                     None
                 } else {
@@ -2526,7 +2543,9 @@ fn paseo_valor(
                 if o.kind() == "identifier" {
                     let base = text(o, src);
                     let spec_base: Option<String> = if eff.contains(base) {
-                        eff_dyn.get(base).cloned()
+                        // Solo el módulo entero (`m.X`): un desestructurado
+                        // (`auth.x`) es él mismo el export y sigue abajo.
+                        eff_dyn.get(base).filter(|(_, entero)| *entero).map(|(spec, _)| spec.clone())
                     } else {
                         ctx.ns.get(base).cloned()
                     };
@@ -2563,7 +2582,9 @@ fn paseo_valor(
                 if o.kind() == "identifier" {
                     let base = text(o, src);
                     let spec_base: Option<String> = if eff.contains(base) {
-                        eff_dyn.get(base).cloned()
+                        // Solo el módulo entero (`m.X`): un desestructurado
+                        // (`auth.x`) es él mismo el export y sigue abajo.
+                        eff_dyn.get(base).filter(|(_, entero)| *entero).map(|(spec, _)| spec.clone())
                     } else {
                         ctx.ns.get(base).cloned()
                     };
@@ -3065,7 +3086,7 @@ fn tablas_constantes(
                 augmentacion,
                 miembros: true,
             };
-            let dyn_vacio: BTreeMap<String, String> = BTreeMap::new();
+            let dyn_vacio: BTreeMap<String, (String, bool)> = BTreeMap::new();
             paseo_valor(
                 valor,
                 src,
@@ -3576,6 +3597,8 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     // homónimo solo si el paquete es con certeza externo.
                     if let Some(spec) = spec_reexport_de(n, src).filter(|s| spec_marcable(s)) {
                         add_marcado(n, 1.0, true, en_funcion(n), &spec, &mut ref_sites);
+                    } else if es_blanco_de_typeof(n) && !tapado_por_un_local(n, src, &mut tapados) {
+                        add_tipo(n, 1.0, true, &mut ref_sites);
                     } else {
                         add_estatico(n, 1.0, true, en_funcion(n), &mut ref_sites);
                     }

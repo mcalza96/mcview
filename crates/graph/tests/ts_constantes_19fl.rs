@@ -612,3 +612,67 @@ fn typeof_namespace_solo_tipo_cuenta() {
         "typeof namespace solo-tipo: {f:?}"
     );
 }
+
+#[test]
+fn typeof_de_clase_con_import_type_es_uso_firme() {
+    // Una clase sí es símbolo: `typeof Base` deja arista firme al
+    // archivo del `import type`, nunca al homónimo de un tercero.
+    let g = grafo(vec![
+        ("src/base.ts", "export class Base<T> { x?: T; }\n"),
+        ("src/ajena.ts", "export class Base<T> { y?: T; }\n"),
+        (
+            "src/medio.ts",
+            "import type { Base } from \"./base\";\n\
+             export type Pelado = typeof Base;\n\
+             export type Generico = Record<string, typeof Base<any>>;\n\
+             export interface Caja { a: typeof Base }\n\
+             export function dentro() { const r: typeof Base = null as any; return r; }\n\
+             export function tapada(Base: number) { const r: typeof Base = 1; return r; }\n",
+        ),
+    ]);
+    let base = id_de(&g, "src/base.ts", "Base");
+    let ajena = id_de(&g, "src/ajena.ts", "Base");
+    for nombre in ["Pelado", "Generico", "Caja", "dentro"] {
+        let origen = id_de(&g, "src/medio.ts", nombre);
+        assert!(
+            arista_fuerte(&g, &origen, &base),
+            "{nombre} -> Base: {:?}",
+            g.strong_edges.get(&origen)
+        );
+        assert!(!arista_fuerte(&g, &origen, &ajena), "{nombre} -> homónima ajena");
+    }
+    let tapada = id_de(&g, "src/medio.ts", "tapada");
+    assert!(!arista_fuerte(&g, &tapada, &base), "un parámetro tapa al import");
+}
+
+#[test]
+fn miembro_de_constante_desestructurada_de_import_dinamico_cuenta() {
+    // `auth.api.salir()` usa `auth`, no un export `api` del módulo; en
+    // el módulo entero (`m.auth`) el export es el miembro.
+    let g = grafo(vec![
+        ("src/calc.ts", "export function computa() { return 1; }\n"),
+        ("src/otra.ts", "export function ajena() { return 1; }\n"),
+        (
+            "src/auth.ts",
+            "import { computa } from \"./calc\";\n\
+             import { ajena } from \"./otra\";\n\
+             export const auth = crea({ a: () => computa() });\n\
+             export const api = crea({ a: () => ajena() });\n",
+        ),
+        (
+            "src/usa.ts",
+            "export async function miembro() { const { auth } = await import(\"./auth\"); await auth.api.salir(); }\n\
+             export async function indice() { const { auth } = await import(\"./auth\"); return auth[\"api\"]; }\n\
+             export async function entero() { const m = await import(\"./auth\"); return m.auth; }\n",
+        ),
+    ]);
+    let quienes = |destino: &str| -> Vec<String> {
+        filas(&g, destino)
+            .into_iter()
+            .filter(|f| f.1 == "src/usa.ts")
+            .map(|f| f.0)
+            .collect()
+    };
+    assert_eq!(quienes("src/calc.ts:1:computa"), vec!["miembro", "indice", "entero"]);
+    assert!(quienes("src/otra.ts:1:ajena").is_empty(), "`api` no es el export nombrado");
+}

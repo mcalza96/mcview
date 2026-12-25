@@ -111,6 +111,40 @@ finished run was discarded.
 How complete `--impact` is on other repositories is in the
 [0.7.0 notes](../CHANGELOG.md#070---2026-12-25).
 
+### Tokens to follow what a function calls
+
+Measured on 2026-12-25 with an opencode agent running Hy4 flash, on
+[Dokploy](https://github.com/Dokploy/dokploy) at `e4e60cf`. The question: for five functions drawn
+at random, list the functions each one calls directly and every file with code that can run when it
+is called. The answer key came from the TypeScript compiler, not from mcview. Each run had its own
+container without internet access and a 25-minute limit. The rule to call it a saving was written
+before the runs: median at least 20% lower, p below 0.05, and a score no more than 0.05 worse.
+
+| median of 8 runs | without mcview | mcview 0.7.2 |
+|---|---|---|
+| tokens read, cache included | 3.77 M | 1.66 M |
+| tokens read, not cached | 272 k | 163 k |
+| tokens written, reasoning included | 32.5 k | 17.4 k |
+| actions | 79.5 | 58.5 |
+| F1 against the key (average) | 0.942 | 0.999 |
+
+- 56% fewer tokens read (exact permutation test, p = 0.005; 95% interval from 25% to 76% fewer).
+  The uncached part alone is 40% lower, which could be chance (p = 0.10).
+- Three of the 8 runs without mcview listed 35 to 435 files that do not belong. The lowest score
+  with mcview was 0.995.
+- In these five functions the answer mcview gives is exactly the key. Dokploy was the second choice: the
+  first repository was set aside before any run because mcview was not accurate enough there.
+- One function defined inside another, which the key did not list and several runs did, counts neither
+  way on both sides. Without that adjustment the scores are 0.939 and 0.995.
+- The machine ran short of memory during the first batch, so the rest ran fewer at a time. No run was
+  lost or repeated, but the times are not comparable and are left out. A 3-run pilot with mcview
+  only is not counted.
+- The runs used the code released as 0.7.2, before its version number changed.
+- **An earlier measurement did not show a saving.** The same question on another public TypeScript
+  repository, with a build from before most of the 0.7.2 changes, read 22% fewer tokens (10.7 M
+  against 8.4 M, 8 runs per side, p = 0.70) with the same score. We do not know how much of the
+  difference comes from the changes and how much from the repository.
+
 ### Regression corpus
 
 `cargo run -p xtask -- regresion` runs 20 checks over the 6 repositories of the versioned corpus

@@ -13,6 +13,7 @@ When you upgrade:
   inside the folder that holds `mcview.toml` (`.` or a subfolder).
   Point it there: a root outside that folder is now rejected instead
   of being read and given a `.mcview/` of its own.
+- TypeScript: `.ts`, `.mts` and `.cts` files are now read with the TypeScript grammar instead of TSX, so an angle-bracket assertion (`<Tipo>valor`) no longer swallows the rest of the file as a JSX tag and symbols after it (classes included) are no longer lost; `.tsx`, `.jsx`, `.js`, `.mjs` and `.cjs` read as before, and a `.ts` carrying JSX by mistake still reads with TSX.
 
 ### Added
 

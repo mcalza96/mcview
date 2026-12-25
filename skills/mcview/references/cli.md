@@ -50,7 +50,7 @@ exit 0 there, so read `error`: `--duplicates TARGET --json` and
 | `--sequence TARGET` | The turn narrative, step by step, pruned by mass (it says so). |
 | `--depth N` | How deep it descends (default `4`). |
 | `--to TARGET` | No pruning: everything leading to the destination and nothing else. |
-| `--all` | The full SET the entry reaches, with its weight per working line (incompatible with `--to`). It prints the firm count and how many more symbols arrive only through shared names. |
+| `--all` | The full SET the entry reaches, with its weight per working line (incompatible with `--to`). It prints the firm count and how many more symbols arrive only through shared names, and how many of the reached ones arrive only past a type or constant (`~type`, `through_types` in JSON): much less certain, check them. |
 | `--weak` | With `--all`: includes the symbols reached only through a shared name. An upper bound, not reach you can stand on. |
 | `--full` | With `--all`: lists every symbol, not only the ones above the visit threshold. |
 | `--runtime` | Marks what was seen running (`✓`) against what was not observed (`·`). |

@@ -7,10 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- `--sequence` and `mcview_sequence` without a destination: every call the entry itself makes is shown (it used to stop at 8), and types are no longer steps. The answer says how many types were named (`types_left_out` in JSON). Deeper levels keep the cap of 8, and `--to` and `--all` do not change.
+## [0.7.2] - 2026-12-25
+
+Following what a function calls costs an agent less, and more of those calls
+are found.
+
+**Tokens.** For five functions of Dokploy, an agent (Hy4 flash) listed what each
+one calls directly and every file with code it can reach, 8 runs per side:
+
+| Median of 8 runs | Without mcview | mcview 0.7.2 |
+| --- | --- | --- |
+| Input tokens, cached ones included | 3.77 M | 1.66 M |
+| Input tokens not read from cache | 0.27 M | 0.16 M |
+| Average score (F1) | 0.942 | 0.999 |
+
+- 56 % fewer input tokens (p = 0.005). The uncached part alone is 40 % lower,
+  which could be chance (p = 0.10).
+- **This is one project where mcview's own answer is exactly right.** Where it
+  misses calls, expect less.
+- An earlier build, on another repository, read 22 % fewer tokens, which could
+  be chance (p = 0.70).
+- We still have not shown a saving when editing code.
+- [How we measured it](docs/measurements.md#tokens-to-follow-what-a-function-calls).
+
+**If you read the MCP answers from a program:** `mcview_process` with
+`all: true` and `full: true` no longer returns `reachable_ids` or the weighted
+`symbols` list. It returns `files`, `files_to_check` and `files_only_types`.
+The CLI keeps `reachable_ids`.
+
+### Added
+
+- `--calls` and `mcview_calls` list the calls written in functions inside the target, each with `within`.
+- `--sequence --all` and `mcview_process` (`all: true`) say how many of the reached symbols arrive only past a type, that is, through what a struct, interface or trait (in Rust, also a constant) names or implements, and mark them `~type` (`through_types` and, in each symbol, `through_type` in JSON). Nothing is removed from the reach. That part is much less certain: on one Rust workspace 8 % of it was right, against 92 % for the rest.
+
+### Changed
+
+- `--sequence` and `mcview_process` without a destination: every call the entry itself makes is shown (it used to stop at 8), and types are no longer steps. The answer says how many types were named (`types_left_out` in JSON). Deeper levels keep the cap of 8, and `--to` and `--all` do not change.
+- `mcview_process` with `all: true` and `full: true` lists each reached symbol once, under its file: `files` are reached by calls, `files_to_check` have code but only a type leads there, and in `files_only_types` mcview found no function or class. The median answer is 64 to 77 % shorter on 15 projects.
+- `mcview --init` writes lists longer than 400 characters one entry per line, so reading the start of `mcview.toml` no longer pulls in every test file. An existing `mcview.toml` is not rewritten.
+- `--calls` answers can be longer, because they list more calls.
+
+### Fixed
+
+- TypeScript and JavaScript: `new C()` and components used as `<C/>` count as calls in `--calls`. Against the TypeScript compiler, the share of direct calls listed went from 29 to 97 % in chakra-ui, 68 to 97 % in heroui and 64 to 89 % in AiToEarn.
+- TypeScript and JavaScript: a constant whose call chain wraps a function, such as `create().use(x).handler(fn)`, is now that function, so `--sequence`, `--calls` and `--impact` follow its body. `procedure.use(fn)` and `program.command().action(fn)` are still not recognised.
+- TypeScript and JavaScript: a member of a module re-exported with `export * as X` resolves inside that module or stays unresolved, instead of matching by name anywhere.
 - Rust: `use crate::m::{self, X}` now binds the module, so `m::f()` is a firm use instead of an ambiguous one.
 - Rust and Go: the platform variants of one function (`#[cfg(unix)]` next to `#[cfg(windows)]`, `f_linux.go` next to `f_other.go`) are one destination, not homonyms. `--sequence` shows the first variant as the step; `--all`, `--impact` and `--orient` count every variant.
-- `--sequence --all` and `mcview_process` (`all: true`) say how many of the reached symbols arrive only past a type, that is, through what a struct, interface or trait (in Rust, also a constant) names or implements, and mark them `~type` (`through_types` and, in each symbol, `through_type` in JSON). Nothing is removed from the reach. That part is much less certain: on one Rust workspace 8 % of it was right, against 92 % for the rest.
 
 ## [0.7.1] - 2026-12-25
 

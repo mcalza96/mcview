@@ -180,7 +180,7 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "mcview-cli"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "mcview-extract",
  "mcview-facts",
@@ -198,7 +198,7 @@ dependencies = [
 
 [[package]]
 name = "mcview-extract"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "flate2",
  "mcview-facts",
@@ -215,7 +215,7 @@ dependencies = [
 
 [[package]]
 name = "mcview-facts"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "mcview-golden",
  "serde",
@@ -225,7 +225,7 @@ dependencies = [
 
 [[package]]
 name = "mcview-golden"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -233,7 +233,7 @@ dependencies = [
 
 [[package]]
 name = "mcview-graph"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "mcview-extract",
  "mcview-facts",
@@ -246,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "mcview-index"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "mcview-extract",
  "mcview-facts",
@@ -263,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "mcview-views"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "mcview-facts",
  "mcview-golden",
@@ -569,7 +569,7 @@ checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 
 [[package]]
 name = "xtask"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "mcview-extract",
  "mcview-facts",

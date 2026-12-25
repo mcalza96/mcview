@@ -598,3 +598,223 @@ fn rust_control_tras_punto_ya_resuelto() {
         &id_libre(&g, "crates/fx/src/tipos.rs", "solaR"),
     );
 }
+
+// ------------------------------------------------------------------ Retorno
+// Cinco usos reales que en `main` 3e65de4 eran firmes y el primer
+// intento de este ticket perdió. Cada uno se resuelve por su
+// especificador, nunca por nombre único: con un homónimo en un tercer
+// archivo, el uso va al archivo del especificador y no al otro.
+
+#[test]
+fn ts_for_of_in_usan_el_lado_derecho() {
+    // En un `for_in_statement` solo liga el lado izquierdo (`left`):
+    // el identificador del lado derecho (`lista`, `pasos`) es un uso.
+    const A: &str = "export function* lista(): Generator<number> { yield 1; }\n\
+                     export const pasos = () => [1];\n";
+    const OTRO: &str = "export function* lista(): Generator<number> { yield 2; }\n\
+                        export const pasos = () => [2];\n";
+    const USA: &str = "import { lista, pasos } from \"./a\";\n\
+                       export function usaOf() { for (const x of lista) { return x; } return 0; }\n\
+                       export function usaIn() { for (const k in pasos) { return k; } return \"\"; }\n\
+                       export function conForPropio() { for (const lista of [1]) { return lista; } return 0; }\n";
+    let ficheros = vec![
+        ("src/a.ts", A),
+        ("src/otro.ts", OTRO),
+        ("src/usa.ts", USA),
+    ];
+    let dir = arbol_tmp(
+        "ts-for19fk-retorno",
+        {
+            let mut v = vec![("package.json", PKG)];
+            v.extend(ficheros.iter().copied());
+            v
+        },
+    );
+    let g = grafo_ts(&dir, ficheros, "src/usa.ts:2:usaOf");
+    firme_a(
+        &g,
+        &id_de(&g, "src/usa.ts", "usaOf"),
+        &id_libre(&g, "src/a.ts", "lista"),
+    );
+    sin_arista_a(
+        &g,
+        &id_de(&g, "src/usa.ts", "usaOf"),
+        &id_libre(&g, "src/otro.ts", "lista"),
+    );
+    firme_a(
+        &g,
+        &id_de(&g, "src/usa.ts", "usaIn"),
+        &id_libre(&g, "src/a.ts", "pasos"),
+    );
+    sin_arista_a(
+        &g,
+        &id_de(&g, "src/usa.ts", "usaIn"),
+        &id_libre(&g, "src/otro.ts", "pasos"),
+    );
+    // El lado izquierdo sí liga: no es uso del `lista` importado.
+    sin_arista_a(
+        &g,
+        &id_de(&g, "src/usa.ts", "conForPropio"),
+        &id_libre(&g, "src/a.ts", "lista"),
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ts_namespace_reexportado_con_alias() {
+    // `barril` reexporta `f` como `efe`: el namespace `b.efe()` lleva
+    // al `f` de `a.ts` aplicando el alias del reexporte.
+    const A: &str = "export function f() { return 1; }\n";
+    const OTRO: &str = "export function efe() { return 2; }\n";
+    const BARRIL: &str = "export { f as efe } from \"./a\";\n";
+    const USA: &str = "import * as b from \"./barril\";\n\
+                       export function porBarril() { return b.efe(); }\n";
+    let ficheros = vec![
+        ("src/a.ts", A),
+        ("src/otro.ts", OTRO),
+        ("src/barril.ts", BARRIL),
+        ("src/usa.ts", USA),
+    ];
+    let dir = arbol_tmp(
+        "ts-aliasreexp19fk",
+        {
+            let mut v = vec![("package.json", PKG)];
+            v.extend(ficheros.iter().copied());
+            v
+        },
+    );
+    let g = grafo_ts(&dir, ficheros, "src/usa.ts:2:porBarril");
+    firme_a(
+        &g,
+        &id_de(&g, "src/usa.ts", "porBarril"),
+        &id_libre(&g, "src/a.ts", "f"),
+    );
+    sin_arista_a(
+        &g,
+        &id_de(&g, "src/usa.ts", "porBarril"),
+        &id_libre(&g, "src/otro.ts", "efe"),
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ts_desestructura_await_import_con_alias() {
+    // La clave de una desestructuración de un `await import(…)`
+    // nombra un miembro del módulo, como la de un `require`. La de un
+    // objeto cualquiera sigue sin ser uso.
+    const A: &str = "export class K {}\n\
+                     export function marca() { return 1; }\n";
+    const OTRO: &str = "export class K {}\n\
+                        export function marca() { return 2; }\n";
+    const USA: &str = "export async function porDesestructura() { const { K: Otra } = await import(\"./a\"); return Otra; }\n\
+                       export function conObjeto(objeto: any) { const { marca: otra } = objeto; return otra; }\n";
+    let ficheros = vec![
+        ("src/a.ts", A),
+        ("src/otro.ts", OTRO),
+        ("src/usa.ts", USA),
+    ];
+    let dir = arbol_tmp(
+        "ts-desest19fk",
+        {
+            let mut v = vec![("package.json", PKG)];
+            v.extend(ficheros.iter().copied());
+            v
+        },
+    );
+    let g = grafo_ts(&dir, ficheros, "src/usa.ts:1:porDesestructura");
+    firme_a(
+        &g,
+        &id_de(&g, "src/usa.ts", "porDesestructura"),
+        &id_de(&g, "src/a.ts", "K"),
+    );
+    sin_arista_a(
+        &g,
+        &id_de(&g, "src/usa.ts", "porDesestructura"),
+        &id_de(&g, "src/otro.ts", "K"),
+    );
+    sin_arista_a(
+        &g,
+        &id_de(&g, "src/usa.ts", "conObjeto"),
+        &id_libre(&g, "src/a.ts", "marca"),
+    );
+    sin_arista_a(
+        &g,
+        &id_de(&g, "src/usa.ts", "conObjeto"),
+        &id_libre(&g, "src/otro.ts", "marca"),
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ts_miembro_de_await_import_pelado() {
+    // Sin llamada ni variable ligada: `(await import(…)).K` nombra el
+    // miembro `K` del módulo del especificador. El caso con variable
+    // ligada (`const m = await import(…); m.X()`) sigue como hoy por
+    // el candado de `ts_dynamic_then_19ex.rs`.
+    const A: &str = "export class K {}\n";
+    const OTRO: &str = "export class K {}\n";
+    const USA: &str = "export async function porPelo() { return (await import(\"./a\")).K; }\n";
+    let ficheros = vec![
+        ("src/a.ts", A),
+        ("src/otro.ts", OTRO),
+        ("src/usa.ts", USA),
+    ];
+    let dir = arbol_tmp(
+        "ts-pelo19fk",
+        {
+            let mut v = vec![("package.json", PKG)];
+            v.extend(ficheros.iter().copied());
+            v
+        },
+    );
+    let g = grafo_ts(&dir, ficheros, "src/usa.ts:1:porPelo");
+    firme_a(
+        &g,
+        &id_de(&g, "src/usa.ts", "porPelo"),
+        &id_de(&g, "src/a.ts", "K"),
+    );
+    sin_arista_a(
+        &g,
+        &id_de(&g, "src/usa.ts", "porPelo"),
+        &id_de(&g, "src/otro.ts", "K"),
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ts_tipo_por_import() {
+    // `import("./a").T` en parámetro, propiedad y retorno: el tipo
+    // del módulo que el especificador nombra.
+    const A: &str = "export type T = { x: number };\n";
+    const OTRO: &str = "export type T = boolean;\n";
+    const USA: &str = "export interface Forma { opciones?: import(\"./a\").T }\n\
+                       export function porParametro(opciones: import(\"./a\").T) { return opciones; }\n\
+                       export function porRetorno(): import(\"./a\").T { return { x: 1 }; }\n";
+    let ficheros = vec![
+        ("src/a.ts", A),
+        ("src/otro.ts", OTRO),
+        ("src/usa.ts", USA),
+    ];
+    let dir = arbol_tmp(
+        "ts-tipoimp19fk",
+        {
+            let mut v = vec![("package.json", PKG)];
+            v.extend(ficheros.iter().copied());
+            v
+        },
+    );
+    let g = grafo_ts(&dir, ficheros, "src/usa.ts:2:porParametro");
+    for dueno in ["Forma", "porParametro", "porRetorno"] {
+        firme_a(
+            &g,
+            &id_de(&g, "src/usa.ts", dueno),
+            &id_de(&g, "src/a.ts", "T"),
+        );
+        sin_arista_a(
+            &g,
+            &id_de(&g, "src/usa.ts", dueno),
+            &id_de(&g, "src/otro.ts", "T"),
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -2224,15 +2224,21 @@ fn resolve(
             // (`import * as ns from "@m/dom"`; `ns.f()`) resuelve contra
             // el archivo del paquete y su cadena de reexportes, como un
             // import nombrado; sin destino en la cadena sigue como hoy.
+            // T-RUST-19FK retorno (caso 2): lo mismo para todo
+            // especificador marcado que resuelve a un archivo propio
+            // (`import * as b from "./barril"; b.efe()` con reexporte
+            // `f as efe`): el destino sale de la cadena del archivo del
+            // especificador, nunca del pase global por nombre, así un
+            // homónimo en un tercer archivo no se lleva la arista.
             if !externo {
                 if let Some(m) = spec_marcado {
                     let es_propio = ts_ctx
                         .as_deref_mut()
                         .is_some_and(|ts| ts.es_paquete_propio(m));
-                    if es_propio {
-                        if let Some(archivo) =
-                            resolver_espec(rel, m, &g.by_file, ts_ctx.as_deref_mut())
-                        {
+                    let archivo_resuelto =
+                        resolver_espec(rel, m, &g.by_file, ts_ctx.as_deref_mut());
+                    if es_propio || archivo_resuelto.is_some() {
+                        if let Some(archivo) = archivo_resuelto {
                             let destinos = sym_ids(
                                 idx,
                                 destinos_por_cadena(
@@ -5998,40 +6004,50 @@ fn nombre_definido_en_cadena(
     }
     let definido = {
         use std::collections::VecDeque;
-        let mut vistos: BTreeSet<String> = BTreeSet::new();
-        let mut cola: VecDeque<(String, usize)> = VecDeque::new();
-        cola.push_back((primero.to_owned(), 0));
+        // T-RUST-19FK retorno (caso 2): el nombre buscado viaja por la
+        // cadena y un reexporte con alias (`export { f as efe } from
+        // "…"`) lo traduce al nombre original en el archivo destino.
+        // El resto de los reexportes se sigue como hasta hoy (estrella
+        // y namespace conservan el nombre buscado).
+        let mut vistos: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut cola: VecDeque<(String, String, usize)> = VecDeque::new();
+        cola.push_back((primero.to_owned(), nombre.to_owned(), 0));
         let mut hallado = false;
-        while let Some((arch, prof)) = cola.pop_front() {
+        while let Some((arch, buscado, prof)) = cola.pop_front() {
             if prof > TOPE_REEXPORT {
                 hallado = true;
                 break;
             }
-            if !vistos.insert(arch.clone()) {
+            if !vistos.insert((arch.clone(), buscado.clone())) {
                 continue;
             }
             let por_alias = g
                 .export_aliases
                 .get(&arch)
-                .and_then(|m| m.get(nombre))
+                .and_then(|m| m.get(&buscado))
                 .is_some_and(|local| {
                     directos_por_nombre(g, &arch, local)
                         .iter()
                         .any(|sid| g.top_level.contains(sid))
                 });
             if por_alias
-                || directos_por_nombre(g, &arch, nombre)
+                || directos_por_nombre(g, &arch, &buscado)
                     .iter()
                     .any(|sid| g.top_level.contains(sid))
             {
                 hallado = true;
                 break;
             }
-            for (_exp, _orig, spec) in g.reexports.get(&arch).cloned().unwrap_or_default() {
+            for (exp, orig, spec) in g.reexports.get(&arch).cloned().unwrap_or_default() {
                 let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts) else {
                     continue;
                 };
-                cola.push_back((sig, prof + 1));
+                let siguiente = if exp == buscado && orig != "*" {
+                    orig
+                } else {
+                    buscado.clone()
+                };
+                cola.push_back((sig, siguiente, prof + 1));
             }
         }
         hallado

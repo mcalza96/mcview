@@ -2498,6 +2498,59 @@ fn es_declaracion_de_propiedad(n: Node) -> bool {
     })
 }
 
+/// T-RUST-19FK retorno (casos 3 y 4): el especificador literal de un
+/// `import("spec")` pelado tras desenvolver paréntesis y `await`
+/// (`(await import("…")).K`, `const { K: Otra } = await import("…")`).
+/// Solo la llamada misma: un receptor ligado por variable no cuenta
+/// (eso lo fija el candado de `ts_dynamic_then_19ex.rs`).
+fn spec_import_pelado_de(nodo: Node, src: &str) -> Option<String> {
+    let mut cur = nodo;
+    loop {
+        match cur.kind() {
+            "parenthesized_expression" | "await_expression" => {
+                cur = cur.named_child(0)?;
+            }
+            _ => break,
+        }
+    }
+    dynamic_import_literal(cur, src)
+}
+
+/// T-RUST-19FK retorno (caso 3): si `clave` es la clave de un par del
+/// patrón de un `const { clave: local } = [await] import("spec")`, el
+/// literal del especificador: la clave nombra un miembro del módulo
+/// importado, como la de un `require` desestructurado.
+fn spec_clave_import_dinamico(clave: Node, src: &str) -> Option<String> {
+    let par = clave.parent()?;
+    if par.kind() != "pair_pattern" {
+        return None;
+    }
+    let patron = par.parent()?;
+    if patron.kind() != "object_pattern" {
+        return None;
+    }
+    let declarador = patron.parent()?;
+    if declarador.kind() != "variable_declarator" {
+        return None;
+    }
+    let valor = declarador.child_by_field_name("value")?;
+    spec_import_pelado_de(valor, src)
+}
+
+/// T-RUST-19FK retorno (caso 5): si `propiedad` cuelga de un
+/// `import("spec").T`, el literal del especificador del `import_type`.
+fn spec_tipo_import(propiedad: Node, src: &str) -> Option<String> {
+    let padre = propiedad.parent()?;
+    if padre.kind() != "import_type" {
+        return None;
+    }
+    let args = padre
+        .child_by_field_name("arguments")
+        .or_else(|| children_of(padre).into_iter().find(|h| h.kind() == "arguments"))?;
+    let arg = args.named_child(0)?;
+    string_value(arg, src).filter(|s| !s.is_empty())
+}
+
 /// T-RUST-19FA: si `clave` es la clave de un par del patrón de un
 /// `const { clave: local } = require("spec")`, su especificador. La
 /// clave no es un uso del homónimo: es el nombre de la propiedad pedida
@@ -3076,13 +3129,17 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     // del nombre ligado siguen su sitio normal (y el
                     // recorte por locales del grafo).
                     let es_ligadura = match n.parent().map(|p| p.kind()) {
-                        Some(
-                            "catch_clause"
-                            | "pair_pattern"
-                            | "array_pattern"
-                            | "rest_pattern"
-                            | "for_in_statement",
-                        ) => true,
+                        Some("catch_clause" | "pair_pattern" | "array_pattern" | "rest_pattern") => {
+                            true
+                        }
+                        // T-RUST-19FK retorno (caso 1): en un
+                        // `for_in_statement` solo liga el lado izquierdo
+                        // (`left`); el del lado derecho (`for (const x
+                        // of lista)`) es un uso del nombre que itera.
+                        Some("for_in_statement") => n
+                            .parent()
+                            .and_then(|p| p.child_by_field_name("left"))
+                            .is_some_and(|l| l.id() == n.id()),
                         // En un parámetro o patrón con defecto
                         // (`w = z`) solo el primer hijo nombrado
                         // liga; el valor por defecto es un uso.
@@ -3184,6 +3241,23 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     );
                     continue;
                 }
+                // T-RUST-19FK retorno (caso 3): la clave de un
+                // desestructurado de `[await] import(…)` nombra un
+                // miembro del módulo, no una declaración: sitio con la
+                // ruta pelada, como el desestructurado abreviado de
+                // 18M, antes del corte de declaración de abajo.
+                if let Some(spec) = spec_clave_import_dinamico(n, src) {
+                    ref_sites.push(RefSite {
+                        is_call: false,
+                        line: (n.start_position().row + 1) as u32,
+                        name: text(n, src).to_owned(),
+                        fuerza: 1.0,
+                        lexico: false,
+                        path: spec,
+                        origin: String::new(),
+                    });
+                    continue;
+                }
                 if es_declaracion_de_propiedad(n) {
                     ref_sites.push(RefSite {
                         is_call: false,
@@ -3206,7 +3280,34 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 // conocido: en ambos casos el origen se conoce.
                 let spec_marcado = spec_receptor_de_propiedad(n, src, &receptores, &mut tapados)
                     .or_else(|| spec_clave_require(n, src).filter(|s| spec_marcable(s)));
-                if let Some(spec) = spec_marcado {
+                // T-RUST-19FK retorno (casos 3, 4 y 5): la clave de un
+                // desestructurado de `[await] import(…)`, el miembro de
+                // un `await import` pelado y el tipo de un
+                // `import("…").T` nombran miembros del módulo del
+                // especificador: sitio con la ruta pelada, como el
+                // desestructurado abreviado de 18M, para que el grafo
+                // resuelva por módulo y nunca por nombre único.
+                let spec_pelado = spec_clave_import_dinamico(n, src)
+                    .or_else(|| spec_tipo_import(n, src))
+                    .or_else(|| {
+                        let padre = n.parent()?;
+                        if padre.kind() != "member_expression" {
+                            return None;
+                        }
+                        let obj = padre.child_by_field_name("object")?;
+                        spec_import_pelado_de(obj, src)
+                    });
+                if let Some(spec) = spec_pelado {
+                    ref_sites.push(RefSite {
+                        is_call: propiedad_llamada(n),
+                        line: (n.start_position().row + 1) as u32,
+                        name: text(n, src).to_owned(),
+                        fuerza: 1.0,
+                        lexico: false,
+                        path: spec,
+                        origin: String::new(),
+                    });
+                } else if let Some(spec) = spec_marcado {
                     add_marcado(
                         n,
                         ATTRIBUTE_WEIGHT,

@@ -42,6 +42,8 @@ struct Props {
     es_tipo: bool,
     /// T-RUST-19FG: el símbolo es una función (`kind == "function"`).
     es_funcion: bool,
+    /// T-RUST-19FK: el símbolo es una clase (`kind == "class"`).
+    es_clase: bool,
 }
 
 #[derive(Debug)]
@@ -162,6 +164,7 @@ impl ResolveIndex {
                 privado: g.privados.contains(sid),
                 es_tipo: s.kind == "type",
                 es_funcion: s.kind == "function",
+                es_clase: s.kind == "class",
             };
         }
         let by_file = g
@@ -318,9 +321,18 @@ impl ResolveIndex {
     /// sin dueño (no un método). Una función así no se alcanza por un
     /// valor cualquiera (`valor.nombre` con origen desconocido): ese
     /// acceso no es evidencia firme de ella.
-    pub(crate) fn es_funcion_libre(&self, id: SymId) -> bool {
+    ///
+    /// T-RUST-19FK: el mismo predicado cubre también una clase o un
+    /// tipo de nivel superior (y con ellos una constante exportada,
+    /// que viaja como función flecha): en TS y Python son las
+    /// declaraciones de módulo que un acceso tras un punto solo
+    /// alcanza si el receptor lleva a ellas. Un método o miembro
+    /// (no de nivel superior) conserva su resolución de hoy.
+    pub(crate) fn es_objetivo_tras_punto(&self, id: SymId) -> bool {
         let p = &self.props[id as usize];
-        p.es_funcion && p.top_level && !self.dueno.contains_key(&id)
+        p.top_level
+            && (p.es_funcion || p.es_tipo || p.es_clase)
+            && !self.dueno.contains_key(&id)
     }
 
     /// `true` cuando `(arch, name)` es exportado del archivo, con el

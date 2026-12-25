@@ -50,8 +50,10 @@ fn ts_fixture_facts_match_golden_field_by_field() {
         // de objeto en `origin`; la cubren los candados de
         // `valor_nombre_19fg.rs`. El sitio y los demás campos se
         // comparan exactos, como siempre.
+        // T-RUST-19FK: lo mismo con la marca de nombre de declaración
+        // (`decl-name`), que cubren los candados de `tras_punto_19fk.rs`.
         for r in &mut got.ref_sites {
-            if r.origin == "object-key" {
+            if r.origin == "object-key" || r.origin == "decl-name" {
                 r.origin.clear();
             }
         }

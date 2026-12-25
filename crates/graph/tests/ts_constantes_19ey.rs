@@ -262,7 +262,10 @@ fn dos_tablas_homonimas_van_a_dueno_segun_el_import() {
 }
 
 #[test]
-fn sombra_tipo_importacion_sin_uso_y_let_no_suman() {
+fn sombra_importacion_sin_uso_y_let_no_suman() {
+    // T-RUST-19FL retorno 1: la mención solo-de-tipo (`typeof TABLE`)
+    // sí suma por `via` (ver ts_constantes_19fl); aquí quedan los
+    // casos que siguen sin sumar filas.
     let (g, _cfg) = grafo(vec![
         (
             "src/calc.ts",
@@ -283,15 +286,13 @@ fn sombra_tipo_importacion_sin_uso_y_let_no_suman() {
         (
             "src/user.ts",
             "import { TABLE } from \"./table\";\n\
-             type SoloTipo = typeof TABLE;\n\
-             export function soloTipo(x: typeof TABLE) { return 1; }\n\
              export function sinUso() { return 2; }\n",
         ),
     ]);
     let compute = "src/calc.ts:1:compute";
     assert!(
         filas(&g, compute).is_empty(),
-        "sin filas por sombra/tipo/sin-uso/let: {:?}",
+        "sin filas por sombra/sin-uso/let: {:?}",
         g.via_uses
     );
 }

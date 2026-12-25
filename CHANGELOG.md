@@ -16,6 +16,21 @@ When you upgrade:
 
 ### Added
 
+- TypeScript (since 0.7.0): `--impact` no longer skips links in a
+  constant chain: a file that defines an intermediate constant
+  reached through another constant is listed (with the line of the
+  member that names it, even when nobody later uses the outer
+  constant), the dynamic `import()` forms (`.then(m => m.X)`,
+  destructured `await import(…)`, and inline
+  `(await import(…)).X`) reach an exported constant like a static
+  import, and type names (`typeof X`, generic arguments, type
+  annotations, `satisfies`) inside a module-level constant count as
+  members of that constant, so whoever uses the constant reaches
+  them `via`; a `typeof` import (type-only import or namespace
+  included) follows its binding, and a type alias that mentions a
+  module constant through `typeof` (inside a generic argument, for
+  instance) keeps the chain through `via` as well. Type-only
+  mentions still do not change liveness.
 - `--status NO_DIRECT_USE` and `mcview_status` with `level:
   "NO_DIRECT_USE"` (since 0.7.0): a query, not a liveness level, listing
   product functions and methods with no firm direct use from product

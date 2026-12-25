@@ -98,6 +98,7 @@ args = ["--mcp"]
 | question | command |
 |---|---|
 | I have to touch an area I do not know | `mcview --orient <target> --flow` |
+| What is affected if I change this function | `mcview --orient <file>::<symbol> --impact` (since 0.7.0) |
 | Something like this may already exist | `mcview --exists <file>` |
 | What happens, in what order | `mcview --sequence <target> --all` |
 | How do my repositories join | `mcview --seams` |
@@ -140,6 +141,22 @@ The formulas are in [docs/THEORY.md](docs/THEORY.md); the reasoning in
   the claim in three functions.
 
 ## Results
+
+**63% fewer tokens to find what a change affects.** We asked an agent which files five
+functions affect, directly or through other functions, in one private TypeScript application:
+
+| median of 8 runs | without mcview | with mcview 0.7.0 |
+|---|---|---|
+| tokens read | 5.9 million | 2.2 million |
+| actions | 82.5 | 47 |
+| correct answers (F1) | 0.998 | 1.000 |
+
+What this does and does not say: it is one model (Hy4 flash), one repository and one kind of
+question, and the two sides ran on different days. Tokens read include the ones served from the
+provider's cache; without them the difference is 27% and could be chance. We have **not** shown a
+saving on everyday coding tasks. `--impact` can also miss files: on five other public repositories
+it listed between 14.5% and 96% of the affected ones, 95% or more in three.
+[How we measured it](docs/measurements.md#tokens-to-find-what-a-change-affects).
 
 Findings external maintainers reviewed in public: a drifted copy of a hardened git
 environment unified across four places

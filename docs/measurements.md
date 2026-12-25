@@ -82,6 +82,35 @@ them. Figures (2026-12-15, main after T-RUST-19AH):
 - Honest reading: `DEAD_CANDIDATE` precision is still low. That is why it is a hypothesis to
   read, never a deletion order, as the caveats section already says.
 
+### Tokens to find what a change affects
+
+Measured on 2026-12-24 and 2026-12-25 with an opencode agent running Hy4 flash, on one private
+TypeScript application. The question: for five functions, list every file under `app/` that reaches
+them, directly or through other functions. The answer key came from the TypeScript compiler, not
+from mcview. Each run started from scratch in its own container without internet access; no
+finished run was discarded.
+
+| median of 8 runs | without mcview | mcview before 0.7.0 | mcview 0.7.0 |
+|---|---|---|---|
+| tokens read, cache included | 5.86 M | 2.07 M | 2.18 M |
+| tokens read, not cached | 318 k | 149 k | 233 k |
+| tokens written, reasoning included | 31 k | 16 k | 17 k |
+| actions | 82.5 | 38.5 | 47 |
+| F1 against the key | 0.998 | 1.000 | 1.000 |
+
+- 0.7.0 against no mcview: 63% fewer tokens read (exact permutation test, p = 0.0009). The
+  uncached part alone is 27% lower, which could be chance (p = 0.14).
+- 0.7.0 against the build before it: no demonstrated difference (p = 0.69). The changes in between
+  made more projects resolve; they did not save more tokens here.
+- The runs without mcview were not repeated for 0.7.0, and the 0.7.0 runs all started at once, so
+  the times are not comparable and are left out.
+- In 7 of the 8 runs with 0.7.0 the agent still wrote its own analysis to check an answer that was
+  already right. Most of the remaining tokens go there.
+- Earlier runs on ordinary coding tickets showed no demonstrated advantage.
+
+How complete `--impact` is on other repositories is in the
+[0.7.0 notes](../CHANGELOG.md#070---2026-12-25).
+
 ### Regression corpus
 
 `cargo run -p xtask -- regresion` runs 20 checks over the 6 repositories of the versioned corpus

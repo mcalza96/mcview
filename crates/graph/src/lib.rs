@@ -628,8 +628,13 @@ impl Graph {
             // T-RUST-19AS: el código externo se lee para resolver (sus
             // llamadas mantienen vivo lo que las usa), pero no produce
             // hallazgos: nunca es DEAD_CANDIDATE.
+            // T-RUST-19FS (punto 4): JavaScript se lee para seguir usos y
+            // tampoco produce hallazgos: un símbolo `.js` nunca es
+            // DEAD_CANDIDATE (sus usos sí mantienen vivo lo demás).
             .filter(|(id, s)| {
-                !reachable.contains(*id) && !self.external_files.contains(&s.file)
+                !reachable.contains(*id)
+                    && !self.external_files.contains(&s.file)
+                    && !mcview_extract::is_javascript_path(&s.file)
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -2057,6 +2062,10 @@ fn resolve(
                 true, // una invocación de macro es una llamada (19BE rework)
             )
         }));
+    // T-RUST-19FS (punto 2): un `.js` módulo (ES o CommonJS, `is_module`)
+    // no une sus nombres libres pelados a otros archivos: un nombre simple
+    // sin enlace ni marca solo puede ser un global o un símbolo propio.
+    let js_modulo = mcview_extract::is_javascript_path(rel) && facts.is_module;
     for (line, name, fuerza, lexico, path, es_macro_sitio, origin, es_llamada) in sitios {
         // T-RUST-19EB: un método sobre una variable de patrón cuyo campo
         // se declara en otro archivo sintetiza la ruta del tipo del
@@ -2318,6 +2327,13 @@ fn resolve(
                         externo = barrel_solo_externo(g, &mut ts_ctx, &archivo, name);
                     }
                 }
+            }
+            // T-RUST-19FS (punto 2): nombre libre pelado en un `.js` módulo
+            // (lectura simple, sin marca de especificador): no se une a
+            // ningún símbolo de otro archivo; el filtro conserva solo los
+            // propios, como un paquete externo cierto (19FA).
+            if js_modulo && *lexico && spec_marcado.is_none() {
+                externo = true;
             }
             // T-RUST-19FJ: un acceso por namespace a un paquete propio
             // (`import * as ns from "@m/dom"`; `ns.f()`) resuelve contra
@@ -4238,14 +4254,16 @@ fn reparto_base(
 
 /// Extensiones que el sondeo de `import()` prueba, en orden: las de la fila
 /// TypeScript (`TYPESCRIPT_EXTENSIONS` en `mcview-extract`), más el `index.*`
-/// de directorio.
-const TS_SONDEO_EXTS: &[&str] = &[".ts", ".tsx", ".mts", ".cts"];
+/// de directorio. T-RUST-19FS (punto 1): las de JavaScript van después de
+/// las de TypeScript, así un `./x` sin extensión prefiere `x.ts` a `x.js`.
+const TS_SONDEO_EXTS: &[&str] = &[".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
 
 /// Sufijos compilados → extensiones fuente (T-RUST-19N): la convención ESM
 /// de TS importa al vecino con su extensión de salida (`./x.js` vive en
-/// `./x.ts`, `./x.mjs` en `./x.mts`). Solo se prueba cuando el sondeo
-/// normal ya falló: un `x.js` real en el árbol sigue ganando, así que esto
-/// solo SUMA aristas donde hoy no hay ninguna (fail-open anterior).
+/// `./x.ts`, `./x.mjs` en `./x.mts`). T-RUST-19FS (trampa): `./x.js`
+/// escrito en TypeScript sigue yendo a `./x.ts` cuando existe, así que
+/// estas candidatas mandan sobre el nombre exacto; sin ellas en el árbol,
+/// el `x.js` real sigue siendo el destino.
 fn candidatos_compilados(unido: &str) -> Vec<String> {
     const MAPEO: &[(&str, &[&str])] = &[
         (".js", &[".ts", ".tsx"]),
@@ -5089,7 +5107,7 @@ impl TsCtx {
         let cand = self.a_raiz(&cand)?;
         let mut cands = vec![cand.clone()];
         for ext in TS_SONDEO_EXTS.iter().copied().chain([
-            ".js", ".jsx", ".mjs", ".cjs", ".json", ".d.ts", ".d.mts", ".d.cts",
+            ".json", ".d.ts", ".d.mts", ".d.cts",
         ]) {
             cands.push(format!("{cand}{ext}"));
             cands.push(format!("{cand}/index{ext}"));
@@ -5668,12 +5686,15 @@ impl TsCtx {
 /// Sondea un candidato contra los archivos conocidos: exacto, con cada
 /// extensión TS o como `index` de directorio.
 fn sondear_ts(cand: &str, archivos: &BTreeMap<String, Vec<String>>) -> Option<String> {
-    let mut cands = vec![cand.to_owned()];
+    // T-RUST-19FS (trampa): la fuente de un sufijo compilado (`./x.js` →
+    // `./x.ts`) manda sobre el nombre exacto; el resto del sondeo sigue en
+    // el orden de `TS_SONDEO_EXTS` (TypeScript antes que JavaScript).
+    let mut cands = candidatos_compilados(cand);
+    cands.push(cand.to_owned());
     for ext in TS_SONDEO_EXTS {
         cands.push(format!("{cand}{ext}"));
         cands.push(format!("{cand}/index{ext}"));
     }
-    cands.extend(candidatos_compilados(cand));
     cands.into_iter().find(|c| archivos.contains_key(c))
 }
 

@@ -67,7 +67,21 @@ pub struct LanguageEntry {
 pub const PYTHON_EXTENSIONS: &[&str] = &[".py"];
 
 /// Extensions of the TypeScript row, mirroring `extraction/ts.py:EXTENSIONS`.
-pub const TYPESCRIPT_EXTENSIONS: &[&str] = &[".ts", ".tsx", ".mts", ".cts"];
+/// T-RUST-19FS: the row also reads JavaScript (`.js`, `.jsx`, `.mjs`, `.cjs`)
+/// so uses written in JS files are followed; they come after the TypeScript
+/// extensions, matching the import probe order.
+pub const TYPESCRIPT_EXTENSIONS: &[&str] = &[
+    ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
+];
+
+/// JavaScript extensions read by the TypeScript row (T-RUST-19FS).
+pub const JAVASCRIPT_EXTENSIONS: &[&str] = &[".js", ".jsx", ".mjs", ".cjs"];
+
+/// Whether `path` names a JavaScript file of the TypeScript row
+/// (T-RUST-19FS): the single place that decides it from the extension.
+pub fn is_javascript_path(path: &str) -> bool {
+    JAVASCRIPT_EXTENSIONS.iter().any(|e| path.ends_with(e))
+}
 
 /// Extensions of the Astro row: no grammar of its own, frontmatter +
 /// `<script>` blocks go through the TypeScript extractor (T-RUST-18A).
@@ -310,5 +324,23 @@ mod aislamiento {
         assert_eq!(language_family_for_path("main.go"), Some("go"));
         assert_eq!(language_family_for_path("a.py"), Some("python"));
         assert_eq!(language_family_for_path("tsconfig.json"), None);
+    }
+
+    #[test]
+    fn la_familia_javascript_es_typescript_19fs() {
+        // T-RUST-19FS (Acceptance): with `go` or `rust` declared, `.js`
+        // files resolve with the TypeScript rules: the family is
+        // typescript for every JavaScript extension of the row.
+        use super::language_family_for_path;
+        for rel in ["src/a.js", "src/a.jsx", "src/a.mjs", "src/a.cjs"] {
+            assert_eq!(
+                language_family_for_path(rel),
+                Some("typescript"),
+                "{rel} es familia typescript"
+            );
+            assert!(super::is_javascript_path(rel), "{rel} es JavaScript");
+        }
+        assert!(!super::is_javascript_path("src/a.ts"));
+        assert!(!super::is_javascript_path("src/a.mts"));
     }
 }

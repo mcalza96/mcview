@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Uses written in JavaScript files (`.js`, `.jsx`, `.mjs`, `.cjs`) are now followed like TypeScript ones — JavaScript over 256 KB is not read and is counted in the measured scope, and JavaScript itself never reports duplicates, homonyms or dead candidates.
 - Mixed Go/Rust + TypeScript/Python repositories now resolve each file with its own language's rules (e.g. `tsconfig` aliases under `language = "go"`), and same-name lookups no longer cross languages.
 
 ## [0.7.0] - 2026-12-25

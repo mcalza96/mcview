@@ -53,6 +53,22 @@ pub fn hechos(ficheros: Vec<(&str, &str)>) -> BTreeMap<String, mcview_facts::Fil
         .collect()
 }
 
+/// Como [`hechos`], pero con la extracción consciente de la ruta
+/// (`extract_for_path`): la gramática y las marcas por extensión (p. ej.
+/// un `.js` CommonJS, T-RUST-19FS) salen del nombre del archivo.
+pub fn hechos_por_ruta(
+    ficheros: Vec<(&str, &str)>,
+) -> BTreeMap<String, mcview_facts::FileFacts> {
+    ficheros
+        .into_iter()
+        .map(|(rel, src)| {
+            let f = mcview_extract::extract_for_path(rel, src)
+                .unwrap_or_else(|| panic!("{rel}: el extractor no dio hechos"));
+            (rel.to_owned(), f)
+        })
+        .collect()
+}
+
 pub fn config_python() -> Config {
     Config {
         name: "fixture".to_owned(),

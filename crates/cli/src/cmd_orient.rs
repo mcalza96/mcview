@@ -650,6 +650,14 @@ fn print_impact(
                 .collect();
             println!("    files by language: {}", por_lenguaje.join(", "));
         }
+        // T-RUST-19FS (punto 3): the JavaScript files left unread for
+        // exceeding 256 KB are counted next to the per-language files.
+        if scope.js_omitted > 0 {
+            println!(
+                "    JavaScript files not read (> 256 KB): {}",
+                scope.js_omitted
+            );
+        }
         if scope.tests_declared {
             println!("    tests: declared in [areas]");
         } else {

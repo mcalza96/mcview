@@ -126,7 +126,11 @@ pub(crate) fn listado(index: &mut Index, status: &str) -> Listado {
         let funciones: Vec<(String, String, String, u32)> = vgraph
             .symbols
             .iter()
-            .filter(|s| s.kind == "function")
+            // T-RUST-19FS (punto 4): JavaScript se lee para seguir usos y
+            // no forma duplicados: sus esqueletos no anotan filas muertas.
+            .filter(|s| {
+                s.kind == "function" && !mcview_extract::is_javascript_path(&s.file)
+            })
             .map(|s| (s.id.clone(), s.name.clone(), s.file.clone(), s.line))
             .collect();
         // T-RUST-18K (área `generated`, M-417): los DEAD_CANDIDATE de código

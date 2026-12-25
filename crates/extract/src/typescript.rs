@@ -273,55 +273,120 @@ fn es_constante_de_modulo(node: Node) -> bool {
 /// texto del patrón. La vía de [`WRAP_FUNCTION`] no cambia, tampoco
 /// dentro de funciones.
 fn is_functional(node: Node, src: &str) -> bool {
-    fn es_funcion_escrita(n: Node) -> bool {
-        matches!(
-            n.kind(),
-            "arrow_function" | "function_expression" | "function"
-        )
-    }
     let Some(v) = node.child_by_field_name("value") else {
         return false;
     };
-    match v.kind() {
-        "arrow_function" | "function_expression" | "function" => true,
-        "call_expression" => {
-            let Some(f) = v.child_by_field_name("function") else {
-                return false;
-            };
-            let Some(args) = v.child_by_field_name("arguments") else {
-                return false;
-            };
-            let hijos = children_of(args);
-            let funcion_primera = hijos
-                .iter()
-                .find(|h| h.is_named() && h.kind() != "comment")
-                .is_some_and(|h| es_funcion_escrita(*h));
-            // Vía histórica: nombre de la lista fija (con punto vale el
-            // último segmento) y cualquier argumento función o
-            // identificador (`memo(G)`).
-            let last = text(f, src).rsplit('.').next().unwrap_or("");
-            if WRAP_FUNCTION.contains(&last)
-                && hijos
+    if es_funcion_escrita(v.kind()) {
+        return true;
+    }
+    if v.kind() == "call_expression" {
+        // Fixed list: any argument that is a function or a name (`memo(G)`),
+        // also inside functions.
+        let last = v
+            .child_by_field_name("function")
+            .map_or("", |f| text(f, src).rsplit('.').next().unwrap_or(""));
+        if WRAP_FUNCTION.contains(&last)
+            && v.child_by_field_name("arguments").is_some_and(|args| {
+                children_of(args)
                     .iter()
-                    .any(|h| es_funcion_escrita(*h) || h.kind() == "identifier")
-            {
-                return true;
-            }
-            // Vía T-RUST-19FF (retorno): nombre simple + función escrita
-            // ahí mismo como primer argumento, solo para una constante
-            // de módulo con identificador simple (nunca un patrón).
-            let nombre_simple = node
-                .child_by_field_name("name")
-                .map(|n| n.kind() == "identifier")
-                .unwrap_or(false);
-            f.kind() == "identifier"
-                && funcion_primera
-                && nombre_simple
-                && es_constante_de_modulo(node)
+                    .any(|h| es_funcion_escrita(h.kind()) || h.kind() == "identifier")
+            })
+        {
+            return true;
         }
-        _ => false,
+    }
+    node.child_by_field_name("name")
+        .is_some_and(|n| n.kind() == "identifier")
+        && es_constante_de_modulo(node)
+        && funcion_envuelta(v, src).is_some()
+}
+
+fn es_funcion_escrita(kind: &str) -> bool {
+    matches!(kind, "arrow_function" | "function_expression" | "function")
+}
+
+/// The function a call wraps: its first argument, written right there or
+/// itself a wrapping call (`memo(forwardRef(() => …))`). The callee may be a
+/// name, a call (`create()(fn)`) or a method of a chain that starts with a call
+/// (`create().handler(fn)`, [`parte_de_una_llamada`]), except the language's
+/// own methods that take a function and return data ([`METODOS_DE_DATOS`]).
+fn funcion_envuelta<'a>(valor: Node<'a>, src: &str) -> Option<Node<'a>> {
+    let mut v = valor;
+    loop {
+        while matches!(
+            v.kind(),
+            "parenthesized_expression"
+                | "as_expression"
+                | "satisfies_expression"
+                | "non_null_expression"
+        ) {
+            v = v.named_child(0)?;
+        }
+        if es_funcion_escrita(v.kind()) {
+            return Some(v);
+        }
+        if v.kind() != "call_expression" {
+            return None;
+        }
+        let f = v.child_by_field_name("function")?;
+        if f.kind() == "member_expression" {
+            let m = text(f.child_by_field_name("property")?, src);
+            if !WRAP_FUNCTION.contains(&m)
+                && (METODOS_DE_DATOS.contains(&m) || !parte_de_una_llamada(f))
+            {
+                return None;
+            }
+        } else if !matches!(f.kind(), "identifier" | "call_expression") {
+            return None;
+        }
+        v = children_of(v.child_by_field_name("arguments")?)
+            .into_iter()
+            .find(|h| h.is_named() && h.kind() != "comment")?;
     }
 }
+
+/// Whether a method chain starts by calling a function by its name
+/// (`create().use(x).handler`), as opposed to hanging from a name
+/// (`z.object({}).refine`, `vi.fn`), where the result is that library's data.
+fn parte_de_una_llamada(metodo: Node) -> bool {
+    let mut n = metodo;
+    loop {
+        let hijo = match n.kind() {
+            "member_expression" => n.child_by_field_name("object"),
+            "call_expression" => n.child_by_field_name("function"),
+            _ => return false,
+        };
+        let Some(hijo) = hijo else {
+            return false;
+        };
+        if n.kind() == "call_expression" && hijo.kind() == "identifier" {
+            return true;
+        }
+        n = hijo;
+    }
+}
+
+/// Methods of the JavaScript standard library whose first argument is a
+/// function and whose result is data (Array, Promise, String, Iterator).
+const METODOS_DE_DATOS: &[&str] = &[
+    "catch",
+    "every",
+    "filter",
+    "finally",
+    "find",
+    "findIndex",
+    "findLast",
+    "findLastIndex",
+    "flatMap",
+    "forEach",
+    "map",
+    "reduce",
+    "reduceRight",
+    "some",
+    "sort",
+    "then",
+    "toSorted",
+];
 
 /// T-RUST-19FF (punto 1): ids de nodo de las **firmas** de sobrecarga que
 /// no son símbolo propio. En cada contenedor de sentencias (`program`,

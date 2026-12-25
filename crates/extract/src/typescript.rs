@@ -3398,6 +3398,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         type_aliases: Vec::new(),
         const_tables,
         const_uses,
+        py_imports: Vec::new(),
     })
 }
 
@@ -3537,6 +3538,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         type_aliases: Vec::new(),
         const_tables,
         const_uses,
+        py_imports: Vec::new(),
     })
 }
 

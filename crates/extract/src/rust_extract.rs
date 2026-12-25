@@ -5896,6 +5896,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         type_aliases,
         const_tables: Vec::new(),
         const_uses: Vec::new(),
+        py_imports: Vec::new(),
     })
 }
 

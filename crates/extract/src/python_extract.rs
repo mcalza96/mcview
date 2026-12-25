@@ -322,7 +322,16 @@ fn marca_receptor_modulo(
                     return format!("{}{ruta}", mcview_facts::PY_MODULE_PATH_PREFIX);
                 }
                 if let Some(spec) = relativos.get(id) {
-                    return format!("{}{spec}", mcview_facts::KNOWN_RECEIVER_PATH_PREFIX);
+                    // T-RUST-19FJ: la vía relativa lleva la ruta completa
+                    // al módulo ligado más los atributos intermedios,
+                    // como la absoluta, para que el grafo resuelva el
+                    // miembro contra ese archivo y no por nombre.
+                    let mut ruta = spec.clone();
+                    for seg in intermedios.iter().rev() {
+                        ruta.push('.');
+                        ruta.push_str(seg);
+                    }
+                    return format!("{}{ruta}", mcview_facts::KNOWN_RECEIVER_PATH_PREFIX);
                 }
                 return String::new();
             }
@@ -466,6 +475,278 @@ fn firmas_py_suprimidas(tree: &PyNode, alias: &BTreeSet<String>) -> BTreeSet<usi
     suprimidas
 }
 
+/// T-RUST-19FJ: una ligadura `from <spec> import <imported> [as <local>]`
+/// de este archivo, con su ámbito: el puntero del `Function`/`Class`
+/// contenedor más cercano, o `0` a nivel de módulo. Importada con `*`:
+/// `local` e `imported` en `"*"`.
+struct LigaduraPy {
+    local: String,
+    imported: String,
+    spec: String,
+    ambito: usize,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum AmbitoPy {
+    Funcion,
+    Clase,
+    Lambda,
+}
+
+/// Nombres que un ámbito liga sin importar (parámetros, asignaciones,
+/// `def`/`class` anidados, manejadores `except`): la versión por ámbito
+/// de [`own_bound`], sin heredar (la herencia la resuelve la cadena al
+/// marcar) y sin el refinamiento de variables de comprensión de
+/// [`bound_only_inside`] — una variable de comprensión cuenta como
+/// ligada en todo el ámbito, que ante la duda solo evita la marca (el
+/// sitio cae al pase por nombre, como hasta hoy). Sin cruzar a un
+/// `Function`/`Class`/`Lambda` interior.
+fn bound_directo_py(node: &PyNode) -> BTreeSet<String> {
+    let mut bound: BTreeSet<String> = BTreeSet::new();
+    let mut declared_outer: BTreeSet<String> = BTreeSet::new();
+    let params: &[String] = match &node.kind {
+        Kind::Function { .. } | Kind::Lambda => arguments_of(node).map(params_of).unwrap_or(&[]),
+        _ => &[],
+    };
+    bound.extend(params.iter().cloned());
+    let cuerpo: &[PyNode] = match &node.kind {
+        Kind::Function { body, .. } | Kind::Class { body, .. } => &node.children[body.clone()],
+        Kind::Lambda => &node.children[1..],
+        _ => &[],
+    };
+    let mut stack: Vec<&PyNode> = cuerpo.iter().collect();
+    while let Some(n) = stack.pop() {
+        match &n.kind {
+            Kind::Function { name, .. } | Kind::Class { name, .. } => {
+                bound.insert(name.clone());
+                continue;
+            }
+            Kind::Lambda => continue,
+            Kind::Global { names } | Kind::Nonlocal { names } => {
+                declared_outer.extend(names.iter().cloned());
+            }
+            Kind::Name {
+                id,
+                ctx: Ctx::Store,
+            } => {
+                bound.insert(id.clone());
+            }
+            Kind::ExceptHandler {
+                name: Some(name), ..
+            } => {
+                bound.insert(name.clone());
+            }
+            _ => {}
+        }
+        stack.extend(n.children.iter());
+    }
+    bound.difference(&declared_outer).cloned().collect()
+}
+
+/// T-RUST-19FJ: recoge las ligaduras `from … import …` con su ámbito
+/// (pasada 1: completa antes de marcar ningún sitio, porque un uso
+/// puede preceder a su import en el texto) y, de paso, los ámbitos de
+/// cada función/clase/lambda con su tipo.
+fn ligaduras_py(
+    tree: &PyNode,
+) -> (
+    Vec<LigaduraPy>,
+    BTreeMap<usize, AmbitoPy>,
+    BTreeMap<usize, BTreeSet<String>>,
+) {
+    fn visitar(
+        node: &PyNode,
+        cadena: &mut Vec<usize>,
+        tipos: &mut BTreeMap<usize, AmbitoPy>,
+        directos: &mut BTreeMap<usize, BTreeSet<String>>,
+        ligaduras: &mut Vec<LigaduraPy>,
+    ) {
+        let ptr = node as *const PyNode as usize;
+        let tipo = match &node.kind {
+            Kind::Function { .. } => Some(AmbitoPy::Funcion),
+            Kind::Class { .. } => Some(AmbitoPy::Clase),
+            Kind::Lambda => Some(AmbitoPy::Lambda),
+            _ => None,
+        };
+        if let Some(t) = tipo {
+            tipos.insert(ptr, t);
+            directos.insert(ptr, bound_directo_py(node));
+            cadena.push(ptr);
+        }
+        if let Kind::ImportFrom {
+            aliases,
+            module,
+            level,
+        } = &node.kind
+        {
+            // Un import no puede vivir en un lambda: el ámbito más
+            // cercano útil es el último Function/Class de la cadena.
+            let ambito = cadena
+                .iter()
+                .rev()
+                .copied()
+                .find(|p| tipos.get(p) != Some(&AmbitoPy::Lambda))
+                .unwrap_or(0);
+            let mut spec = if *level > 0 {
+                ".".repeat(*level as usize)
+            } else {
+                String::new()
+            };
+            if let Some(m) = module {
+                spec.push_str(m);
+            }
+            for (name, asname) in aliases {
+                let local = asname
+                    .as_deref()
+                    .filter(|a| !a.is_empty())
+                    .unwrap_or(name.as_str())
+                    .to_owned();
+                ligaduras.push(LigaduraPy {
+                    local,
+                    imported: name.clone(),
+                    spec: spec.clone(),
+                    ambito: if name == "*" { 0 } else { ambito },
+                });
+            }
+        }
+        for child in &node.children {
+            visitar(child, cadena, tipos, directos, ligaduras);
+        }
+        if tipo.is_some() {
+            cadena.pop();
+        }
+    }
+    let mut ligaduras = Vec::new();
+    let mut tipos = BTreeMap::new();
+    let mut directos = BTreeMap::new();
+    visitar(
+        tree,
+        &mut Vec::new(),
+        &mut tipos,
+        &mut directos,
+        &mut ligaduras,
+    );
+    (ligaduras, tipos, directos)
+}
+
+/// T-RUST-19FJ: la marca `<py-import>:…` de un sitio `Name` pelado, o
+/// `None` cuando el ámbito más cercano que liga el nombre lo liga sin
+/// importar (sombra) o ningún ámbito lo liga por import. La cadena de
+/// ámbitos se recorre de dentro afuera con el corte de Python: un
+/// método no ve lo que hay más allá de su clase, y el cuerpo de la
+/// clase sí ve a la función que la contiene. El módulo va último.
+fn marca_import_py(
+    id: &str,
+    cadena: &[usize],
+    tipos: &BTreeMap<usize, AmbitoPy>,
+    directos: &BTreeMap<usize, BTreeSet<String>>,
+    ligaduras: &[LigaduraPy],
+) -> Option<String> {
+    let mut aplicables: Vec<Option<usize>> = Vec::new();
+    let mut vi_funcion = false;
+    for &p in cadena.iter().rev() {
+        match tipos.get(&p) {
+            Some(AmbitoPy::Clase) => {
+                if vi_funcion {
+                    break;
+                }
+                aplicables.push(Some(p));
+            }
+            Some(_) => {
+                vi_funcion = true;
+                aplicables.push(Some(p));
+            }
+            None => {}
+        }
+    }
+    aplicables.push(None);
+    for ambito in aplicables {
+        let clave = ambito.unwrap_or(0);
+        if clave != 0
+            && directos
+                .get(&clave)
+                .is_some_and(|bound| bound.contains(id))
+        {
+            return None;
+        }
+        let mut entradas: Vec<String> = Vec::new();
+        for l in ligaduras {
+            if l.ambito == clave && l.local == id && l.imported != "*" {
+                entradas.push(format!("{}|{}", l.spec, l.imported));
+            }
+        }
+        if entradas.is_empty() && clave == 0 {
+            for l in ligaduras {
+                if l.ambito == 0 && l.imported == "*" {
+                    entradas.push(format!("{}|*", l.spec));
+                }
+            }
+        }
+        if !entradas.is_empty() {
+            return Some(format!(
+                "{}{}",
+                mcview_facts::PY_IMPORT_PATH_PREFIX,
+                entradas.join(";")
+            ));
+        }
+    }
+    None
+}
+
+/// T-RUST-19FJ (pasada 2): marca por puntero de nodo `Name`, con la
+/// cadena de ámbitos de cada sitio ya completa. El sitio del propio
+/// `from … import …` no se marca (sigue como hasta hoy); la cadena de
+/// reexportes va por `py_imports`.
+fn marcas_import_py(
+    tree: &PyNode,
+    tipos: &BTreeMap<usize, AmbitoPy>,
+    directos: &BTreeMap<usize, BTreeSet<String>>,
+    ligaduras: &[LigaduraPy],
+) -> BTreeMap<usize, String> {
+    fn visitar(
+        node: &PyNode,
+        cadena: &mut Vec<usize>,
+        tipos: &BTreeMap<usize, AmbitoPy>,
+        directos: &BTreeMap<usize, BTreeSet<String>>,
+        ligaduras: &[LigaduraPy],
+        por_nodo: &mut BTreeMap<usize, String>,
+    ) {
+        let ptr = node as *const PyNode as usize;
+        let es_ambito = matches!(
+            node.kind,
+            Kind::Function { .. } | Kind::Class { .. } | Kind::Lambda
+        );
+        if es_ambito {
+            cadena.push(ptr);
+        }
+        if let Kind::Name {
+            id,
+            ctx: Ctx::Load,
+        } = &node.kind
+        {
+            if let Some(marca) = marca_import_py(id, cadena, tipos, directos, ligaduras) {
+                por_nodo.insert(ptr, marca);
+            }
+        }
+        for child in &node.children {
+            visitar(child, cadena, tipos, directos, ligaduras, por_nodo);
+        }
+        if es_ambito {
+            cadena.pop();
+        }
+    }
+    let mut por_nodo = BTreeMap::new();
+    visitar(
+        tree,
+        &mut Vec::new(),
+        tipos,
+        directos,
+        ligaduras,
+        &mut por_nodo,
+    );
+    por_nodo
+}
+
 /// `_extract` over the translated tree.
 pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
     // T-RUST-19FF (punto 1): firmas de `@overload` suprimidas (punteros a
@@ -527,6 +808,21 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         .map(|f| f as *const PyNode as usize)
         .collect();
 
+    // T-RUST-19FJ: ligaduras `from … import …` con ámbito y sombreado,
+    // para marcar los sitios pelados que el import tapa (pasada 2
+    // completa: un uso puede preceder a su import en el texto).
+    let (ligaduras, tipos_ambito, directos_ambito) = ligaduras_py(tree);
+    let marca_por_nodo = marcas_import_py(tree, &tipos_ambito, &directos_ambito, &ligaduras);
+    let py_imports: Vec<mcview_facts::PyImport> = ligaduras
+        .iter()
+        .filter(|l| l.ambito == 0)
+        .map(|l| mcview_facts::PyImport {
+            local: l.local.clone(),
+            imported: l.imported.clone(),
+            spec: l.spec.clone(),
+        })
+        .collect();
+
     // T-RUST-19FG: nombres que este archivo liga con un import, para
     // marcar el receptor de los sitios de atributo. Absolutos: nombre
     // local → ruta de módulo punteada. Relativos (`from . import x`):
@@ -567,11 +863,16 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                         .filter(|a| !a.is_empty())
                         .unwrap_or(name.as_str());
                     if *level > 0 {
-                        let spec = format!(
-                            "{}{}",
-                            ".".repeat(*level as usize),
-                            module.as_deref().unwrap_or_default()
-                        );
+                        // T-RUST-19FJ: la vía ligada es la ruta completa
+                        // al submódulo importado (`.impl`, `..x.y`), igual
+                        // que la absoluta de abajo; el receptor deja con
+                        // ella la ruta entera hasta el miembro usado.
+                        let mut spec = ".".repeat(*level as usize);
+                        if let Some(m) = module {
+                            spec.push_str(m);
+                            spec.push('.');
+                        }
+                        spec.push_str(name);
                         mod_relativos.entry(local.to_owned()).or_insert(spec);
                     } else {
                         let ruta = match module {
@@ -637,6 +938,17 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
             _ => None,
         };
         if let Some((name, fuerza, lexico, path)) = found {
+            // T-RUST-19FJ: un `Name` pelado ligado por un import lleva
+            // la marca de ese enlace; el grafo manda ese import sobre
+            // el pase por nombre cuando resuelve a un módulo propio.
+            let path = if matches!(n.kind, Kind::Name { .. }) {
+                marca_por_nodo
+                    .get(&(n as *const PyNode as usize))
+                    .cloned()
+                    .unwrap_or(path)
+            } else {
+                path
+            };
             if !name.is_empty() && !is_builtin(&name) {
                 ref_sites.push(RefSite {
                     is_call: call_funcs.contains(&(n as *const PyNode as usize)),
@@ -764,6 +1076,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         type_aliases: Vec::new(),
         const_tables: Vec::new(),
         const_uses: Vec::new(),
+        py_imports,
     }
 }
 

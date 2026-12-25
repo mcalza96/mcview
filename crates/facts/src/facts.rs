@@ -84,6 +84,21 @@ pub const KNOWN_RECEIVER_PATH_PREFIX: &str = "<known-receiver>:";
 /// ningún símbolo propio.
 pub const PY_MODULE_PATH_PREFIX: &str = "<py-module>:";
 
+/// Prefijo en `RefSite::path` de un sitio Python cuyo nombre llega ligado
+/// por un `from <módulo> import <nombre>` de este archivo (T-RUST-19FJ):
+/// lo que sigue es una lista separada por `;` de entradas
+/// `especificador|importado`, donde el especificador es la ruta de módulo
+/// punteada tal como se escribió (absoluta, o relativa con los puntos
+/// iniciales: `.impl`, `..x`, `.`) y `importado` es el nombre original en
+/// ese módulo (`"*"` en un import estrella, donde el buscado es el propio
+/// nombre del sitio). El extractor ya decidió ámbito y sombreado: solo
+/// marca el sitio cuando el enlace del ámbito más cercano que liga el
+/// nombre es ese import. El grafo decide: si el módulo resuelve a un
+/// archivo propio, el destino es el símbolo que ese módulo declara o
+/// reexporta, y ninguno otro; si no resuelve, el sitio sigue por el pase
+/// por nombre como hasta hoy.
+pub const PY_IMPORT_PATH_PREFIX: &str = "<py-import>:";
+
 /// Prefijo en `RefSite::path` de un sitio `valor.nombre` cuyo
 /// receptor es un valor de origen desconocido (T-RUST-19FG): un
 /// parámetro o local, el resultado de una llamada, un global no
@@ -228,6 +243,24 @@ pub struct ConstUse {
     pub line: u32,
     pub name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub spec: String,
+}
+
+/// One module-level `from <módulo> import <nombre>` binding of a Python
+/// file (T-RUST-19FJ, since 0.7.0): the LOCAL name bound, the ORIGINAL
+/// name in the source module (`"*"` for a star import, where `local` is
+/// also `"*"`), and the module specifier as written (dotted absolute, or
+/// relative with its leading dots, `.` when the module part is empty).
+/// Only imports that bind at module level land here (not inside a
+/// function or class): they are what makes a `from paquete import f`
+/// through this file — typically a package `__init__.py` — re-export `f`.
+/// Walk order; duplicates kept (a `try`/`except ImportError` pair binds
+/// the same local twice and both stay). Empty on every non-Python row;
+/// skipped when empty so goldens without them read as before.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PyImport {
+    pub local: String,
+    pub imported: String,
     pub spec: String,
 }
 
@@ -646,6 +679,12 @@ pub struct FileFacts {
     /// filas; se omite cuando está vacío.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub const_uses: Vec<ConstUse>,
+    /// Module-level `from … import …` bindings of a Python file
+    /// (T-RUST-19FJ, since 0.7.0): the chain of re-exports through this
+    /// file's module namespace. Empty on every other row; likewise
+    /// skipped when empty so goldens without them read as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub py_imports: Vec<PyImport>,
 }
 
 #[cfg(test)]

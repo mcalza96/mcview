@@ -1420,6 +1420,18 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     } else {
         None
     };
+    if let Some(ts) = ts_ctx.as_mut() {
+        for (rel, f) in facts_by_file.iter() {
+            for t in &f.const_tables {
+                if !t.exports.is_empty() {
+                    ts.const_exports_19fn
+                        .entry(rel.clone())
+                        .or_default()
+                        .extend(t.exports.iter().cloned());
+                }
+            }
+        }
+    }
     // T-RUST-19AM: en Go la resolución lee el `go.mod` bajo `cfg.root`
     // (perezoso con memo, como `RsCtx`/`TsCtx`); en los demás, `None`.
     let mut go_ctx = if cfg.language == "go" {
@@ -2214,7 +2226,7 @@ fn resolve(
             if !externo {
                 if let Some(m) = spec_marcado {
                     if let Some(archivo) =
-                        resolver_espec(rel, m, &g.by_file, ts_ctx.as_deref_mut())
+                        resolver_spec_ts(rel, m, g, &mut ts_ctx.as_deref_mut(), Some(name))
                     {
                         externo = barrel_solo_externo(g, &mut ts_ctx, &archivo, name);
                     }
@@ -2236,7 +2248,7 @@ fn resolve(
                         .as_deref_mut()
                         .is_some_and(|ts| ts.es_paquete_propio(m));
                     let archivo_resuelto =
-                        resolver_espec(rel, m, &g.by_file, ts_ctx.as_deref_mut());
+                        resolver_spec_ts(rel, m, g, &mut ts_ctx.as_deref_mut(), Some(name));
                     if es_propio || archivo_resuelto.is_some() {
                         if let Some(archivo) = archivo_resuelto {
                             let destinos = sym_ids(
@@ -2276,7 +2288,7 @@ fn resolve(
             if !externo && !debil_si_libre {
                 if let Some(m) = spec_marcado {
                     if let Some(archivo) =
-                        resolver_espec(rel, m, &g.by_file, ts_ctx.as_deref_mut())
+                        resolver_spec_ts(rel, m, g, &mut ts_ctx.as_deref_mut(), Some(name))
                     {
                         if !nombre_definido_en_cadena(g, &mut ts_ctx, &archivo, name) {
                             debil_si_libre = true;
@@ -2463,7 +2475,8 @@ fn resolve(
             if exp != "default" {
                 continue;
             }
-            let archivo = resolver_spec_ts(rel, spec, g, &mut ts_ctx.as_deref_mut());
+            let archivo =
+                resolver_spec_ts(rel, spec, g, &mut ts_ctx.as_deref_mut(), Some(orig.as_str()));
             let Some(archivo) = archivo else {
                 continue;
             };
@@ -2496,7 +2509,8 @@ fn resolve(
             if orig == "*" {
                 continue;
             }
-            let Some(archivo) = resolver_spec_ts(rel, spec, g, &mut ts_ctx.as_deref_mut())
+            let Some(archivo) =
+                resolver_spec_ts(rel, spec, g, &mut ts_ctx.as_deref_mut(), Some(orig.as_str()))
             else {
                 continue;
             };
@@ -4268,6 +4282,22 @@ struct TsCtx {
     /// dir → especificador → archivo resuelto (T-OPT-03): el mismo import
     /// repetido en miles de archivos se resuelve una vez.
     resoluciones: BTreeMap<String, BTreeMap<String, Option<String>>>,
+    /// T-RUST-19FN (devolución 1): memo por (dir del llamante,
+    /// especificador, nombre importado) de la resolución consciente
+    /// del nombre: el mismo especificador puede valer un archivo u
+    /// otro según el nombre, así que la clave suma el nombre a la de
+    /// `resoluciones`.
+    resoluciones_nombre: BTreeMap<(String, String, String), Option<String>>,
+    /// T-RUST-19FN (devolución 1): (especificador, nombre) cuya
+    /// elección de candidata compilada está en curso en esta
+    /// pila; una reentrada por una cadena de reexportes cíclica cae
+    /// a la elección sin nombre en vez de repetirse.
+    filtrando_19fn: BTreeSet<(String, String)>,
+    /// T-RUST-19FN (devolución 1): archivo → nombres de constantes de
+    /// módulo exportados en él (las `exports` de sus tablas de hechos:
+    /// una constante que no es función no es símbolo ni entra en
+    /// `named_exports`, pero sí puede ser el nombre importado).
+    const_exports_19fn: BTreeMap<String, BTreeSet<String>>,
     /// T-RUST-19FA: memo por `package.json` (rel al tope) de los nombres
     /// de dependencia declarados con versión no local (sin
     /// `workspace:`/`file:`/`link:`/`portal:`) en alguno de los cuatro
@@ -4504,6 +4534,9 @@ impl TsCtx {
             importaciones: BTreeMap::new(),
             efectivas: BTreeMap::new(),
             resoluciones: BTreeMap::new(),
+            resoluciones_nombre: BTreeMap::new(),
+            filtrando_19fn: BTreeSet::new(),
+            const_exports_19fn: BTreeMap::new(),
             declaradas: BTreeMap::new(),
             nombres_paquetes: None,
             cadenas: BTreeMap::new(),
@@ -4990,16 +5023,18 @@ impl TsCtx {
     }
 
     /// T-RUST-19FN: ninguna entrada declarada apunta a un archivo
-    /// conocido (la salida compilada no está versionada): se busca
-    /// la fuente de esa salida dentro del mismo paquete. Primero la
-    /// carpeta de salida cambiada por `src/` (y las carpetas del
-    /// frente quitadas una a una); si no, el único archivo bajo
-    /// `src/` cuya ruta termina en la misma cola.
-    fn resolver_paquete_compilada(
+    /// conocido (la salida compilada no está versionada): las
+    /// candidatas a fuente de esa salida dentro del mismo paquete,
+    /// todavía sin elegir. Devuelve los archivos del punto 1 en
+    /// orden de sonda (la carpeta de salida cambiada por `src/`, y
+    /// las carpetas del frente quitadas una a una) y, por cada
+    /// salida declarada, los archivos del punto 2 bajo `src/` cuya
+    /// ruta termina en la misma cola.
+    fn candidatas_compilada_19fn(
         &mut self,
         spec: &str,
         archivos: &BTreeMap<String, Vec<String>>,
-    ) -> Option<String> {
+    ) -> Option<(Vec<String>, Vec<Vec<String>>)> {
         let (pkg, metas) = self.entradas_declaradas(spec)?;
         let mut salidas: Vec<Vec<String>> = Vec::new();
         for e in &metas {
@@ -5012,6 +5047,7 @@ impl TsCtx {
         if salidas.is_empty() {
             return None;
         }
+        let mut punto1: Vec<String> = Vec::new();
         for comps in &salidas {
             let mut colas: Vec<Vec<String>> = Vec::new();
             if comps.len() >= 2 {
@@ -5024,23 +5060,49 @@ impl TsCtx {
             for cola in colas {
                 let rel = format!("src/{}", cola.join("/"));
                 if let Some(hit) = self.sondear_fuente_propia(&pkg.dir, &rel, archivos) {
-                    return Some(hit);
+                    if !punto1.contains(&hit) {
+                        punto1.push(hit);
+                    }
                 }
             }
         }
         let src_raiz = self.a_raiz(&unir_rel(&pkg.dir, "src"))?;
         let indice = self.indice_colas_src(&src_raiz, archivos);
+        let mut punto2: Vec<Vec<String>> = Vec::new();
         for comps in &salidas {
             let cola: Vec<String> = if comps.len() >= 2 {
                 comps[1..].to_vec()
             } else {
                 comps.clone()
             };
+            let mut grupo: Vec<String> = Vec::new();
             if let Some(cands) = indice.get(&cola.join("/")) {
-                let unicos: BTreeSet<&String> = cands.iter().collect();
-                if unicos.len() == 1 {
-                    return Some(cands[0].clone());
+                for c in cands {
+                    if !grupo.contains(c) {
+                        grupo.push(c.clone());
+                    }
                 }
+            }
+            punto2.push(grupo);
+        }
+        Some((punto1, punto2))
+    }
+
+    /// T-RUST-19FN: la elección sin nombre importado (la que hace
+    /// `resolver_tsconfig`): el primer candidato del punto 1 o, si
+    /// no hay, el único del punto 2 de alguna salida declarada.
+    fn resolver_paquete_compilada(
+        &mut self,
+        spec: &str,
+        archivos: &BTreeMap<String, Vec<String>>,
+    ) -> Option<String> {
+        let (punto1, punto2) = self.candidatas_compilada_19fn(spec, archivos)?;
+        if let Some(hit) = punto1.first() {
+            return Some(hit.clone());
+        }
+        for grupo in &punto2 {
+            if grupo.len() == 1 {
+                return Some(grupo[0].clone());
             }
         }
         None
@@ -5584,14 +5646,291 @@ const TOPE_REEXPORT: usize = 10;
 
 /// Resuelve un `spec` de reexport/import al archivo conocido: relativo
 /// léxico o por tsconfig, con el memo de `TsCtx` cuando está. `ts` solo se
-/// re-presta (no se consume).
+/// re-presta (no se consume). Con `nombre` (el importado que se busca en
+/// el destino) la elección aplica el filtro por nombre de T-RUST-19FN
+/// (devolución 1); sin él, la elección de siempre.
 fn resolver_spec_ts(
     rel: &str,
     spec: &str,
     g: &Graph,
     ts: &mut Option<&mut TsCtx>,
+    nombre: Option<&str>,
 ) -> Option<String> {
-    resolver_espec(rel, spec, &g.by_file, (*ts).as_deref_mut())
+    match nombre {
+        Some(n) => resolver_con_nombre_19fn(rel, spec, g, ts, n),
+        None => resolver_espec(rel, spec, &g.by_file, ts.as_deref_mut()),
+    }
+}
+
+/// T-RUST-19FN (devolución 1): resuelve `spec` para el nombre importado
+/// `nombre`, con el mismo orden que `resolver_tsconfig` (entradas
+/// declaradas existentes, alias de tsconfig, fuente de la salida
+/// compilada dentro del paquete, respaldo), pero exigiendo al paso
+/// compilado que el archivo elegido exporte el nombre: el primer
+/// candidato del punto 1 que lo exporta; si ninguno, el único archivo
+/// del punto 2 que lo exporta; si no hay ninguno o hay más de uno, ese
+/// nombre queda como sin entrada resuelta (sigue el respaldo y, sin
+/// archivo, el llamante cae al pase por nombre, como en `main`). Los
+/// especificadores relativos y el nombre `*` (el módulo entero)
+/// conservan la elección sin nombre de siempre.
+fn resolver_con_nombre_19fn(
+    rel: &str,
+    spec: &str,
+    g: &Graph,
+    ts: &mut Option<&mut TsCtx>,
+    nombre: &str,
+) -> Option<String> {
+    if spec.starts_with("./") || spec.starts_with("../") {
+        return resolver_espec(rel, spec, &g.by_file, ts.as_deref_mut());
+    }
+    let clave = (dir_de(rel).to_owned(), spec.to_owned(), nombre.to_owned());
+    {
+        let t = ts.as_deref_mut()?;
+        if let Some(hit) = t.resoluciones_nombre.get(&clave) {
+            return hit.clone();
+        }
+    }
+    enum Paso19fn {
+        Directo(Option<String>),
+        Compilada(Vec<String>, Vec<String>),
+    }
+    let paso = {
+        let t = ts.as_deref_mut()?;
+        let por_imports = if spec.starts_with('#') {
+            t.resolver_imports(rel, spec, &g.by_file)
+        } else {
+            None
+        };
+        if let Some(hit) = por_imports {
+            Paso19fn::Directo(Some(hit))
+        } else if let Some(hit) = t.resolver_paquete_entradas(spec, &g.by_file) {
+            Paso19fn::Directo(Some(hit))
+        } else if let Some(hit) = t.resolver_alias_ts(rel, spec, &g.by_file) {
+            Paso19fn::Directo(Some(hit))
+        } else {
+            match t.candidatas_compilada_19fn(spec, &g.by_file) {
+                None => Paso19fn::Directo(t.resolver_paquete_respaldo(spec, &g.by_file)),
+                Some((punto1, grupos)) => {
+                    let mut punto2: Vec<String> = Vec::new();
+                    for grupo in grupos {
+                        for f in grupo {
+                            if !punto2.contains(&f) {
+                                punto2.push(f);
+                            }
+                        }
+                    }
+                    Paso19fn::Compilada(punto1, punto2)
+                }
+            }
+        }
+    };
+    let respaldo = |ts: &mut Option<&mut TsCtx>| -> Option<String> {
+        ts.as_deref_mut()
+            .and_then(|t| t.resolver_paquete_respaldo(spec, &g.by_file))
+    };
+    let out = match paso {
+        Paso19fn::Directo(o) => o,
+        Paso19fn::Compilada(punto1, punto2) => {
+            if nombre == "*" {
+                if let Some(hit) = punto1.first() {
+                    Some(hit.clone())
+                } else if punto2.len() == 1 {
+                    Some(punto2[0].clone())
+                } else {
+                    respaldo(ts)
+                }
+            } else {
+                let en_curso = ts.as_deref_mut().is_some_and(|t| {
+                    t.filtrando_19fn
+                        .contains(&(clave.1.clone(), clave.2.clone()))
+                });
+                if en_curso {
+                    if let Some(hit) = punto1.first() {
+                        Some(hit.clone())
+                    } else if punto2.len() == 1 {
+                        Some(punto2[0].clone())
+                    } else {
+                        respaldo(ts)
+                    }
+                } else {
+                    if let Some(t) = ts.as_deref_mut() {
+                        t.filtrando_19fn.insert((clave.1.clone(), clave.2.clone()));
+                    }
+                    let elegido = punto1
+                        .iter()
+                        .find(|f| {
+                            exporta_el_nombre_19fn(g, ts, f, nombre, 0, &mut BTreeSet::new())
+                        })
+                        .cloned()
+                        .or_else(|| {
+                            let exportan: Vec<String> = punto2
+                                .iter()
+                                .filter(|f| {
+                                    exporta_el_nombre_19fn(
+                                        g,
+                                        ts,
+                                        f,
+                                        nombre,
+                                        0,
+                                        &mut BTreeSet::new(),
+                                    )
+                                })
+                                .cloned()
+                                .collect();
+                            if exportan.len() == 1 {
+                                exportan.into_iter().next()
+                            } else {
+                                None
+                            }
+                        });
+                    if let Some(t) = ts.as_deref_mut() {
+                        t.filtrando_19fn.remove(&(clave.1.clone(), clave.2.clone()));
+                    }
+                    match elegido {
+                        Some(hit) => Some(hit),
+                        None => respaldo(ts),
+                    }
+                }
+            }
+        }
+    };
+    if let Some(t) = ts.as_deref_mut() {
+        t.resoluciones_nombre.insert(clave, out.clone());
+    }
+    out
+}
+
+/// T-RUST-19FN (devolución 1): `true` cuando `archivo` exporta
+/// `nombre` —él mismo o por sus reexportes—, siguiendo la cadena con
+/// el tope de 19C y sin revisitar pares. `default` vale por el export
+/// default (directo o reexportado); `*` (el módulo entero) vale
+/// cuando el archivo exporta algo o reexporta. Sin listas de export
+/// en el archivo (fuera de los módulos ES) vale el símbolo directo,
+/// como en la cadena de 19C.
+fn exporta_el_nombre_19fn(
+    g: &Graph,
+    ts: &mut Option<&mut TsCtx>,
+    archivo: &str,
+    nombre: &str,
+    prof: usize,
+    vistos: &mut BTreeSet<(String, String)>,
+) -> bool {
+    if prof > TOPE_REEXPORT || !vistos.insert((archivo.to_owned(), nombre.to_owned())) {
+        return false;
+    }
+    if nombre == "*" {
+        if g.named_exports
+            .get(archivo)
+            .is_some_and(|v| !v.is_empty())
+            || g.default_exports.get(archivo).is_some_and(|v| !v.is_empty())
+            || ts.as_deref().is_some_and(|t| {
+                t.const_exports_19fn
+                    .get(archivo)
+                    .is_some_and(|set| !set.is_empty())
+            })
+        {
+            return true;
+        }
+        return g
+            .reexports
+            .get(archivo)
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .any(|(exp, orig, spec)| {
+                let sig_nombre = if exp == "*" || orig == "*" {
+                    "*"
+                } else {
+                    orig.as_str()
+                };
+                resolver_spec_ts(archivo, spec, g, ts, Some(sig_nombre))
+                    .is_some_and(|sig| {
+                        exporta_el_nombre_19fn(g, ts, &sig, sig_nombre, prof + 1, vistos)
+                    })
+            });
+    }
+    if nombre == "default" {
+        if !directos_por_default(g, archivo).is_empty() {
+            return true;
+        }
+        if ts.as_deref().is_some_and(|t| {
+            let (Some(defs), Some(cs)) = (
+                g.default_exports.get(archivo),
+                t.const_exports_19fn.get(archivo),
+            ) else {
+                return false;
+            };
+            defs.iter().any(|d| cs.contains(d))
+        }) {
+            return true;
+        }
+        if let Some(local) = g.export_aliases.get(archivo).and_then(|m| m.get("default")) {
+            if !directos_por_nombre(g, archivo, local).is_empty() {
+                return true;
+            }
+        }
+        return g
+            .reexports
+            .get(archivo)
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .filter(|(exp, _, _)| exp == "default")
+            .any(|(_, orig, spec)| {
+                let sig_nombre = if orig == "*" { "*" } else { orig.as_str() };
+                resolver_spec_ts(archivo, spec, g, ts, Some(sig_nombre))
+                    .is_some_and(|sig| {
+                        exporta_el_nombre_19fn(g, ts, &sig, sig_nombre, prof + 1, vistos)
+                    })
+            });
+    }
+    if let Some(local) = g.export_aliases.get(archivo).and_then(|m| m.get(nombre)) {
+        if g.named_exports
+            .get(archivo)
+            .is_some_and(|v| v.iter().any(|e| e == local))
+            || !directos_por_nombre(g, archivo, local).is_empty()
+        {
+            return true;
+        }
+    }
+    if g.named_exports
+        .get(archivo)
+        .is_some_and(|v| v.iter().any(|e| e == nombre))
+    {
+        return true;
+    }
+    if ts.as_deref().is_some_and(|t| {
+        t.const_exports_19fn
+            .get(archivo)
+            .is_some_and(|set| set.contains(nombre))
+    }) {
+        return true;
+    }
+    let sin_listas = !g.named_exports.contains_key(archivo)
+        && !g.default_exports.contains_key(archivo)
+        && !g.es_modules.contains(archivo);
+    if sin_listas && !directos_por_nombre(g, archivo, nombre).is_empty() {
+        return true;
+    }
+    for (exp, orig, spec) in g.reexports.get(archivo).cloned().unwrap_or_default() {
+        let siguiente = if exp == "*" {
+            nombre.to_owned()
+        } else if exp == nombre {
+            if orig == "*" {
+                "*".to_owned()
+            } else {
+                orig.clone()
+            }
+        } else {
+            continue;
+        };
+        if let Some(sig) = resolver_spec_ts(archivo, &spec, g, ts, Some(&siguiente)) {
+            if exporta_el_nombre_19fn(g, ts, &sig, &siguiente, prof + 1, vistos) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Resuelve `spec` con el memo de `TsCtx` (T-OPT-03); sin contexto, el
@@ -5718,7 +6057,7 @@ fn const_destino_19ey(
         if nuevo == "*" {
             continue;
         }
-        let Some(sig) = resolver_spec_ts(archivo, &spec, g, ts) else {
+        let Some(sig) = resolver_spec_ts(archivo, &spec, g, ts, Some(nuevo.as_str())) else {
             continue;
         };
         if let Some(hit) = const_destino_19ey(g, tablas, ts, &sig, &nuevo, prof + 1, vistos) {
@@ -5761,7 +6100,8 @@ fn resolver_miembro_19ey(
             .collect()
     };
     if !miembro.spec.is_empty() {
-        let Some(sig) = resolver_spec_ts(archivo, &miembro.spec, g, ts) else {
+        let Some(sig) = resolver_spec_ts(archivo, &miembro.spec, g, ts, Some(miembro.name.as_str()))
+        else {
             return MiembroResuelto::Simbolos(Vec::new());
         };
         if let Some(dest) =
@@ -5784,7 +6124,7 @@ fn resolver_miembro_19ey(
         .and_then(|m| m.get(&miembro.name))
         .cloned()
     {
-        if let Some(sig) = resolver_spec_ts(archivo, &spec, g, ts) {
+        if let Some(sig) = resolver_spec_ts(archivo, &spec, g, ts, Some(importado.as_str())) {
             if let Some(dest) =
                 const_destino_19ey(g, tablas, ts, &sig, &importado, 0, &mut BTreeSet::new())
             {
@@ -5968,7 +6308,7 @@ fn enlazar_constantes_19ey(
                 }
             }
             let destino_const = if !uso.spec.is_empty() {
-                resolver_spec_ts(rel, &uso.spec, g, ts).and_then(|sig| {
+                resolver_spec_ts(rel, &uso.spec, g, ts, Some(uso.name.as_str())).and_then(|sig| {
                     definir(g, ts, sig, &uso.name)
                 })
             } else if tablas.get(rel).is_some_and(|m| m.contains_key(&uso.name)) {
@@ -5976,7 +6316,7 @@ fn enlazar_constantes_19ey(
             } else if let Some((importado, spec)) =
                 imports.get(rel).and_then(|m| m.get(&uso.name)).cloned()
             {
-                resolver_spec_ts(rel, &spec, g, ts).and_then(|sig| {
+                resolver_spec_ts(rel, &spec, g, ts, Some(importado.as_str())).and_then(|sig| {
                     definir(g, ts, sig, &importado)
                 })
             } else {
@@ -6095,16 +6435,15 @@ fn seguir_cadena(
             }
             let reexps = g.reexports.get(&arch).cloned().unwrap_or_default();
             for (exp, orig, spec) in reexps {
-                let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts) else {
+                let siguiente = if exp == "*" || orig == "*" {
+                    "*"
+                } else {
+                    orig.as_str()
+                };
+                let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts, Some(siguiente)) else {
                     continue;
                 };
-                if exp == "*" {
-                    cola.push_back((sig, "*".to_owned(), prof + 1));
-                } else if orig == "*" {
-                    cola.push_back((sig, "*".to_owned(), prof + 1));
-                } else {
-                    cola.push_back((sig, orig, prof + 1));
-                }
+                cola.push_back((sig, siguiente.to_owned(), prof + 1));
             }
             continue;
         }
@@ -6121,13 +6460,13 @@ fn seguir_cadena(
                 }
                 if orig == "*" {
                     // `export * as default from`: el espacio vale como módulo.
-                    let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts) else {
+                    let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts, Some("*")) else {
                         continue;
                     };
                     cola.push_back((sig, "*".to_owned(), prof + 1));
                     continue;
                 }
-                let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts) else {
+                let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts, Some(orig.as_str())) else {
                     continue;
                 };
                 cola.push_back((sig, orig, prof + 1));
@@ -6158,12 +6497,14 @@ fn seguir_cadena(
         for (exp, orig, spec) in reexps {
             if exp == "*" {
                 // `export * from`: mismo nombre en el blanco.
-                let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts) else {
+                let Some(sig) =
+                    resolver_spec_ts(&arch, &spec, g, ts, Some(buscado.as_str())) else {
                     continue;
                 };
                 cola.push_back((sig, buscado.clone(), prof + 1));
             } else if exp == buscado {
-                let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts) else {
+                let siguiente = if orig == "*" { "*" } else { orig.as_str() };
+                let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts, Some(siguiente)) else {
                     continue;
                 };
                 if orig == "*" {
@@ -6217,9 +6558,13 @@ fn barrel_solo_externo(
             if exp == buscado && orig == "*" {
                 return false;
             }
-            match resolver_spec_ts(&arch, &spec, g, ts) {
+            let siguiente = if exp == "*" {
+                buscado.clone()
+            } else {
+                orig.clone()
+            };
+            match resolver_spec_ts(&arch, &spec, g, ts, Some(siguiente.as_str())) {
                 Some(sig) => {
-                    let siguiente = if exp == "*" { buscado.clone() } else { orig };
                     cola.push_back((sig, siguiente, prof + 1));
                 }
                 None => {
@@ -6296,13 +6641,14 @@ fn nombre_definido_en_cadena(
                 break;
             }
             for (exp, orig, spec) in g.reexports.get(&arch).cloned().unwrap_or_default() {
-                let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts) else {
-                    continue;
-                };
                 let siguiente = if exp == buscado && orig != "*" {
-                    orig
+                    orig.clone()
                 } else {
                     buscado.clone()
+                };
+                let Some(sig) =
+                    resolver_spec_ts(&arch, &spec, g, ts, Some(siguiente.as_str())) else {
+                    continue;
                 };
                 cola.push_back((sig, siguiente, prof + 1));
             }
@@ -6345,7 +6691,8 @@ fn refer_ts_estatico(
     if importado == "*" {
         return false;
     }
-    let Some(archivo) = ts.resolver(rel, spec, &g.by_file) else {
+    let mut ts_opt: Option<&mut TsCtx> = Some(&mut *ts);
+    let Some(archivo) = resolver_spec_ts(rel, spec, g, &mut ts_opt, Some(importado)) else {
         return false;
     };
     if lexico {
@@ -6355,9 +6702,7 @@ fn refer_ts_estatico(
             }
         }
     }
-    let mut ts_opt: Option<&mut TsCtx> = Some(ts);
-    // Re-préstamo para la cadena (el resolver ya consumió uno).
-    // `ts` sigue vivo en el llamante vía reborrow del `&mut`.
+    // `ts_opt` sigue vivo en el llamante vía reborrow del `&mut`.
     let destinos = sym_ids(
         idx,
         destinos_por_cadena(g, idx, &mut ts_opt, &archivo, importado),
@@ -6418,10 +6763,10 @@ fn refer_ts_dinamico(
     if literal.is_empty() {
         return;
     }
-    let Some(archivo) = resolver_espec(rel, literal, &g.by_file, (*ts).as_deref_mut()) else {
+    let buscado = if name.is_empty() { "default" } else { name };
+    let Some(archivo) = resolver_spec_ts(rel, literal, g, ts, Some(buscado)) else {
         return;
     };
-    let buscado = if name.is_empty() { "default" } else { name };
     let destinos = sym_ids(idx, destinos_por_cadena(g, idx, ts, &archivo, buscado));
     emitir_ts_resuelto(out, rel, line, fuerza, name, &destinos, es_llamada);
 }
@@ -6540,7 +6885,7 @@ fn refer_ts_importado(
             }
         }
     }
-    let Some(archivo) = resolver_espec(rel, spec, &g.by_file, ts.as_deref_mut()) else {
+    let Some(archivo) = resolver_spec_ts(rel, spec, g, &mut ts, Some(importado)) else {
         return false;
     };
     let destinos = sym_ids(

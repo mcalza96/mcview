@@ -480,3 +480,291 @@ fn trampa_alias_tsconfig_conserva_orden() {
         &id_de(&g, "packages/lib/src/core.ts", "sello"),
     );
 }
+
+// Punto 4 (función): el candidato del punto 1 existe pero no exporta
+// el nombre importado; vale el único archivo del punto 2 que sí lo
+// exporta (por su reexporte), nunca el del punto 1.
+#[test]
+fn punto4_funcion_punto1_sin_exportar_cae_a_punto2() {
+    let g = caso_fn(
+        "fn-p4-funcion",
+        vec![(
+            "packages/lib/package.json",
+            "{\"name\":\"@m/dom\",\"exports\":{\"./builder\":\"./dist/builder.mjs\"}}\n",
+        )],
+        vec![
+            (
+                "packages/lib/src/nucleo.ts",
+                "export function construye(x: any) { return x; }\n",
+            ),
+            (
+                "packages/lib/src/builder.ts",
+                "import { construye } from './nucleo';\n\
+                 export const propio = construye;\n",
+            ),
+            (
+                "packages/lib/src/exports/builder.ts",
+                "export { construye } from '../nucleo';\n",
+            ),
+            (
+                "otro/homo.ts",
+                "export function construye(x: any) { return x; }\n",
+            ),
+        ],
+        "import { construye } from \"@m/dom/builder\";\n\
+         export function usa(x: any) { return construye(x); }\n",
+    );
+    let dueno = id_de(&g, "src/usa.ts", "usa");
+    firme_a(
+        &g,
+        &dueno,
+        &id_de(&g, "packages/lib/src/nucleo.ts", "construye"),
+    );
+    sin_firme_a(&g, &dueno, &id_de(&g, "otro/homo.ts", "construye"));
+}
+
+// Punto 4 (constante): el punto 1 importa la tabla sin exportarla; el
+// único del punto 2 que la reexporta es el destino, y el uso indirecto
+// deja su fila `via` en la función alcanzada a través de la constante.
+#[test]
+fn punto4_constante_punto1_sin_exportar_cae_a_punto2() {
+    let g = caso_fn(
+        "fn-p4-constante",
+        vec![(
+            "packages/lib/package.json",
+            "{\"name\":\"@m/dom\",\"exports\":{\"./builder\":\"./dist/builder.mjs\"}}\n",
+        )],
+        vec![
+            (
+                "packages/lib/src/nucleo.ts",
+                "export function corre(x: any) { return x; }\n\
+                 export const tabla = { run: corre };\n",
+            ),
+            (
+                "packages/lib/src/builder.ts",
+                "import { tabla } from './nucleo';\n\
+                 export const propioTabla = tabla;\n",
+            ),
+            (
+                "packages/lib/src/exports/builder.ts",
+                "export { tabla } from '../nucleo';\n",
+            ),
+            (
+                "otro/homo.ts",
+                "export function corre(x: any) { return x; }\n\
+                 export const tabla = { run: corre };\n",
+            ),
+        ],
+        "import { tabla } from \"@m/dom/builder\";\n\
+         export function usa(x: any) { return tabla.run(x); }\n",
+    );
+    let destino = id_de(&g, "packages/lib/src/nucleo.ts", "corre");
+    let filas = g.via_uses.get(&destino).cloned().unwrap_or_default();
+    assert!(
+        filas
+            .iter()
+            .any(|f| f.file == "src/usa.ts" && f.via == "tabla" && f.symbol == "usa"),
+        "deberia haber fila via de usa por tabla hacia corre, filas: {:?} (via_uses: {:?})",
+        filas,
+        g.via_uses
+    );
+}
+
+// Punto 4 (tipo): el punto 1 solo importa el tipo; el único del
+// punto 2 que lo reexporta es el destino del uso en posición de tipo.
+#[test]
+fn punto4_tipo_punto1_sin_exportar_cae_a_punto2() {
+    let g = caso_fn(
+        "fn-p4-tipo",
+        vec![(
+            "packages/lib/package.json",
+            "{\"name\":\"@m/dom\",\"exports\":{\"./builder\":\"./dist/builder.mjs\"}}\n",
+        )],
+        vec![
+            (
+                "packages/lib/src/nucleo.ts",
+                "export class Forma { x = 0; }\n",
+            ),
+            (
+                "packages/lib/src/builder.ts",
+                "import type { Forma } from './nucleo';\n\
+                 export const propioForma = 1;\n",
+            ),
+            (
+                "packages/lib/src/exports/builder.ts",
+                "export { Forma } from '../nucleo';\n",
+            ),
+            ("otro/homo.ts", "export class Forma { y = 0; }\n"),
+        ],
+        "import type { Forma } from \"@m/dom/builder\";\n\
+         export type Pelado = typeof Forma;\n\
+         export function dentro() { const r: typeof Forma = null as any; return r; }\n",
+    );
+    let destino = id_de(&g, "packages/lib/src/nucleo.ts", "Forma");
+    let homo = id_de(&g, "otro/homo.ts", "Forma");
+    for nombre in ["Pelado", "dentro"] {
+        let origen = id_de(&g, "src/usa.ts", nombre);
+        firme_a(&g, &origen, &destino);
+        sin_firme_a(&g, &origen, &homo);
+    }
+}
+
+// Punto 4 (default): el punto 1 importa el default sin exportarlo; el
+// único del punto 2 que lo reexporta como default es el destino.
+#[test]
+fn punto4_default_punto1_sin_exportar_cae_a_punto2() {
+    let g = caso_fn(
+        "fn-p4-default",
+        vec![(
+            "packages/lib/package.json",
+            "{\"name\":\"@m/dom\",\"exports\":{\"./builder\":\"./dist/builder.mjs\"}}\n",
+        )],
+        vec![
+            (
+                "packages/lib/src/nucleo.ts",
+                "export default function corre(x: any) { return x; }\n",
+            ),
+            (
+                "packages/lib/src/builder.ts",
+                "import corre from './nucleo';\n\
+                 export const propio = corre;\n",
+            ),
+            (
+                "packages/lib/src/exports/builder.ts",
+                "export { default } from '../nucleo';\n",
+            ),
+            (
+                "otro/homo.ts",
+                "export default function corre(x: any) { return x; }\n",
+            ),
+        ],
+        "import corre from \"@m/dom/builder\";\n\
+         export function usa(x: any) { return corre(x); }\n",
+    );
+    let dueno = id_de(&g, "src/usa.ts", "usa");
+    firme_a(&g, &dueno, &id_de(&g, "packages/lib/src/nucleo.ts", "corre"));
+    sin_firme_a(&g, &dueno, &id_de(&g, "otro/homo.ts", "corre"));
+}
+
+// Punto 4 (`import * as ns`): el acceso por namespace sigue el mismo
+// filtro por nombre del miembro: el punto 1 no lo exporta, el único
+// del punto 2 sí, y el homónimo de un tercer archivo no se lleva la
+// arista.
+#[test]
+fn punto4_namespace_punto1_sin_exportar_cae_a_punto2() {
+    let g = caso_fn(
+        "fn-p4-namespace",
+        vec![(
+            "packages/lib/package.json",
+            "{\"name\":\"@m/dom\",\"exports\":{\"./builder\":\"./dist/builder.mjs\"}}\n",
+        )],
+        vec![
+            (
+                "packages/lib/src/nucleo.ts",
+                "export function construye(x: any) { return x; }\n",
+            ),
+            (
+                "packages/lib/src/builder.ts",
+                "import { construye } from './nucleo';\n\
+                 export const propio = construye;\n",
+            ),
+            (
+                "packages/lib/src/exports/builder.ts",
+                "export { construye } from '../nucleo';\n",
+            ),
+            (
+                "otro/homo.ts",
+                "export function construye(x: any) { return x; }\n",
+            ),
+        ],
+        "import * as nsB from \"@m/dom/builder\";\n\
+         export function usa(x: any) { return nsB.construye(x); }\n",
+    );
+    let dueno = id_de(&g, "src/usa.ts", "usa");
+    firme_a(
+        &g,
+        &dueno,
+        &id_de(&g, "packages/lib/src/nucleo.ts", "construye"),
+    );
+    sin_firme_a(&g, &dueno, &id_de(&g, "otro/homo.ts", "construye"));
+}
+
+// Punto 4: ningún candidato exporta el nombre y este es único en el
+// proyecto: debe salir igual que en `main` (el pase por nombre lo
+// alcanza firme), sin perder el uso en el candidato del punto 1.
+#[test]
+fn punto4_ninguno_exporta_y_nombre_unico_sale_como_en_main() {
+    let g = caso_fn(
+        "fn-p4-ninguno-unico",
+        vec![(
+            "packages/lib/package.json",
+            "{\"name\":\"@m/dom\",\"exports\":{\"./builder\":\"./dist/builder.mjs\"}}\n",
+        )],
+        vec![
+            (
+                "packages/lib/src/nucleo.ts",
+                "export function construye(x: any) { return x; }\n",
+            ),
+            (
+                "packages/lib/src/builder.ts",
+                "import { construye } from './nucleo';\n\
+                 export const propio = construye;\n",
+            ),
+        ],
+        "import { construye } from \"@m/dom/builder\";\n\
+         export function usa(x: any) { return construye(x); }\n",
+    );
+    let dueno = id_de(&g, "src/usa.ts", "usa");
+    firme_a(
+        &g,
+        &dueno,
+        &id_de(&g, "packages/lib/src/nucleo.ts", "construye"),
+    );
+}
+
+// Punto 4: dos archivos del punto 2 exportan el nombre: ninguno vale
+// y el nombre queda igual que en `main` (con un homónimo presente, el
+// pase por nombre lo deja ambiguo: sin arista firme a ninguno).
+#[test]
+fn punto4_dos_punto2_exportan_queda_como_en_main() {
+    let g = caso_fn(
+        "fn-p4-dos-exportan",
+        vec![(
+            "packages/lib/package.json",
+            "{\"name\":\"@m/dom\",\"exports\":{\"./builder\":\"./dist/builder.mjs\"}}\n",
+        )],
+        vec![
+            (
+                "packages/lib/src/nucleo.ts",
+                "export function construye(x: any) { return x; }\n",
+            ),
+            (
+                "packages/lib/src/builder.ts",
+                "import { construye } from './nucleo';\n\
+                 export const propio = construye;\n",
+            ),
+            (
+                "packages/lib/src/a/builder.ts",
+                "export { construye } from '../nucleo';\n",
+            ),
+            (
+                "packages/lib/src/b/builder.ts",
+                "export { construye } from '../nucleo';\n",
+            ),
+            (
+                "otro/homo.ts",
+                "export function construye(x: any) { return x; }\n",
+            ),
+        ],
+        "import { construye } from \"@m/dom/builder\";\n\
+         export function usa(x: any) { return construye(x); }\n",
+    );
+    let dueno = id_de(&g, "src/usa.ts", "usa");
+    sin_firme_a(
+        &g,
+        &dueno,
+        &id_de(&g, "packages/lib/src/nucleo.ts", "construye"),
+    );
+    sin_firme_a(&g, &dueno, &id_de(&g, "otro/homo.ts", "construye"));
+}
+

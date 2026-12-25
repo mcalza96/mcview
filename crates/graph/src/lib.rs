@@ -4286,6 +4286,11 @@ struct TsCtx {
     /// el mismo `name` conviven en la lista y la resolución queda
     /// ambigua (sin destino).
     paquetes: Option<std::rc::Rc<BTreeMap<String, Vec<PaquetePropio>>>>,
+    /// T-RUST-19FN: índice de colas de fuente por carpeta `src/` del
+    /// paquete (coordenadas de raíz): cola sin extensión → archivos
+    /// cuyo `src/`-relativo termina en esa cola, una vez por
+    /// construcción y por paquete (los de prueba fuera).
+    colas_src: BTreeMap<String, Rc<BTreeMap<String, Vec<String>>>>,
     /// T-RUST-19FJ: archivo → importado → destinos ya seguidos por la
     /// cadena de reexportes ([`destinos_por_cadena`]). Los símbolos y los
     /// reexportes no cambian mientras se resuelve, y un barril grande se
@@ -4505,6 +4510,7 @@ impl TsCtx {
             definidos: BTreeMap::new(),
             externos: BTreeMap::new(),
             paquetes: None,
+            colas_src: BTreeMap::new(),
         }
     }
 
@@ -4843,6 +4849,44 @@ impl TsCtx {
         sondear_ts(&cand, archivos)
     }
 
+    /// T-RUST-19FJ: las entradas declaradas que corresponden a `spec`
+    /// (el `exports` principal con `main`/`module`/`types`, o la
+    /// subruta exacta, o las metas de los patrones `*` que la cubren,
+    /// ya sustituidas), en el orden en que se sondarían.
+    fn entradas_declaradas(
+        &mut self,
+        spec: &str,
+    ) -> Option<(PaquetePropio, Vec<String>)> {
+        let (pkg, subruta) = self.paquete_propio_de(spec)?;
+        if subruta.is_empty() {
+            return Some((pkg.clone(), pkg.principal.clone()));
+        }
+        let clave = format!(".{subruta}");
+        for (k, metas) in &pkg.subrutas {
+            if k == &clave {
+                return Some((pkg.clone(), metas.clone()));
+            }
+        }
+        let mut metas: Vec<String> = Vec::new();
+        for (k, m) in &pkg.subrutas {
+            if let Some((pre, suf)) = k.split_once('*') {
+                if clave.len() >= pre.len() + suf.len()
+                    && clave.starts_with(pre)
+                    && clave.ends_with(suf)
+                {
+                    let medio = &clave[pre.len()..clave.len() - suf.len()];
+                    for e in m {
+                        let sust = e.replace('*', medio);
+                        if !metas.contains(&sust) {
+                            metas.push(sust);
+                        }
+                    }
+                }
+            }
+        }
+        Some((pkg, metas))
+    }
+
     /// T-RUST-19FJ (paso 1 del orden del ticket): las entradas
     /// declaradas (`exports`/`main`/`module`/`types`, o la subruta
     /// declarada) que apuntan a un archivo que existe en el proyecto.
@@ -4851,40 +4895,10 @@ impl TsCtx {
         spec: &str,
         archivos: &BTreeMap<String, Vec<String>>,
     ) -> Option<String> {
-        let (pkg, subruta) = self.paquete_propio_de(spec)?;
-        if subruta.is_empty() {
-            for e in &pkg.principal {
-                if let Some(hit) = self.sondear_entrada_propia(&pkg.dir, e, archivos) {
-                    return Some(hit);
-                }
-            }
-            return None;
-        }
-        let clave = format!(".{subruta}");
-        for (k, metas) in &pkg.subrutas {
-            if k == &clave {
-                for e in metas {
-                    if let Some(hit) = self.sondear_entrada_propia(&pkg.dir, e, archivos) {
-                        return Some(hit);
-                    }
-                }
-            }
-        }
-        for (k, metas) in &pkg.subrutas {
-            if let Some((pre, suf)) = k.split_once('*') {
-                if clave.len() >= pre.len() + suf.len()
-                    && clave.starts_with(pre)
-                    && clave.ends_with(suf)
-                {
-                    let medio = &clave[pre.len()..clave.len() - suf.len()];
-                    for e in metas {
-                        if let Some(hit) =
-                            self.sondear_entrada_propia(&pkg.dir, &e.replace('*', medio), archivos)
-                        {
-                            return Some(hit);
-                        }
-                    }
-                }
+        let (pkg, metas) = self.entradas_declaradas(spec)?;
+        for e in &metas {
+            if let Some(hit) = self.sondear_entrada_propia(&pkg.dir, e, archivos) {
+                return Some(hit);
             }
         }
         None
@@ -4910,6 +4924,126 @@ impl TsCtx {
             let rel = subruta.trim_start_matches('/');
             self.sondear_entrada_propia(&pkg.dir, rel, archivos)
         }
+    }
+
+    /// T-RUST-19FN: sonda una candidata a fuente (relativa a la
+    /// carpeta del paquete) con las extensiones de fuente, también
+    /// como `index` de directorio — el `src/core.*` y el
+    /// `src/core/index.*` del ticket.
+    fn sondear_fuente_propia(
+        &self,
+        dir: &str,
+        entrada: &str,
+        archivos: &BTreeMap<String, Vec<String>>,
+    ) -> Option<String> {
+        if entrada.starts_with('/') {
+            return None;
+        }
+        let cand = unir_rel(dir, entrada);
+        let cand = self.a_raiz(&cand)?;
+        let mut cands = vec![cand.clone()];
+        for ext in TS_SONDEO_EXTS.iter().copied().chain([
+            ".js", ".jsx", ".mjs", ".cjs", ".json", ".d.ts", ".d.mts", ".d.cts",
+        ]) {
+            cands.push(format!("{cand}{ext}"));
+            cands.push(format!("{cand}/index{ext}"));
+        }
+        cands.extend(candidatos_compilados(&cand));
+        cands.into_iter().find(|c| archivos.contains_key(c))
+    }
+
+    /// T-RUST-19FN: el índice de colas de `src/` de un paquete,
+    /// armado una sola vez por construcción: cada archivo fuente
+    /// bajo ese `src/` (los de prueba no) aporta todas sus colas por
+    /// componente completo, sin la extensión de fuente.
+    fn indice_colas_src(
+        &mut self,
+        src_dir: &str,
+        archivos: &BTreeMap<String, Vec<String>>,
+    ) -> Rc<BTreeMap<String, Vec<String>>> {
+        if let Some(hit) = self.colas_src.get(src_dir) {
+            return Rc::clone(hit);
+        }
+        let prefijo = format!("{src_dir}/");
+        let mut indice: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for archivo in archivos.keys() {
+            let Some(rel) = archivo.strip_prefix(&prefijo) else {
+                continue;
+            };
+            if es_archivo_prueba_cola(rel) {
+                continue;
+            }
+            let pelado = ruta_sin_extension_fuente(rel);
+            let comps: Vec<&str> = pelado.split('/').collect();
+            for i in 0..comps.len() {
+                let cola = comps[i..].join("/");
+                let v = indice.entry(cola).or_default();
+                if !v.contains(archivo) {
+                    v.push(archivo.clone());
+                }
+            }
+        }
+        let indice = Rc::new(indice);
+        self.colas_src
+            .insert(src_dir.to_owned(), Rc::clone(&indice));
+        indice
+    }
+
+    /// T-RUST-19FN: ninguna entrada declarada apunta a un archivo
+    /// conocido (la salida compilada no está versionada): se busca
+    /// la fuente de esa salida dentro del mismo paquete. Primero la
+    /// carpeta de salida cambiada por `src/` (y las carpetas del
+    /// frente quitadas una a una); si no, el único archivo bajo
+    /// `src/` cuya ruta termina en la misma cola.
+    fn resolver_paquete_compilada(
+        &mut self,
+        spec: &str,
+        archivos: &BTreeMap<String, Vec<String>>,
+    ) -> Option<String> {
+        let (pkg, metas) = self.entradas_declaradas(spec)?;
+        let mut salidas: Vec<Vec<String>> = Vec::new();
+        for e in &metas {
+            if let Some(c) = componentes_salida_19fn(e) {
+                if !salidas.contains(&c) {
+                    salidas.push(c);
+                }
+            }
+        }
+        if salidas.is_empty() {
+            return None;
+        }
+        for comps in &salidas {
+            let mut colas: Vec<Vec<String>> = Vec::new();
+            if comps.len() >= 2 {
+                for desde in 1..comps.len() {
+                    colas.push(comps[desde..].to_vec());
+                }
+            } else {
+                colas.push(comps.clone());
+            }
+            for cola in colas {
+                let rel = format!("src/{}", cola.join("/"));
+                if let Some(hit) = self.sondear_fuente_propia(&pkg.dir, &rel, archivos) {
+                    return Some(hit);
+                }
+            }
+        }
+        let src_raiz = self.a_raiz(&unir_rel(&pkg.dir, "src"))?;
+        let indice = self.indice_colas_src(&src_raiz, archivos);
+        for comps in &salidas {
+            let cola: Vec<String> = if comps.len() >= 2 {
+                comps[1..].to_vec()
+            } else {
+                comps.clone()
+            };
+            if let Some(cands) = indice.get(&cola.join("/")) {
+                let unicos: BTreeSet<&String> = cands.iter().collect();
+                if unicos.len() == 1 {
+                    return Some(cands[0].clone());
+                }
+            }
+        }
+        None
     }
 
     /// T-RUST-19FA: `true` cuando algún patrón `paths` del tsconfig
@@ -5292,11 +5426,17 @@ impl TsCtx {
         // resuelve a un archivo de ese paquete, en este orden: las
         // entradas declaradas que existen en el repositorio; el alias
         // de tsconfig (cuando la entrada apunta a algo compilado no
-        // versionado); y `src/index.*`/`index.*` (o la subruta sonda).
+        // versionado); la fuente de la salida compilada dentro del
+        // paquete (T-RUST-19FN); y `src/index.*`/`index.*` (o la
+        // subruta sonda). El alias conserva su orden sobre los dos
+        // últimos pasos.
         if let Some(hit) = self.resolver_paquete_entradas(spec, archivos) {
             return Some(hit);
         }
         if let Some(hit) = self.resolver_alias_ts(llamante, spec, archivos) {
+            return Some(hit);
+        }
+        if let Some(hit) = self.resolver_paquete_compilada(spec, archivos) {
             return Some(hit);
         }
         self.resolver_paquete_respaldo(spec, archivos)
@@ -5360,6 +5500,81 @@ fn sondear_ts(cand: &str, archivos: &BTreeMap<String, Vec<String>>) -> Option<St
     }
     cands.extend(candidatos_compilados(cand));
     cands.into_iter().find(|c| archivos.contains_key(c))
+}
+
+/// T-RUST-19FN: extensiones de salida compilada que se quitan al
+/// buscar la fuente de una entrada declarada, y de fuente al indexar
+/// las colas de `src/` (las largas primero: `.d.ts` antes que `.ts`).
+const EXT_SALIDA_19FN: &[&str] = &[".d.ts", ".d.mts", ".d.cts", ".js", ".mjs", ".cjs"];
+const EXT_FUENTE_19FN: &[&str] = &[
+    ".d.ts", ".d.mts", ".d.cts", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
+    ".json",
+];
+
+fn quitar_extension<'a>(nombre: &'a str, exts: &[&str]) -> &'a str {
+    for e in exts {
+        if let Some(base) = nombre.strip_suffix(e) {
+            if !base.is_empty() {
+                return base;
+            }
+        }
+    }
+    nombre
+}
+
+/// T-RUST-19FN: los componentes de una entrada declarada sin la
+/// extensión de salida (`dist/core.js` → `[dist, core]`); `None`
+/// si escapa del paquete o no nombra ningún archivo.
+fn componentes_salida_19fn(entrada: &str) -> Option<Vec<String>> {
+    if entrada.starts_with('/') {
+        return None;
+    }
+    let unido = unir_rel("", entrada);
+    if unido.is_empty() || unido == ".." || unido.starts_with("../") {
+        return None;
+    }
+    let mut comps: Vec<String> = unido
+        .split('/')
+        .filter(|s| !s.is_empty() && *s != ".")
+        .map(str::to_owned)
+        .collect();
+    if comps.is_empty() || comps.iter().any(|c| c == "..") {
+        return None;
+    }
+    let ultimo = comps.last_mut()?;
+    let pelado = quitar_extension(ultimo, EXT_SALIDA_19FN).to_owned();
+    if pelado.is_empty() {
+        return None;
+    }
+    *ultimo = pelado;
+    Some(comps)
+}
+
+/// T-RUST-19FN: `true` si la ruta (relativa al `src/` del paquete)
+/// es de un archivo de prueba y por tanto no es candidata del
+/// punto 2: carpetas de test habituales o `*.test.*`/`*.spec.*`.
+fn es_archivo_prueba_cola(rel_src: &str) -> bool {
+    if rel_src.split('/').any(|s| {
+        matches!(s, "test" | "tests" | "__tests__" | "spec" | "specs" | "e2e")
+    }) {
+        return true;
+    }
+    let base = rel_src.rsplit('/').next().unwrap_or(rel_src).to_lowercase();
+    if base.contains(".test.") || base.contains(".spec.") {
+        return true;
+    }
+    let stem = base.rsplit_once('.').map(|(s, _)| s).unwrap_or(&base);
+    stem.ends_with("_test")
+}
+
+/// T-RUST-19FN: la ruta sin la extensión de fuente del último
+/// componente (`exports/control.ts` → `exports/control`).
+fn ruta_sin_extension_fuente(rel: &str) -> String {
+    let mut comps: Vec<String> = rel.split('/').map(str::to_owned).collect();
+    if let Some(ultimo) = comps.last_mut() {
+        *ultimo = quitar_extension(ultimo, EXT_FUENTE_19FN).to_owned();
+    }
+    comps.join("/")
 }
 
 /// Tope de la cadena de reexports (T-RUST-19C retorno 1): un import que

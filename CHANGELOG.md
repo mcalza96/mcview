@@ -97,6 +97,7 @@ When you upgrade:
   alias, then through `src/index.*` or `index.*`, following re-exports
   as a relative import would. When the import does not resolve, or two
   own packages share a name, resolution is exactly as before.
+- TypeScript and JavaScript: an own package whose declared entry points at unversioned compiled output (`dist/…`) now links to its source under the package's `src/` (direct counterpart first, then the only source ending in the same tail, test files excluded); a declared entry that exists still wins, and a covering tsconfig alias still resolves before this search.
 - TypeScript and JavaScript (since 0.7.0): a name imported from a package
   that is certainly external — a Node.js builtin (`node:fs`, `fs`, `path`,
   subpaths included) or a package declared in a `package.json` of the

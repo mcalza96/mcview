@@ -26,7 +26,11 @@ When you upgrade:
   import, and type names (`typeof X`, generic arguments, type
   annotations, `satisfies`) inside a module-level constant count as
   members of that constant, so whoever uses the constant reaches
-  them `via`. Type-only mentions still do not change liveness.
+  them `via`; a `typeof` import (type-only import or namespace
+  included) follows its binding, and a type alias that mentions a
+  module constant through `typeof` (inside a generic argument, for
+  instance) keeps the chain through `via` as well. Type-only
+  mentions still do not change liveness.
 - `--status NO_DIRECT_USE` and `mcview_status` with `level:
   "NO_DIRECT_USE"` (since 0.7.0): a query, not a liveness level, listing
   product functions and methods with no firm direct use from product

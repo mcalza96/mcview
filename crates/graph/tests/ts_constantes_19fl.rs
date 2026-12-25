@@ -437,3 +437,178 @@ fn control_python_y_rust_no_ganan_via() {
     let rs = build(&hechos_rs, &cfg_rs);
     assert!(rs.via_uses.is_empty(), "Rust sin filas via: {:?}", rs.via_uses);
 }
+
+const BASE_PLANTILLA: (&str, &str) = (
+    "src/base.ts",
+    "export function computa() { return 1; }\n\
+     export const plantilla = { run: computa };\n",
+);
+const VAL_INFER: (&str, &str) = ("src/val.ts", "export type infer<T> = T;\n");
+
+#[test]
+fn typeof_con_import_type_en_anotacion_cuenta() {
+    let g = grafo(vec![
+        BASE_PLANTILLA,
+        (
+            "src/medio.ts",
+            "import type { plantilla } from \"./base\";\n\
+             export const derivada: typeof plantilla = {} as never;\n\
+             export function usaDerivada() { return derivada; }\n",
+        ),
+    ]);
+    let f = filas(&g, "src/base.ts:1:computa");
+    assert!(
+        f.contains(&("usaDerivada".to_owned(), "src/medio.ts".to_owned(), 3, "derivada".to_owned())),
+        "typeof con import type: {f:?}"
+    );
+}
+
+#[test]
+fn typeof_con_import_type_alias_en_argumentos_cuenta() {
+    let g = grafo(vec![
+        BASE_PLANTILLA,
+        (
+            "src/medio.ts",
+            "import type { plantilla as molde } from \"./base\";\n\
+             export const derivada = crea<typeof molde>(1);\n\
+             declare function crea<T>(v: any): any;\n\
+             export function usaDerivada() { return derivada; }\n",
+        ),
+    ]);
+    let f = filas(&g, "src/base.ts:1:computa");
+    assert!(
+        f.contains(&("usaDerivada".to_owned(), "src/medio.ts".to_owned(), 4, "derivada".to_owned())),
+        "typeof con import type alias: {f:?}"
+    );
+}
+
+#[test]
+fn infer_de_constante_importada_en_anotacion_cuenta() {
+    let g = grafo(vec![
+        BASE_PLANTILLA,
+        VAL_INFER,
+        (
+            "src/medio.ts",
+            "import { plantilla } from \"./base\";\n\
+             import * as v from \"./val\";\n\
+             export const derivada: v.infer<typeof plantilla> = {} as never;\n\
+             export function usaDerivada() { return derivada; }\n",
+        ),
+        (
+            "src/fin.ts",
+            "import { derivada } from \"./medio\";\n\
+             export function usaFin() { return derivada; }\n",
+        ),
+    ]);
+    let f = filas(&g, "src/base.ts:1:computa");
+    assert!(
+        f.contains(&("usaDerivada".to_owned(), "src/medio.ts".to_owned(), 4, "derivada".to_owned())),
+        "infer en medio: {f:?}"
+    );
+    assert!(
+        f.contains(&("usaFin".to_owned(), "src/fin.ts".to_owned(), 2, "derivada".to_owned())),
+        "infer en fin: {f:?}"
+    );
+}
+
+#[test]
+fn infer_de_constante_local_en_anotacion_cuenta() {
+    let g = grafo(vec![
+        ("src/base.ts", "export function computa() { return 1; }\n"),
+        VAL_INFER,
+        (
+            "src/medio.ts",
+            "import { computa } from \"./base\";\n\
+             import * as v from \"./val\";\n\
+             export const plantilla = { run: computa };\n\
+             export const derivada: v.infer<typeof plantilla> = {} as never;\n\
+             export function usaDerivada() { return derivada; }\n",
+        ),
+        (
+            "src/fin.ts",
+            "import { derivada } from \"./medio\";\n\
+             export function usaFin() { return derivada; }\n",
+        ),
+    ]);
+    let f = filas(&g, "src/base.ts:1:computa");
+    assert!(
+        f.contains(&("usaDerivada".to_owned(), "src/medio.ts".to_owned(), 5, "derivada".to_owned())),
+        "infer local en medio: {f:?}"
+    );
+    assert!(
+        f.contains(&("usaFin".to_owned(), "src/fin.ts".to_owned(), 2, "derivada".to_owned())),
+        "infer local en fin: {f:?}"
+    );
+}
+
+#[test]
+fn infer_de_constante_en_alias_sigue_la_cadena() {
+    // `v.infer<typeof plantilla>` en un alias: la constante no es
+    // símbolo, así que la cadena viaja por `via` con origen en el
+    // alias (quien usa el alias llega al miembro de la constante).
+    let g = grafo(vec![
+        BASE_PLANTILLA,
+        VAL_INFER,
+        (
+            "src/medio.ts",
+            "import { plantilla } from \"./base\";\n\
+             import * as v from \"./val\";\n\
+             export type Derivada = v.infer<typeof plantilla>;\n",
+        ),
+        (
+            "src/fin.ts",
+            "import type { Derivada } from \"./medio\";\n\
+             export function usaFin(d: Derivada) { return d; }\n",
+        ),
+    ]);
+    let f = filas(&g, "src/base.ts:1:computa");
+    assert!(
+        f.contains(&("Derivada".to_owned(), "src/medio.ts".to_owned(), 3, "plantilla".to_owned())),
+        "infer en alias: {f:?} (via_uses: {:?})",
+        g.via_uses
+    );
+    let der = id_de(&g, "src/medio.ts", "Derivada");
+    let usa = id_de(&g, "src/fin.ts", "usaFin");
+    assert!(arista_fuerte(&g, &usa, &der), "usaFin -> Derivada: {:?}", g.strong_edges.get(&usa));
+}
+
+#[test]
+fn typeof_import_type_en_alias_sigue_la_cadena() {
+    let g = grafo(vec![
+        BASE_PLANTILLA,
+        (
+            "src/medio.ts",
+            "import type { plantilla } from \"./base\";\n\
+             export type Derivada = typeof plantilla;\n",
+        ),
+        (
+            "src/fin.ts",
+            "import type { Derivada } from \"./medio\";\n\
+             export function usaFin(d: Derivada) { return d; }\n",
+        ),
+    ]);
+    let f = filas(&g, "src/base.ts:1:computa");
+    assert!(
+        f.contains(&("Derivada".to_owned(), "src/medio.ts".to_owned(), 2, "plantilla".to_owned())),
+        "typeof import type en alias: {f:?} (via_uses: {:?})",
+        g.via_uses
+    );
+}
+
+#[test]
+fn typeof_namespace_solo_tipo_cuenta() {
+    let g = grafo(vec![
+        BASE_PLANTILLA,
+        (
+            "src/medio.ts",
+            "import type * as b from \"./base\";\n\
+             export const derivada: typeof b.plantilla = {} as never;\n\
+             export function usaDerivada() { return derivada; }\n",
+        ),
+    ]);
+    let f = filas(&g, "src/base.ts:1:computa");
+    assert!(
+        f.contains(&("usaDerivada".to_owned(), "src/medio.ts".to_owned(), 3, "derivada".to_owned())),
+        "typeof namespace solo-tipo: {f:?}"
+    );
+}

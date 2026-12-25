@@ -2,7 +2,8 @@
 //!
 //! The extractor records, per file, which names a non-function `const`
 //! value names (`const_tables`) and where plausible constant names are
-//! used in execution position (`const_uses`). Resolution to symbols is
+//! used in execution position —or, since T-RUST-19FL retorno 1, in type
+//! position through `typeof`— (`const_uses`). Resolution to symbols is
 //! the graph's job; here only the per-file facts are pinned.
 
 mod common;
@@ -132,18 +133,24 @@ fn una_constante_funcion_no_es_tabla() {
 }
 
 #[test]
-fn uso_solo_de_tipo_no_es_uso() {
+fn uso_solo_de_tipo_emite_const_use() {
+    // T-RUST-19FL retorno 1: un `typeof TABLE` en un alias o en una
+    // firma sí emite `ConstUse` (el grafo lo expande solo por `via`;
+    // nunca mueve niveles). Antes se podaba como uso de tipo pelado
+    // y la cadena se cortaba en el alias.
     let f = hechos(
         "import { compute } from \"./calc\";\n\
          export const TABLE = { run: compute };\n\
          type Alias = typeof TABLE;\n\
          export function soloTipo(x: typeof TABLE) { return x; }\n",
     );
-    assert!(
-        f.const_uses.iter().all(|u| u.name != "TABLE"),
-        "usos: {:?}",
-        f.const_uses
-    );
+    let lineas: Vec<u32> = f
+        .const_uses
+        .iter()
+        .filter(|u| u.name == "TABLE")
+        .map(|u| u.line)
+        .collect();
+    assert_eq!(lineas, vec![3, 4], "usos: {:?}", f.const_uses);
 }
 
 #[test]

@@ -301,3 +301,72 @@ fn impacto_c_p_return_type_lista_exacta() {
         "exact file list"
     );
 }
+
+/// C (retorno 1): `typeof plantilla19` in a constant's annotation,
+/// with the constant brought in by `import type`; who uses the
+/// derived constant (and its caller) reaches the member. Exact list.
+#[test]
+fn impacto_c_typeof_import_type_lista_exacta() {
+    let dir = fixture("impact19fl-c-typeof-import-type");
+    config_19fl(&dir);
+    write(
+        &dir,
+        "src/base19.ts",
+        "export function computa19() { return 1; }\n\
+         export const plantilla19 = { run: computa19 };\n",
+    );
+    write(
+        &dir,
+        "src/medio19.ts",
+        "import type { plantilla19 } from \"./base19\";\n\
+         export const derivada19: typeof plantilla19 = {} as never;\n\
+         export function usaDerivada19() { return derivada19; }\n",
+    );
+    write(
+        &dir,
+        "src/fin19.ts",
+        "import { usaDerivada19 } from \"./medio19\";\n\
+         export function usaFin19() { return usaDerivada19(); }\n",
+    );
+    assert_eq!(
+        product_files(&dir.0, "src/base19.ts::computa19"),
+        vec!["src/base19.ts", "src/fin19.ts", "src/medio19.ts"],
+        "exact file list"
+    );
+    let fin = fila_de(&dir.0, "src/base19.ts::computa19", "src/fin19.ts");
+    assert_eq!(fin["uses"], "usaDerivada19", "fin row uses: {fin}");
+}
+
+/// C (retorno 1): `v.infer<typeof plantilla19>` in a type alias; who
+/// uses the alias reaches the member of the module constant. Exact
+/// list.
+#[test]
+fn impacto_c_infer_alias_lista_exacta() {
+    let dir = fixture("impact19fl-c-infer-alias");
+    config_19fl(&dir);
+    write(
+        &dir,
+        "src/base19.ts",
+        "export function computa19() { return 1; }\n\
+         export const plantilla19 = { run: computa19 };\n",
+    );
+    write(&dir, "src/val19.ts", "export type infer<T> = T;\n");
+    write(
+        &dir,
+        "src/medio19.ts",
+        "import { plantilla19 } from \"./base19\";\n\
+         import * as v19 from \"./val19\";\n\
+         export type Derivada19 = v19.infer<typeof plantilla19>;\n",
+    );
+    write(
+        &dir,
+        "src/fin19.ts",
+        "import type { Derivada19 } from \"./medio19\";\n\
+         export function usaFin19(d: Derivada19) { return d; }\n",
+    );
+    assert_eq!(
+        product_files(&dir.0, "src/base19.ts::computa19"),
+        vec!["src/base19.ts", "src/fin19.ts", "src/medio19.ts"],
+        "exact file list"
+    );
+}

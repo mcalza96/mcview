@@ -2033,6 +2033,11 @@ struct PaseoCtx<'a> {
     /// T-RUST-19FL: enlace solo-tipo (`import type { Edi } from …`),
     /// local → (importado, especificador crudo), como `importes_tipo`.
     tipos: &'a BTreeMap<String, (String, String)>,
+    /// T-RUST-19FL (retorno 1): namespace solo-tipo
+    /// (`import type * as b from …`), local → especificador crudo. Solo
+    /// vale en posición de tipo (`typeof b.X`, `b.Tipo`); el paseo de
+    /// valores nunca lo sigue (no trae valores).
+    tipos_ns: &'a BTreeMap<String, String>,
     candidatos: &'a BTreeSet<String>,
     /// Ids de los valores de las tablas de nivel de módulo: en modo usos
     /// no se bajan (esos nombres ya son miembros de su tabla, no usos).
@@ -2182,8 +2187,12 @@ fn enlaces_dinamicos_archivo(
 /// tipo anidados— cuenta como miembro nombrado por la constante, con el
 /// especificador de su enlace solo-tipo cuando lo trae (`import type`),
 /// para que el grafo lo resuelva por módulo y nunca por coincidencia.
-/// Un local ligado tapa al import, como en el paseo de valores. Solo
-/// emite en modo miembros: un uso de tipo pelado no es `ConstUse`.
+/// Un local ligado tapa al import, como en el paseo de valores.
+/// T-RUST-19FL (retorno 1): en modo usos el mismo paseo emite
+/// `ConstUse` solo para un nombre que puede ser constante (candidato,
+/// enlace solo-tipo o namespace solo-tipo), así un alias o una firma
+/// que dicen `typeof const` quedan enlazados por `via` — nunca por
+/// arista: la mención de tipo no mueve niveles.
 #[allow(clippy::too_many_arguments)]
 fn paseo_tipo(
     n: Node,
@@ -2195,7 +2204,7 @@ fn paseo_tipo(
     members: &mut Vec<ConstMember>,
     uses: &mut Vec<ConstUse>,
 ) {
-    if prof > PROFUNDIDAD_MAX_PASEO || !ctx.miembros {
+    if prof > PROFUNDIDAD_MAX_PASEO {
         return;
     }
     if !ctx.augmentacion.is_empty() && bajo_augmentacion(n, ctx.augmentacion) {
@@ -2214,6 +2223,19 @@ fn paseo_tipo(
             members.push(m);
         }
     };
+    let emite_uso = |name: &str, spec: &str, uses: &mut Vec<ConstUse>| {
+        if name.is_empty() {
+            return;
+        }
+        let u = ConstUse {
+            line: linea_de(n),
+            name: name.to_owned(),
+            spec: spec.to_owned(),
+        };
+        if !uses.contains(&u) {
+            uses.push(u);
+        }
+    };
     match n.kind() {
         "type_identifier" => {
             let nombre = text(n, src);
@@ -2221,22 +2243,43 @@ fn paseo_tipo(
                 return;
             }
             if let Some((importado, spec)) = ctx.tipos.get(nombre) {
-                emite(importado, spec, members);
+                if ctx.miembros {
+                    emite(importado, spec, members);
+                } else {
+                    emite_uso(importado, spec, uses);
+                }
             } else {
                 let spec = dyn_bound
                     .get(nombre)
                     .or_else(|| ctx.dinamicos.get(nombre))
                     .cloned()
                     .unwrap_or_default();
-                emite(nombre, &spec, members);
+                if ctx.miembros {
+                    emite(nombre, &spec, members);
+                } else if !spec.is_empty() || ctx.candidatos.contains(nombre) {
+                    emite_uso(nombre, &spec, uses);
+                }
             }
         }
         "nested_type_identifier" => {
             let completo = text(n, src);
             let partes: Vec<&str> = completo.split('.').collect();
             if partes.len() > 1 && !bound.contains(partes[0]) {
+                let ultimo = partes[partes.len() - 1];
                 if let Some(spec) = ctx.ns.get(partes[0]) {
-                    emite(partes[partes.len() - 1], spec, members);
+                    if ctx.miembros {
+                        emite(ultimo, spec, members);
+                    } else if ctx.candidatos.contains(ultimo) {
+                        emite_uso(ultimo, spec, uses);
+                    }
+                    return;
+                }
+                if let Some(spec) = ctx.tipos_ns.get(partes[0]) {
+                    if ctx.miembros {
+                        emite(ultimo, spec, members);
+                    } else {
+                        emite_uso(ultimo, spec, uses);
+                    }
                     return;
                 }
             }
@@ -2258,18 +2301,51 @@ fn paseo_tipo(
             if bound.contains(nombre) && spec.is_none() {
                 return;
             }
-            emite(nombre, spec.cloned().unwrap_or_default().as_str(), members);
+            if ctx.miembros {
+                // T-RUST-19FL (retorno 1): `typeof X` con `import type`
+                // sigue el enlace solo-tipo (nombre importado y spec),
+                // como el `type_identifier`; sin eso el miembro pelado
+                // no resolvía fuera del archivo.
+                if spec.is_none() {
+                    if let Some((importado, tspec)) = ctx.tipos.get(nombre) {
+                        emite(importado, tspec, members);
+                        return;
+                    }
+                }
+                emite(nombre, spec.cloned().unwrap_or_default().as_str(), members);
+            } else if let Some(spec) = spec {
+                emite_uso(nombre, spec, uses);
+            } else if let Some((importado, tspec)) = ctx.tipos.get(nombre) {
+                emite_uso(importado, tspec, uses);
+            } else if ctx.candidatos.contains(nombre) {
+                emite_uso(nombre, "", uses);
+            }
         }
         "member_expression" => {
             if let Some(o) = n.child_by_field_name("object") {
                 if o.kind() == "identifier" {
                     let base = text(o, src);
                     if !bound.contains(base) {
-                        if let Some(spec) = ctx.ns.get(base).cloned() {
-                            if let Some(p) = n.child_by_field_name("property") {
-                                emite(text(p, src), &spec, members);
+                        if let Some(p) = n.child_by_field_name("property") {
+                            let prop = text(p, src);
+                            if let Some(spec) = ctx.ns.get(base) {
+                                if ctx.miembros {
+                                    emite(prop, spec, members);
+                                } else if ctx.candidatos.contains(prop) {
+                                    emite_uso(prop, spec, uses);
+                                }
+                                return;
                             }
-                            return;
+                            // T-RUST-19FL (retorno 1): `typeof b.X` con
+                            // namespace solo-tipo sigue su especificador.
+                            if let Some(spec) = ctx.tipos_ns.get(base) {
+                                if ctx.miembros {
+                                    emite(prop, spec, members);
+                                } else {
+                                    emite_uso(prop, spec, uses);
+                                }
+                                return;
+                            }
                         }
                     }
                 }
@@ -2283,7 +2359,11 @@ fn paseo_tipo(
             if let (Some(lit), Some(nm)) = (lit, n.child_by_field_name("name")) {
                 let completo = text(nm, src);
                 let ultimo = completo.rsplit('.').next().unwrap_or("");
-                emite(ultimo, &lit, members);
+                if ctx.miembros {
+                    emite(ultimo, &lit, members);
+                } else if ctx.candidatos.contains(ultimo) {
+                    emite_uso(ultimo, &lit, uses);
+                }
             }
         }
         _ => {
@@ -2320,10 +2400,10 @@ fn paseo_valor(
     }
     let kind = n.kind();
     if es_solo_tipo(kind) || kind == "import_statement" {
-        // T-RUST-19FL: en modo miembros una posición de tipo sí cuenta
-        // (argumentos, anotaciones, `typeof`); en modo usos se poda
-        // como siempre.
-        if ctx.miembros && kind != "import_statement" {
+        // T-RUST-19FL: una posición de tipo cuenta como miembro en
+        // modo miembros; en modo usos solo emite si nombra a una
+        // constante candidata (ver `paseo_tipo`, retorno 1).
+        if kind != "import_statement" {
             paseo_tipo(n, src, bound, dyn_bound, prof, ctx, members, uses);
         }
         return;
@@ -2503,10 +2583,8 @@ fn paseo_valor(
         "variable_declarator" => {
             // T-RUST-19FL: la anotación de tipo del declarador cuenta en
             // modo miembros (la constante que la contiene).
-            if ctx.miembros {
-                if let Some(t) = n.child_by_field_name("type") {
-                    paseo_tipo(t, src, eff, eff_dyn, prof + 1, ctx, members, uses);
-                }
+            if let Some(t) = n.child_by_field_name("type") {
+                paseo_tipo(t, src, eff, eff_dyn, prof + 1, ctx, members, uses);
             }
             if let Some(v) = n.child_by_field_name("value") {
                 paseo_valor(v, src, eff, eff_dyn, prof + 1, ctx, members, uses);
@@ -2564,9 +2642,7 @@ fn paseo_valor(
                     }
                     let campo = n.field_name_for_child(i as u32);
                     if campo == Some("type_arguments") {
-                        if ctx.miembros {
-                            paseo_tipo(h, src, eff, eff_dyn, prof + 1, ctx, members, uses);
-                        }
+                        paseo_tipo(h, src, eff, eff_dyn, prof + 1, ctx, members, uses);
                         continue;
                     }
                     if campo == Some("type") {
@@ -2584,13 +2660,11 @@ fn paseo_valor(
                     continue;
                 }
                 let campo = n.field_name_for_child(i as u32);
-                // T-RUST-19FL: en modo miembros las posiciones de tipo y
-                // los argumentos de tipo se pasean como tipos; en modo
-                // usos se podan como siempre.
+                // T-RUST-19FL: las posiciones de tipo y los argumentos
+                // de tipo se pasean como tipos en ambos modos (en usos,
+                // `paseo_tipo` solo emite para constantes candidatas).
                 if campo == Some("type") || campo == Some("type_arguments") {
-                    if ctx.miembros {
-                        paseo_tipo(h, src, eff, eff_dyn, prof + 1, ctx, members, uses);
-                    }
+                    paseo_tipo(h, src, eff, eff_dyn, prof + 1, ctx, members, uses);
                     continue;
                 }
                 if campo == Some("name")
@@ -2616,10 +2690,14 @@ fn paseo_valor(
 
 /// T-RUST-19EY: locales de namespace importado (`* as ns from "…"`) →
 /// especificador crudo. El `import type` de namespace no trae valores.
-fn espacios_de_import(nodes: &[Node], src: &str) -> BTreeMap<String, String> {
+fn espacios_de_import(
+    nodes: &[Node],
+    src: &str,
+    solo_tipo: bool,
+) -> BTreeMap<String, String> {
     let mut out: BTreeMap<String, String> = BTreeMap::new();
     for &n in nodes {
-        if n.kind() != "import_statement" || es_import_tipo(n) {
+        if n.kind() != "import_statement" || es_import_tipo(n) != solo_tipo {
             continue;
         }
         let Some(spec) = n
@@ -2930,6 +3008,7 @@ fn tablas_constantes(
     ns: &BTreeMap<String, String>,
     dinamicos: &BTreeMap<String, String>,
     tipos: &BTreeMap<String, (String, String)>,
+    tipos_ns: &BTreeMap<String, String>,
     augmentacion: &[(usize, usize)],
 ) -> (Vec<ConstTable>, BTreeSet<usize>) {
     let mut tablas: Vec<ConstTable> = Vec::new();
@@ -2980,6 +3059,7 @@ fn tablas_constantes(
                 ns,
                 dinamicos,
                 tipos,
+                tipos_ns,
                 candidatos: &BTreeSet::new(),
                 saltar: &BTreeSet::new(),
                 augmentacion,
@@ -3070,6 +3150,7 @@ fn usos_constantes(
     ns: &BTreeMap<String, String>,
     dinamicos: &BTreeMap<String, String>,
     tipos: &BTreeMap<String, (String, String)>,
+    tipos_ns: &BTreeMap<String, String>,
     candidatos: &BTreeSet<String>,
     saltar: &BTreeSet<usize>,
     augmentacion: &[(usize, usize)],
@@ -3080,6 +3161,7 @@ fn usos_constantes(
         ns,
         dinamicos,
         tipos,
+        tipos_ns,
         candidatos,
         saltar,
         augmentacion,
@@ -3287,7 +3369,10 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     // Solo alimentan la marca de especificador de los sitios de miembro
     // (`ns.x`, `R["x"]`): el grafo decide si el spec es con certeza un
     // paquete externo; si no, esos sitios se resuelven como hoy.
-    let espacios_ns = espacios_de_import(&nodes, src);
+    let espacios_ns = espacios_de_import(&nodes, src, false);
+    // T-RUST-19FL (retorno 1): namespaces solo-tipo, para `typeof b.X`
+    // y `b.Tipo` en posición de tipo (nunca para valores).
+    let espacios_tipo_ns = espacios_de_import(&nodes, src, true);
     let require_ligados = enlaces_require(&nodes, src);
     let mut receptores: BTreeMap<String, String> = BTreeMap::new();
     let mut tapados: BTreeMap<(usize, String), bool> = BTreeMap::new();
@@ -3350,7 +3435,15 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         ns_const.entry(k.clone()).or_insert_with(|| v.clone());
     }
     let (const_tables, valores_tabla) =
-        tablas_constantes(root, src, &ns_const, &dinamicos_bare, &tipos, &augmentacion);
+        tablas_constantes(
+            root,
+            src,
+            &ns_const,
+            &dinamicos_bare,
+            &tipos,
+            &espacios_tipo_ns,
+            &augmentacion,
+        );
     // T-RUST-19BE (rework): a site is a call only when the node is the
     // callee of a call/new expression (bare identifier or the member
     // expression carrying a property); type and field reads are not.
@@ -3797,6 +3890,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         &ns_const,
         &dinamicos_bare,
         &tipos,
+        &espacios_tipo_ns,
         &candidatos,
         &valores_tabla,
         &augmentacion,

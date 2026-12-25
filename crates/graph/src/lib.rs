@@ -381,6 +381,11 @@ pub struct Graph {
     /// entrada el símbolo es de visibilidad desconocida y la resolución
     /// no lo recorta (fixtures en memoria).
     pub privados: BTreeSet<String>,
+    /// Build conditions of each function that has any (`#[cfg(…)]` in Rust,
+    /// file suffix and `//go:build` in Go), by symbol id. Two definitions of
+    /// one name in one module only compile when their conditions exclude
+    /// each other, so they are one destination with variants.
+    pub build_conds: BTreeMap<String, BTreeSet<String>>,
     /// T-RUST-19EC retorno: ids de símbolos definidos con `macro_rules!`
     /// según su línea de declaración en la fuente (el kind público sigue
     /// siendo `function`). Sin fuente legible no hay dato y la invocación
@@ -1323,6 +1328,11 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             }
             if let Some(sid) = id_por_sitio(&g, rel, m.line as i64, &m.name) {
                 g.dueno.insert(sid, m.owner.clone());
+            }
+        }
+        for c in &facts.cfg_conds {
+            if let Some(sid) = id_por_sitio(&g, rel, c.line as i64, &c.name) {
+                g.build_conds.entry(sid).or_default().insert(c.cfg.clone());
             }
         }
         // T-RUST-19BF: trait de cada `impl Trait for Tipo` por id de
@@ -4049,7 +4059,7 @@ fn refer_rust_inner(
                 None => return,
             }
         };
-    let unambiguous = chosen.len() == 1 && !weak_only;
+    let unambiguous = idx.one_destination(&chosen) && !weak_only;
     let cuota = fuerza / chosen.len() as f64;
     let cuota_extra = fuerza / (chosen.len() + extra.len().max(1)) as f64;
     let metodo_nativo = !lexico && is_builtin_method(name);
@@ -4260,7 +4270,7 @@ fn reparto_base(
             Vec::new()
         };
         Some((same, false, extra))
-    } else if qhits.len() == 1 {
+    } else if idx.one_destination(qhits) {
         Some((qhits.to_vec(), false, Vec::new()))
     } else if uses.contains(key) || has_glob {
         // T-RUST-19CF: a `use` or glob proves a name is in scope,
@@ -7874,7 +7884,7 @@ fn emitir_go(
     }
     let destinos = sym_ids(idx, destinos);
     let cuota = fuerza / destinos.len() as f64;
-    let uni = destinos.len() == 1;
+    let uni = idx.one_destination(&destinos);
     // T-RUST-19FG: un destino único que es función libre alcanzada por
     // un receptor desconocido no es firme, aunque haya uno solo.
     let firme = uni && !nativo && !debil;

@@ -55,7 +55,11 @@ When you upgrade:
   symbol, at the implementation's line; with signatures only (`.d.ts`,
   `declare`, `.pyi` stubs, ambient blocks) it is one symbol at the first
   signature. Same-named functions in other scopes, classes or Python
-  `if`/`else` branches are not overloads and stay separate.
+  `if`/`else` branches are not overloads and stay separate. A comment
+  (`//`, `/* … */` or JSDoc) between TypeScript overload signatures, or
+  between the last signature and the implementation, no longer splits
+  the function into one symbol per signature: any other statement in
+  between still does.
 - TypeScript and JavaScript (since 0.7.0): a module-level `const` whose
   value is a call to a plain name whose first argument is a function
   written inline is a function, whatever the wrapper is

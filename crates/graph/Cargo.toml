@@ -6,14 +6,16 @@ description = "Resolución cross-file y grafo sobre el contrato mcview-facts"
 
 [dependencies]
 mcview-facts = { path = "../facts" }
+# T-RUST-19FR: la familia de lenguaje de un archivo sale del registro de
+# `mcview-extract` (`language_family_for_path`); el grafo no lleva otra
+# lista de extensiones para decidir el lenguaje de un archivo.
+mcview-extract = { path = "../extract" }
 serde = { version = "1.0", features = ["derive"] }
 # `float_roundtrip`: sin él, el parser de serde_json puede quedar 1 ulp fuera
 # en decimales como los del golden `graph.json` (medido: 3 pesos).
 serde_json = { version = "1.0", features = ["arbitrary_precision", "float_roundtrip"] }
 
 [dev-dependencies]
-# T-RUST-18M: el candado `ts_dynamic_import` entra por el extractor real.
-mcview-extract = { path = "../extract" }
 mcview-golden = { path = "../golden" }
 sha2 = "0.10"
 # Para los `toml::Value` vacíos de las `Config` de prueba.

@@ -175,8 +175,12 @@ pub(crate) fn walk(
             // editarlos mueva la huella y la clave derivada, adentro de
             // la raíz igual que arriba de ella.
             let es_manifiesto = rel == "package.json" || rel.ends_with("/package.json");
+            // T-RUST-19FR: con `go` o `rust` declarado la resolución
+            // TypeScript también lee estos `.json` (archivos por lenguaje),
+            // así que entran en la huella igual que con `typescript`.
             let es_manifiesto = es_manifiesto
-                || (cfg.language == "typescript" && rel.ends_with(".json"));
+                || (matches!(cfg.language.as_str(), "typescript" | "go" | "rust")
+                    && rel.ends_with(".json"));
             let es_wanted = wanted(&rel, &cfg.language);
             if !es_wanted && !es_manifiesto {
                 continue;
@@ -295,11 +299,12 @@ pub(crate) fn walk(
 /// (inclusive), never beyond it. Keys are paths relative to the root
 /// (`"../package.json"`, `"../../tsconfig.json"`), so they never collide
 /// with the tree's own relpaths in the manifests map. Empty unless the
-/// config came from a toml above/at the root and the language is
-/// TypeScript. Cheap by construction: one `read_dir` per ancestor.
+/// config came from a toml above/at the root and the language reads
+/// TypeScript configs (`typescript`, or `go`/`rust` in a mixed repo,
+/// T-RUST-19FR). Cheap by construction: one `read_dir` per ancestor.
 pub(crate) fn hashes_arriba(cfg: &Config) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
-    if cfg.language != "typescript" {
+    if !matches!(cfg.language.as_str(), "typescript" | "go" | "rust") {
         return out;
     }
     let Some(tope) = &cfg.config_dir else {
@@ -841,6 +846,51 @@ mod tests {
             "sin metadato fiable no hay huella: el camino rápido no se sirve"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// T-RUST-19FR: con `go` declarado el `tsconfig.json` entra en los
+    /// manifiestos (y en la huella): editarlo solo a él mueve la clave.
+    #[test]
+    fn walk_go_declara_tsconfig_en_manifiestos_y_la_huella_lo_sigue() {
+        let root = temp_root("19fr-go-json");
+        std::fs::write(root.join("main.go"), "package main\n\nfunc main() {}\n").expect("main.go");
+        std::fs::write(root.join("tsconfig.json"), "{\n  \"paths\": {\"@/x\": [\"a\"]}\n}\n")
+            .expect("tsconfig.json");
+        let mut cfg = cfg(&root);
+        cfg.language = "go".to_owned();
+        let antes = walk(&root, &cfg, &[], true);
+        assert!(
+            antes.manifests.iter().any(|m| m == "tsconfig.json"),
+            "con `go` el tsconfig es manifiesto: {:?}",
+            antes.manifests
+        );
+        std::fs::write(root.join("tsconfig.json"), "{\n  \"paths\": {\"@/x\": [\"b\"]}\n}\n")
+            .expect("edita tsconfig");
+        let despues = walk(&root, &cfg, &[], true);
+        #[cfg(unix)]
+        assert_ne!(
+            antes.stamp, despues.stamp,
+            "editar solo el tsconfig.json mueve la huella del árbol"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// T-RUST-19FR: la huella de arriba también vale con `go` declarado.
+    #[test]
+    fn hashes_arriba_go_incluye_el_json_del_padre() {
+        let tope = temp_root("19fr-arriba");
+        let root = tope.join("sub");
+        std::fs::create_dir_all(&root).expect("sub");
+        std::fs::write(tope.join("tsconfig.json"), "{}\n").expect("tsconfig.json");
+        let mut cfg = cfg(&root);
+        cfg.language = "go".to_owned();
+        cfg.config_dir = Some(tope.to_path_buf());
+        let hashes = hashes_arriba(&cfg);
+        assert!(
+            hashes.contains_key("../tsconfig.json"),
+            "con `go` el json de arriba entra en la clave: {hashes:?}"
+        );
+        let _ = std::fs::remove_dir_all(&tope);
     }
 
     /// T-SEG-05: un enlace a un archivo fuera de la raíz no entra a la

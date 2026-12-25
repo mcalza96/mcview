@@ -155,6 +155,20 @@ pub fn language_for_path(path: &Path) -> Option<&'static LanguageEntry> {
     language_for_extension(ext)
 }
 
+/// The language *family* of a path: the registry id claiming it, with
+/// the Astro row folded into TypeScript (`.astro` files extract through
+/// the TypeScript extractor, so they resolve with its rules). This is
+/// the single place that decides a file's language from its path — callers
+/// never keep their own extension lists for that question.
+pub fn language_family_for_path(path: &str) -> Option<&'static str> {
+    let entry = entry_for_path(path)?;
+    Some(if entry.id == "astro" {
+        "typescript"
+    } else {
+        entry.id
+    })
+}
+
 /// The registered language for an extension (`"py"` or `".py"`), if any.
 pub fn language_for_extension(ext: &str) -> Option<&'static LanguageEntry> {
     let ext = ext.strip_prefix('.').unwrap_or(ext);
@@ -284,5 +298,17 @@ mod aislamiento {
         assert!(cae.is_none(), "un archivo fallido se omite, no tumba la corrida");
         let pasa = isolated("bien.py", || Some(super::FileFacts::default()));
         assert!(pasa.is_some(), "el resto de los archivos sigue saliendo");
+    }
+
+    #[test]
+    fn la_familia_pliega_astro_en_typescript() {
+        use super::language_family_for_path;
+        assert_eq!(language_family_for_path("src/a.ts"), Some("typescript"));
+        assert_eq!(language_family_for_path("src/a.tsx"), Some("typescript"));
+        assert_eq!(language_family_for_path("src/a.astro"), Some("typescript"));
+        assert_eq!(language_family_for_path("src/a.rs"), Some("rust"));
+        assert_eq!(language_family_for_path("main.go"), Some("go"));
+        assert_eq!(language_family_for_path("a.py"), Some("python"));
+        assert_eq!(language_family_for_path("tsconfig.json"), None);
     }
 }

@@ -55,6 +55,11 @@ pub(crate) struct ResolveIndex {
     /// nombre → (ordinal estable del nombre, ids). El ordinal identifica el
     /// nombre en la memo del filtro sin volver a hashear la cadena.
     by_name: HashMap<String, (u32, Vec<SymId>)>,
+    /// T-RUST-19FR: por familia de lenguaje → nombre → candidatos de esa
+    /// familia más los de familia desconocida (fail-open), en el orden del
+    /// pase global. El pase por nombre ofrece solo estos al sitio de una
+    /// familia conocida: un homónimo de otro lenguaje nunca es destino.
+    by_name_fam: HashMap<&'static str, HashMap<String, (u32, Vec<SymId>)>>,
     sym_line: Vec<i64>,
     sym_end: Vec<i64>,
     sym_file: Vec<String>,
@@ -172,15 +177,48 @@ impl ResolveIndex {
             .iter()
             .map(|(rel, lst)| (rel.clone(), lst.iter().map(|s| intern.get(s)).collect()))
             .collect();
+        // T-RUST-19FR: la familia de cada símbolo sale del registro del
+        // extractor por su archivo; sin familia registrada (`None`) el
+        // candidato queda en todas las listas (fail-open histórico).
+        let sym_fam: Vec<Option<&'static str>> = (0..n)
+            .map(|i| mcview_extract::language_family_for_path(&sym_file[i]))
+            .collect();
+        let mut familias: Vec<&'static str> = Vec::new();
+        for entry in mcview_extract::LANGUAGES {
+            let fam = if entry.id == "astro" {
+                "typescript"
+            } else {
+                entry.id
+            };
+            if !familias.contains(&fam) {
+                familias.push(fam);
+            }
+        }
         let mut by_name = HashMap::new();
-        for (ord, (name, lst)) in g.by_name.iter().enumerate() {
-            by_name.insert(
-                name.clone(),
-                (
-                    ord as u32,
-                    lst.iter().map(|s| intern.get(s)).collect::<Vec<_>>(),
-                ),
-            );
+        let mut by_name_fam: HashMap<&'static str, HashMap<String, (u32, Vec<SymId>)>> =
+            HashMap::new();
+        let mut ordinal = 0u32;
+        for (name, lst) in g.by_name.iter() {
+            let ids: Vec<SymId> = lst.iter().map(|s| intern.get(s)).collect();
+            by_name.insert(name.clone(), (ordinal, ids.clone()));
+            ordinal += 1;
+            for fam in &familias {
+                let filtrados: Vec<SymId> = ids
+                    .iter()
+                    .copied()
+                    .filter(|&id| match sym_fam[id as usize] {
+                        None => true,
+                        Some(f) => f == *fam,
+                    })
+                    .collect();
+                if !filtrados.is_empty() {
+                    by_name_fam
+                        .entry(fam)
+                        .or_default()
+                        .insert(name.clone(), (ordinal, filtrados));
+                    ordinal += 1;
+                }
+            }
         }
         let mut locales = HashMap::new();
         for (k, bound) in &g.locales {
@@ -204,6 +242,7 @@ impl ResolveIndex {
             intern,
             by_file,
             by_name,
+            by_name_fam,
             sym_line,
             sym_end,
             sym_file,
@@ -247,8 +286,23 @@ impl ResolveIndex {
         None
     }
 
-    pub(crate) fn by_name_targets(&self, name: &str) -> Option<(u32, &[SymId])> {
-        self.by_name.get(name).map(|(ord, v)| (*ord, v.as_slice()))
+    /// Candidatos del nombre `name` para un sitio de la familia `fam`
+    /// (T-RUST-19FR): solo los de esa familia (más los de familia
+    /// desconocida). `fam = None` es el pase global histórico, sin
+    /// filtrar. Nombre que solo existe en otras familias ⇒ `None`.
+    pub(crate) fn by_name_targets(
+        &self,
+        name: &str,
+        fam: Option<&'static str>,
+    ) -> Option<(u32, &[SymId])> {
+        match fam {
+            None => self.by_name.get(name).map(|(ord, v)| (*ord, v.as_slice())),
+            Some(f) => self
+                .by_name_fam
+                .get(f)
+                .and_then(|m| m.get(name))
+                .map(|(ord, v)| (*ord, v.as_slice())),
+        }
     }
 
     pub(crate) fn file(&self, id: SymId) -> &str {

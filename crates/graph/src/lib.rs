@@ -1160,6 +1160,42 @@ fn cargo_dep_names(txt: &str) -> BTreeSet<String> {
     out
 }
 
+/// T-RUST-19FR: con `go` o `rust` declarado el repositorio puede mezclar
+/// lenguajes y cada archivo se resuelve con las reglas del suyo; con
+/// `python` o `typescript` declarado no cambia nada (ya leen un solo
+/// lenguaje).
+fn es_multilenguaje(cfg: &Config) -> bool {
+    matches!(cfg.language.as_str(), "go" | "rust")
+}
+
+/// T-RUST-19FR: ¿`rel` se resuelve con las reglas de `lang`? En modo
+/// multilenguaje manda la familia del archivo (registro del extractor);
+/// fuera de él, el lenguaje declarado, como siempre.
+fn archivo_es_de(cfg: &Config, rel: &str, lang: &str) -> bool {
+    if es_multilenguaje(cfg) {
+        mcview_extract::language_family_for_path(rel) == Some(lang)
+    } else {
+        cfg.language == lang
+    }
+}
+
+/// T-RUST-19FR: ¿hay archivos de la familia `lang` entre los hechos? Un
+/// contexto (Rust/TS/Go) solo se carga si hay archivos de su lenguaje.
+fn hay_familia(facts_by_file: &BTreeMap<String, FileFacts>, lang: &str) -> bool {
+    facts_by_file
+        .keys()
+        .any(|rel| mcview_extract::language_family_for_path(rel) == Some(lang))
+}
+
+/// T-RUST-19FR: filtro fail-open para consultas directas a `g.by_name`:
+/// el candidato vale si su familia es `fam` o no se conoce.
+fn misma_familia(archivo: &str, fam: &str) -> bool {
+    match mcview_extract::language_family_for_path(archivo) {
+        None => true,
+        Some(f) => f == fam,
+    }
+}
+
 /// Construye el grafo desde hechos por archivo + config. Espejo de
 /// `Project._build` (sin la parte de lectura de archivos: eso es extracción)
 /// seguido de `_seed_from_surfaces`, igual que `__init__` en Python.
@@ -1185,7 +1221,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     for (rel, facts) in facts_by_file {
         // T-RUST-19EC: líneas de la fuente (solo Rust) para saber qué
         // símbolos son privados; sin lectura no hay dato (fail-open).
-        let lineas_fuente: Option<Vec<String>> = if cfg.language == "rust" {
+        let lineas_fuente: Option<Vec<String>> = if archivo_es_de(cfg, rel, "rust") {
             std::fs::read_to_string(cfg.root.join(rel))
                 .ok()
                 .map(|t| t.lines().map(|l| l.to_owned()).collect())
@@ -1303,7 +1339,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         // él y la cadena siga hasta la declaración.
         g.by_file.entry(rel.clone()).or_default();
         // T-RUST-19M: se guarda para la pasada post-materialización.
-        if cfg.language == "rust" && !facts.impl_methods.is_empty() {
+        if archivo_es_de(cfg, rel, "rust") && !facts.impl_methods.is_empty() {
             impl_por_archivo.insert(
                 rel.clone(),
                 facts
@@ -1343,7 +1379,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
                 .insert((d.module.clone(), d.type_path.clone()));
         }
         // T-RUST-19BD: retornos declarados de este archivo.
-        if cfg.language == "rust" {
+        if archivo_es_de(cfg, rel, "rust") {
             for r in &facts.fn_returns {
                 ret_rows.push((rel.clone(), r.clone()));
             }
@@ -1401,7 +1437,12 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // Paso 2 — resolución cross-file y razones de raíz. En proyectos Rust
     // la resolución lleva el contexto de crates (T-RUST-07F, espejo de
     // `rs.py`); en los demás, `None` y la resolución genérica de siempre.
-    let mut rs_ctx = if cfg.language == "rust" {
+    // T-RUST-19FR: en multilenguaje el contexto se carga solo si hay
+    // archivos de su lenguaje; declarado, como siempre.
+    let multi = es_multilenguaje(cfg);
+    let mut rs_ctx = if cfg.language == "rust"
+        || (multi && hay_familia(facts_by_file, "rust"))
+    {
         Some(RsCtx::load(&cfg.root))
     } else {
         None
@@ -1415,7 +1456,9 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // T-RUST-19B: en TypeScript la resolución de estáticos no relativos lee
     // los tsconfig/jsconfig bajo `cfg.root` (perezoso con memo, como `RsCtx`
     // pero por llamante); en los demás lenguajes, `None`.
-    let mut ts_ctx = if cfg.language == "typescript" {
+    let mut ts_ctx = if cfg.language == "typescript"
+        || (multi && hay_familia(facts_by_file, "typescript"))
+    {
         Some(TsCtx::nuevo(&cfg.root, cfg.config_dir.as_deref()))
     } else {
         None
@@ -1444,7 +1487,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     }
     // T-RUST-19AM: en Go la resolución lee el `go.mod` bajo `cfg.root`
     // (perezoso con memo, como `RsCtx`/`TsCtx`); en los demás, `None`.
-    let mut go_ctx = if cfg.language == "go" {
+    let mut go_ctx = if cfg.language == "go" || (multi && hay_familia(facts_by_file, "go")) {
         Some(GoCtx::load(&cfg.root))
     } else {
         None
@@ -1454,13 +1497,19 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // los sufijos de cada archivo), para decidir si el receptor de un
     // `valor.nombre` ligado por un import absoluto es un módulo propio
     // o un paquete externo con certeza.
-    let modulos_py: BTreeMap<String, Vec<String>> = if cfg.language == "python" {
+    let modulos_py: BTreeMap<String, Vec<String>> = if cfg.language == "python"
+        || (multi && hay_familia(facts_by_file, "python"))
+    {
         // T-RUST-19FJ: sufijo punteado → archivos (antes solo el
         // conjunto): un import absoluto manda sobre un homónimo solo
         // cuando la ruta apunta a un único archivo; con dos `util` en
         // el proyecto, `from util import f` sigue ambiguo entre ellos.
         let mut mapa: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for rel in facts_by_file.keys() {
+            // T-RUST-19FR: en multilenguaje solo los `.py` son módulos.
+            if multi && mcview_extract::language_family_for_path(rel) != Some("python") {
+                continue;
+            }
             let mut comps: Vec<&str> = rel.split('/').collect();
             if let Some(last) = comps.last_mut() {
                 *last = last.strip_suffix(".py").unwrap_or(last);
@@ -1482,17 +1531,23 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // archivo, para seguir la cadena de reexportes (típicamente un
     // `__init__.py`) hasta la declaración. Salen de los hechos de esta
     // construcción.
-    let py_enlaces: BTreeMap<String, Vec<mcview_facts::PyImport>> =
-        if cfg.language == "python" {
-            facts_by_file
-                .iter()
-                .filter_map(|(rel, f)| {
-                    (!f.py_imports.is_empty()).then(|| (rel.clone(), f.py_imports.clone()))
-                })
-                .collect()
-        } else {
-            BTreeMap::new()
-        };
+    let py_enlaces: BTreeMap<String, Vec<mcview_facts::PyImport>> = if cfg.language
+        == "python"
+        || (multi && hay_familia(facts_by_file, "python"))
+    {
+        facts_by_file
+            .iter()
+            .filter_map(|(rel, f)| {
+                // T-RUST-19FR: en multilenguaje solo los `.py` enlazan.
+                let es_py = !multi
+                    || mcview_extract::language_family_for_path(rel) == Some("python");
+                (es_py && !f.py_imports.is_empty())
+                    .then(|| (rel.clone(), f.py_imports.clone()))
+            })
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
     // T-RUST-19BD: el índice de retornos declarados, ya con símbolos.
     let ret_index = build_return_index(&g, &idx, rs_ctx.as_ref(), &ret_rows);
     let mut edge_build = EdgeStore::default();
@@ -1510,7 +1565,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             idx: &idx,
             site: None,
             site_call: false,
-            es_rust: cfg.language == "rust",
+            es_rust: archivo_es_de(cfg, rel, "rust"),
             site_suppressed: false,
         };
         let mut go = go_seed.clone();
@@ -1538,7 +1593,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // con el índice aún vivo (dueños, locales y cadena de reexports) y
     // antes de materializar: no emiten aristas, solo llenan
     // `via_uses`/`const_member_lines` para la ficha.
-    if cfg.language == "typescript" {
+    if ts_ctx.is_some() {
         let mut ts_via = ts_ctx.as_mut();
         enlazar_constantes_19ey(&mut g, &idx, facts_by_file, &mut ts_via);
     }
@@ -1558,7 +1613,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // embedding viven mientras el tipo exterior viva (arista del
     // exterior al embebido y a sus métodos, como 18E). Después de la
     // resolución, antes de sembrar: solo agrega aristas.
-    if cfg.language == "go" {
+    if go_ctx.is_some() {
         if let Some(go) = go_ctx.as_mut() {
             enlazar_embebidos_go(&mut g, go);
         }
@@ -1569,7 +1624,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // T-RUST-19M: superset con hechos del extractor (`impl_methods`): todo
     // método de trait externo es raíz implícita; el de trait propio vive
     // solo si el trait tiene uso vivo (arista trait → método).
-    if cfg.language == "rust" {
+    if rs_ctx.is_some() {
         enlazar_impl_externa(&mut g);
         if !impl_por_archivo.is_empty() {
             enlazar_impl_trait_19m(&mut g, &impl_por_archivo, cfg);
@@ -1583,8 +1638,8 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // byte-idéntico y la paridad contra `oracle_dump.py` no se mueve; la
     // regla vive donde el ticket la pide (alcance openship/TS) sin
     // reescribir el oráculo Python.
-    if cfg.language == "typescript" {
-        recortar_test(&mut g, cfg);
+    if ts_ctx.is_some() {
+        recortar_test(&mut g, cfg, multi);
     }
     seed_from_surfaces(&mut g, cfg);
     g
@@ -1595,7 +1650,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
 /// arista no cuenta para el alcance (ni débil ni firme, ni a nivel de
 /// archivo) ni para el peso. La dirección test→producto y test→test queda
 /// intacta.
-fn recortar_test(g: &mut Graph, cfg: &Config) {
+fn recortar_test(g: &mut Graph, cfg: &Config, multi: bool) {
     let test: BTreeSet<String> = g
         .symbols
         .values()
@@ -1605,9 +1660,12 @@ fn recortar_test(g: &mut Graph, cfg: &Config) {
     if test.is_empty() {
         return;
     }
+    // T-RUST-19FR: en multilenguaje la poda TS solo toca orígenes de
+    // archivos TypeScript; el resto del grafo conserva sus aristas.
+    let origen_ts = |archivo: &str| !multi || misma_familia(archivo, "typescript");
     let producto = |o: &str| match g.symbols.get(o) {
-        Some(s) => cfg.is_product(&s.file),
-        None => cfg.is_product(o),
+        Some(s) => origen_ts(&s.file) && cfg.is_product(&s.file),
+        None => origen_ts(o) && cfg.is_product(o),
     };
     for (o, ds) in g.edges.iter_mut() {
         if producto(o) {
@@ -1634,12 +1692,12 @@ fn recortar_test(g: &mut Graph, cfg: &Config) {
         }
     }
     for (arch, ds) in g.module_refs.iter_mut() {
-        if cfg.is_product(arch) {
+        if origen_ts(arch) && cfg.is_product(arch) {
             ds.retain(|t| !test.contains(t));
         }
     }
     for (arch, ds) in g.strong_module_refs.iter_mut() {
-        if cfg.is_product(arch) {
+        if origen_ts(arch) && cfg.is_product(arch) {
             ds.retain(|t| !test.contains(t));
         }
     }
@@ -1647,12 +1705,12 @@ fn recortar_test(g: &mut Graph, cfg: &Config) {
     // aristas, pero la ficha no debe listar lo que el grafo podó).
     g.via_uses.retain(|target, filas| {
         if test.contains(target) {
-            filas.retain(|f| !cfg.is_product(&f.file));
+            filas.retain(|f| !(origen_ts(&f.file) && cfg.is_product(&f.file)));
         }
         !filas.is_empty()
     });
     g.const_member_lines.retain(|arch, ds| {
-        if cfg.is_product(arch) {
+        if origen_ts(arch) && cfg.is_product(arch) {
             ds.retain(|t, _| !test.contains(t));
         }
         !ds.is_empty()
@@ -1670,14 +1728,33 @@ fn resolve(
     cfg: &Config,
     alias_by_file: &BTreeMap<String, BTreeMap<String, String>>,
     rs_ctx: Option<&RsCtx>,
-    mut ts_ctx: Option<&mut TsCtx>,
-    mut go_ctx: Option<&mut GoCtx>,
+    ts_ctx: Option<&mut TsCtx>,
+    go_ctx: Option<&mut GoCtx>,
     decl_index: &DeclIndex,
     ret_index: &ReturnIndex,
     alias_tipos: &TypeAliasIndex,
     modulos_py: &BTreeMap<String, Vec<String>>,
     py_enlaces: &BTreeMap<String, Vec<mcview_facts::PyImport>>,
 ) {
+    // T-RUST-19FR: en multilenguaje las reglas y los contextos son los
+    // del lenguaje de este archivo; fuera de él, los del declarado. La
+    // familia se decide una vez por archivo, no por sitio.
+    let multi = es_multilenguaje(cfg);
+    let fam_archivo = if multi {
+        mcview_extract::language_family_for_path(rel)
+    } else {
+        None
+    };
+    let lang_es = |lang: &str| {
+        if multi {
+            fam_archivo == Some(lang)
+        } else {
+            cfg.language == lang
+        }
+    };
+    let rs_ctx = if lang_es("rust") { rs_ctx } else { None };
+    let mut ts_ctx = if lang_es("typescript") { ts_ctx } else { None };
+    let mut go_ctx = if lang_es("go") { go_ctx } else { None };
     let is_root_module = cfg.is_root_dir(rel);
     // {name: id} sobre by_file ya ordenado: el último gana (el de mayor span).
     let mut index: BTreeMap<&str, SymId> = BTreeMap::new();
@@ -1709,7 +1786,7 @@ fn resolve(
     // mínimo del archivo (fuera de un `mod` inline). `lib.rs` y
     // `build.rs` quedan fuera a propósito: declarados, no cambian.
     let base_archivo = rel.rsplit('/').next().unwrap_or(rel);
-    let linea_main_tope: Option<i64> = if cfg.language == "rust"
+    let linea_main_tope: Option<i64> = if lang_es("rust")
         && cfg.is_exact_root_file(rel)
         && !matches!(base_archivo, "lib.rs" | "build.rs")
     {
@@ -1751,7 +1828,7 @@ fn resolve(
         .iter()
         .find_map(|(_, _, _, _, m)| (!m.is_empty()).then(|| m.clone()))
         .unwrap_or_default();
-    let linea_main_go: Option<i64> = if cfg.language == "go"
+    let linea_main_go: Option<i64> = if lang_es("go")
         && cfg.is_exact_root_file(rel)
         && paquete_go == "main"
     {
@@ -1808,7 +1885,7 @@ fn resolve(
         // `extraction/rs.py:_resolve` (T-RUST-04Q): en proyectos Rust el
         // código bajo `#[test]`/`#[cfg(test)]` es puerta de entrada aunque
         // el archivo no esté en `dirs` — la misma razón `root_module`.
-        if reason.is_none() && cfg.language == "rust" && decs.iter().any(|d| d == "test") {
+        if reason.is_none() && lang_es("rust") && decs.iter().any(|d| d == "test") {
             reason = Some("root_module".to_string());
         }
         // T-RUST-19EG: lo que el compilador o el enlazador usan sin que
@@ -1817,7 +1894,7 @@ fn resolve(
         // enlace (`#[no_mangle]`/`#[export_name]`, también envueltos en
         // `#[unsafe(...)]`, que el extractor ya desenvolve). La razón es
         // el propio atributo, como la de un decorador raíz declarado.
-        if reason.is_none() && cfg.language == "rust" {
+        if reason.is_none() && lang_es("rust") {
             if let Some(d) = decs.iter().find(|d| {
                 matches!(
                     d.as_str(),
@@ -1833,7 +1910,7 @@ fn resolve(
         // (`[package] build = "otro.rs"`) llegan por `[surfaces]` desde
         // `--init`, que las declara calificadas (`otro.rs:main`).
         if reason.is_none()
-            && cfg.language == "rust"
+            && lang_es("rust")
             && name == "main"
             && rel.rsplit('/').next() == Some("build.rs")
         {
@@ -1851,7 +1928,7 @@ fn resolve(
         };
         if let (Some(reason), Some(&sid)) = (reason, sid_semilla) {
             let es_test =
-                cfg.language == "rust" && decs.iter().any(|d| d == "test");
+                lang_es("rust") && decs.iter().any(|d| d == "test");
             let productize = (reason != "root_module" && reason != "test")
                 || (cfg.is_product_dir(rel) && !es_test);
             out.add_root(reason, sid, productize);
@@ -1869,7 +1946,7 @@ fn resolve(
     // y sus métodos salen DEAD aunque el anfitrión los use. Solo Python
     // y solo tope de archivo (un método homónimo dentro de una clase no
     // es punto de carga). Sin nombres fijos: la lista la declara el proyecto.
-    if cfg.language == "python" && !cfg.plugin_entrypoints.is_empty() {
+    if lang_es("python") && !cfg.plugin_entrypoints.is_empty() {
         let mut cargas: Vec<SymId> = Vec::new();
         if let Some(lst) = idx.file_syms(rel) {
             for &sid in lst {
@@ -1989,7 +2066,7 @@ fn resolve(
         // tipo del receptor, para que el sitio quede registrado con
         // ambas sin reconstruirlas después.
         let mut path_sintetico: Option<(String, String, String)> = None;
-        if cfg.language == "rust" && path.is_empty() {
+        if lang_es("rust") && path.is_empty() {
             if let Some(ctx) = rs_ctx {
                 if let Some(tipo) = tipo_de_campo_patron(facts, decl_index, ctx, *line, name) {
                     path_sintetico =
@@ -2025,7 +2102,7 @@ fn resolve(
         // a ambientales (regla 0), y el pase global filtra locales y
         // letras sueltas (regla 2). Todo vive en `filtrar_ts`; fuera de
         // TypeScript el `None` deja el pase intacto.
-        let solo_ts = cfg.language == "typescript";
+        let solo_ts = lang_es("typescript");
         let filtro = |importado: bool, lexico: bool, externo: bool| TsFiltro {
             es_modulo: facts.is_module,
             importado,
@@ -2073,7 +2150,7 @@ fn resolve(
                         },
                     },
                 }
-            } else if cfg.language == "python" {
+            } else if lang_es("python") {
                 // T-RUST-19FJ: la ruta relativa completa de un receptor
                 // ligado por import relativo viaja en `mod_py_relativo`
                 // (antes su contenido se descartaba) y el enlace de un
@@ -2349,7 +2426,7 @@ fn resolve(
         // resuelve solo contra el símbolo de nivel de módulo de ese nombre
         // en el mismo archivo. El pase global por nombre repartiría la
         // arista a homónimos de otros archivos, que `globals()` jamás toca.
-        if cfg.language == "python" && path == mcview_facts::PY_GLOBALS_REF_PATH {
+        if lang_es("python") && path == mcview_facts::PY_GLOBALS_REF_PATH {
             refer_globals_mismo_archivo(idx, out, rel, *line, name, *fuerza, es_llamada);
             continue;
         }
@@ -2358,7 +2435,7 @@ fn resolve(
         // ninguna otra; el pase por nombre solo se usa si el import no
         // resuelve. La definición local que tapa al import sigue
         // ganando (recorte por locales, como en el pase global).
-        if cfg.language == "python" {
+        if lang_es("python") {
             if let Some(contenido) = py_importado {
                 if *lexico {
                     if let Some(src) = idx.owner(rel, *line) {
@@ -2400,7 +2477,7 @@ fn resolve(
         // prefijo sí es módulo propio, el receptor es conocido y el
         // 19FJ lo resuelve contra ese módulo (abajo); el acceso
         // compuesto sigue por el pase de abajo como acceso calificado.
-        if cfg.language == "python" {
+        if lang_es("python") {
             if let Some(modulo) = mod_py_marcado {
                 let mut prefijo = String::new();
                 let mut propio = false;
@@ -2494,7 +2571,7 @@ fn resolve(
     // de producto con razón `convention` (la convención es raíz y es
     // producto). Sin destinos no hay nada (fail-closed, como el import
     // conocido).
-    if cfg.language == "typescript" && es_archivo_convenio(rel) {
+    if lang_es("typescript") && es_archivo_convenio(rel) {
         for (exp, orig, spec) in &facts.reexports {
             if exp != "default" {
                 continue;
@@ -2528,7 +2605,7 @@ fn resolve(
     // es producto no revive a nadie. Fuera quedan `export *` (ambiente
     // entero, no un uso nombrado) y `export * as ns` (el espacio, no sus
     // miembros): el alcance mínimo que cierra el ticket.
-    if cfg.language == "typescript" && cfg.is_product_dir(rel) {
+    if lang_es("typescript") && cfg.is_product_dir(rel) {
         for (_exp, orig, spec) in &facts.reexports {
             if orig == "*" {
                 continue;
@@ -2584,7 +2661,11 @@ fn enlazar_sintetica(g: &mut Graph, src: &str, linea: i64, dst: &str) {
 /// sigue como estaba.
 fn enlazar_impl_externa(g: &mut Graph) {
     let mut enlaces: Vec<(String, i64, String)> = Vec::new();
-    for lst in g.by_file.values() {
+    for (rel, lst) in g.by_file.iter() {
+        // T-RUST-19FR: solo archivos Rust (familia desconocida pasa).
+        if mcview_extract::language_family_for_path(rel).is_some_and(|f| f != "rust") {
+            continue;
+        }
         let mut tipos: Vec<&Symbol> = lst
             .iter()
             .filter_map(|sid| g.symbols.get(sid))
@@ -2623,7 +2704,11 @@ fn trait_defs_vinculados(
     };
     let tipos: Vec<String> = defs
         .iter()
-        .filter(|did| g.symbols.get(*did).is_some_and(|s| s.kind == "type"))
+        .filter(|did| {
+            g.symbols
+                .get(*did)
+                .is_some_and(|s| s.kind == "type" && misma_familia(&s.file, "rust"))
+        })
         .cloned()
         .collect();
     if tipos.len() <= 1 {
@@ -2883,7 +2968,7 @@ fn tipo_de_ruta_es_del_proyecto(
     // `String` no consta como tipo propio).
     let nombres = duenos_de_ruta(alias_tipos, escrito, alias, modulo_de_ruta(path).as_deref());
     nombres.iter().any(|x| {
-        idx.by_name_targets(x)
+        idx.by_name_targets(x, Some("rust"))
             .is_some_and(|(_, ids)| ids.iter().any(|&id| idx.es_tipo(id)))
     })
 }
@@ -2980,7 +3065,7 @@ fn resolver_tipo(
     name: &str,
     path: &str,
 ) -> Option<SymId> {
-    let (_, ids) = idx.by_name_targets(name)?;
+    let (_, ids) = idx.by_name_targets(name, Some("rust"))?;
     let cands: Vec<SymId> = ids
         .iter()
         .copied()
@@ -3095,7 +3180,7 @@ fn retorno_libre(
     module: &str,
     unwrapped: bool,
 ) -> Option<SymId> {
-    let (_, ids) = idx.by_name_targets(name)?;
+    let (_, ids) = idx.by_name_targets(name, Some("rust"))?;
     let mut cands: Vec<SymId> = ids
         .iter()
         .copied()
@@ -3256,11 +3341,11 @@ fn tipo_de_receptor_diferido(
 /// se guarda por nombre, así que con dos tipos homónimos el método solo
 /// cuenta si vive en el módulo del tipo resuelto.
 fn tipo_tiene_metodo(g: &Graph, idx: &ResolveIndex, type_id: SymId, method: &str) -> bool {
-    let Some((_, ids)) = idx.by_name_targets(method) else {
+    let Some((_, ids)) = idx.by_name_targets(method, Some("rust")) else {
         return false;
     };
     let tname = idx.name(type_id);
-    let homonimos = idx.by_name_targets(tname).map_or(0, |(_, ts)| {
+    let homonimos = idx.by_name_targets(tname, Some("rust")).map_or(0, |(_, ts)| {
         ts.iter()
             .filter(|&&t| g.symbols[idx.sym_key(t)].kind == "type")
             .count()
@@ -3367,7 +3452,7 @@ fn angostar_despacho_calificado(
         .iter()
         .filter(|n| !alias_tipos.por_nombre.contains_key(*n))
         .map(|x| {
-            idx.by_name_targets(x)
+            idx.by_name_targets(x, Some("rust"))
                 .map(|(_, ids)| {
                     ids.iter()
                         .filter(|&&id| {
@@ -3526,12 +3611,12 @@ fn refer_rust_inner(
     sintetica: Option<&(String, String)>,
     alias_tipos: &TypeAliasIndex,
 ) {
-    let mut targets = idx.by_name_targets(name);
+    let mut targets = idx.by_name_targets(name, Some("rust"));
     let mut key: &str = name;
     if targets.is_none() {
         if let Some(real) = alias.and_then(|a| a.get(name)) {
             key = real;
-            targets = idx.by_name_targets(real);
+            targets = idx.by_name_targets(real, Some("rust"));
         }
     }
     let targets = match targets {
@@ -3996,7 +4081,9 @@ fn refer_rust_inner(
                     }
                 }
                 for (mods_buscados, nombre_buscado) in buscados {
-                    let Some((_, candidatos)) = idx.by_name_targets(nombre_buscado) else {
+                    let Some((_, candidatos)) =
+                        idx.by_name_targets(nombre_buscado, Some("rust"))
+                    else {
                         continue;
                     };
                     let exactos: Vec<SymId> = candidatos
@@ -6129,7 +6216,12 @@ fn resolver_miembro_19ey(
             .cloned()
             .unwrap_or_default()
             .into_iter()
-            .filter(|sid| g.top_level.contains(sid))
+            .filter(|sid| {
+                g.top_level.contains(sid)
+                    && g.symbols
+                        .get(sid)
+                        .is_some_and(|s| misma_familia(&s.file, "typescript"))
+            })
             .collect()
     };
     if !miembro.spec.is_empty() {
@@ -7267,11 +7359,13 @@ fn refer_sin_rust(
     debil_si_libre: bool,
 ) {
     // El alias es fallback, nunca override: solo si el nombre directo no resolvió.
-    let (clave, targets) = match idx.by_name_targets(name) {
+    // T-RUST-19FR: el pase ofrece solo candidatos de la familia del sitio.
+    let fam_sitio = mcview_extract::language_family_for_path(rel);
+    let (clave, targets) = match idx.by_name_targets(name, fam_sitio) {
         Some(hit) => hit,
         None => match alias
             .and_then(|a| a.get(name))
-            .and_then(|real| idx.by_name_targets(real))
+            .and_then(|real| idx.by_name_targets(real, fam_sitio))
         {
             Some(hit) => hit,
             None => return,
@@ -7674,6 +7768,11 @@ fn destinos_en_dir(
             if dir_de(&s.file) != dir {
                 continue;
             }
+            // T-RUST-19FR: un homónimo de otro lenguaje en el mismo
+            // directorio no es un destino Go.
+            if !misma_familia(&s.file, "go") {
+                continue;
+            }
             if !llamante_es_test && s.file.ends_with("_test.go") {
                 continue;
             }
@@ -7833,6 +7932,22 @@ fn refer_go_inner(
             .and_then(|src| idx.locales(src))
             .is_some_and(|ligado| ligado.contains(op))
     };
+    // T-RUST-19FR: el pase global Go solo ofrece candidatos Go.
+    let por_nombre_go = |nombre: &str| -> Vec<String> {
+        g.by_name
+            .get(nombre)
+            .map(|ids| {
+                ids.iter()
+                    .filter(|sid| {
+                        g.symbols
+                            .get(*sid)
+                            .is_some_and(|s| misma_familia(&s.file, "go"))
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
     // T-RUST-19BE: `por_paquete` marca si un paquete/import concreto
     // acotó el destino (qualified-path) o mandó el pase global.
     // T-RUST-19FG: `desconocido` marca el acceso sobre un receptor de
@@ -7851,7 +7966,7 @@ fn refer_go_inner(
                 pts.sort();
                 (pts, true, false)
             } else if go.modulo.is_none() {
-                (g.by_name.get(nombre).cloned().unwrap_or_default(), false, false)
+                (por_nombre_go(nombre), false, false)
             } else {
                 (Vec::new(), false, false)
             }
@@ -7876,7 +7991,7 @@ fn refer_go_inner(
                     if !mismos.is_empty() {
                         (mismos, true, true)
                     } else {
-                        (g.by_name.get(nombre).cloned().unwrap_or_default(), false, true)
+                        (por_nombre_go(nombre), false, true)
                     }
                 }
             }
@@ -7885,7 +8000,7 @@ fn refer_go_inner(
                 if !mismos.is_empty() {
                     (mismos, true, true)
                 } else {
-                    (g.by_name.get(nombre).cloned().unwrap_or_default(), false, true)
+                    (por_nombre_go(nombre), false, true)
                 }
             }
         }
@@ -8018,6 +8133,10 @@ fn enlazar_embebidos_go(g: &mut Graph, go: &mut GoCtx) {
     let mut tipos: BTreeMap<(String, String), String> = BTreeMap::new();
     let mut metodos: BTreeMap<(String, String), Vec<(i64, String)>> = BTreeMap::new();
     for (sid, s) in &g.symbols {
+        // T-RUST-19FR: solo tipos Go (familia desconocida pasa).
+        if !misma_familia(&s.file, "go") {
+            continue;
+        }
         let dir = dir_de(&s.file).to_owned();
         if s.kind == "type" {
             tipos.insert((dir, s.name.clone()), sid.clone());
@@ -8025,6 +8144,9 @@ fn enlazar_embebidos_go(g: &mut Graph, go: &mut GoCtx) {
     }
     for (sid, dueno) in &g.dueno {
         if let Some(s) = g.symbols.get(sid) {
+            if !misma_familia(&s.file, "go") {
+                continue;
+            }
             metodos
                 .entry((dir_de(&s.file).to_owned(), dueno.clone()))
                 .or_default()

@@ -647,11 +647,32 @@ fn causa_exclusion(cfg: &ProjectConfig, rel: &str) -> Option<String> {
         prefijo.push_str(seg);
         ancestros.push(prefijo.clone());
     }
+    let declaradas: Vec<mcview_facts::DirRule> = cfg
+        .declared_exclude_dirs
+        .iter()
+        .map(|d| mcview_facts::DirRule::parse(d))
+        .collect();
+    let mut seguidos: Option<std::collections::BTreeSet<String>> = None;
     for entry in &cfg.ignored_dirs {
         let regla = mcview_facts::DirRule::parse(entry);
-        if ancestros.iter().any(|a| regla.matches(a)) {
-            return Some(format!("excluded by the ignore rules (`{entry}`)"));
+        if !ancestros.iter().any(|a| regla.matches(a)) {
+            continue;
         }
+        // T-RUST-19FP: una fija condicional no explica a un archivo que
+        // git sigue (la carpeta no se poda y el archivo entra); una
+        // entrada declarada sí, aunque git lo siga.
+        let es_declarada = declaradas.contains(&regla)
+            || !mcview_facts::DEFAULT_IGNORED.contains(&entry.as_str());
+        let condicional = matches!(&regla, mcview_facts::DirRule::Name(n)
+            if mcview_facts::CONDITIONAL_IGNORED.contains(&n.as_str()));
+        if condicional && !es_declarada {
+            let seg = seguidos
+                .get_or_insert_with(|| mcview_facts::tracked_files(&cfg.index_root));
+            if seg.contains(rel) {
+                continue;
+            }
+        }
+        return Some(format!("excluded by the ignore rules (`{entry}`)"));
     }
     for patron in &cfg.excluded_patterns {
         if regex::Regex::new(patron).is_ok_and(|rx| rx.is_match(rel)) {

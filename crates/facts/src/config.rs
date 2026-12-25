@@ -249,6 +249,11 @@ pub struct Config {
     /// nombre con barra final, ruta) y su una sola regla viven en
     /// [`crate::exclude`]; usa [`Config::dir_excludes`] para podar.
     pub ignored_dirs: BTreeSet<String>,
+    /// Lo que `[exclude].dirs` declara, tal cual (T-RUST-19FP): una
+    /// entrada declarada poda siempre, aunque git siga la carpeta; sin
+    /// esta distinción, declarar `build` se fundiría con la fija
+    /// condicional del mismo nombre.
+    pub declared_exclude_dirs: Vec<String>,
     pub areas: BTreeMap<String, Vec<String>>,
     pub modules: BTreeMap<String, Vec<String>>,
     pub crosscutting_modules: Vec<String>,
@@ -304,6 +309,7 @@ impl Default for Config {
             external_dirs: Vec::new(),
             excluded_patterns: Vec::new(),
             ignored_dirs: BTreeSet::new(),
+            declared_exclude_dirs: Vec::new(),
             areas: BTreeMap::new(),
             modules: BTreeMap::new(),
             crosscutting_modules: Vec::new(),
@@ -530,9 +536,10 @@ impl Config {
             });
         }
 
+        let declared_exclude_dirs = strings(exclude.and_then(|e| e.get("dirs")));
         let mut ignored_dirs: BTreeSet<String> =
             DEFAULT_IGNORED.iter().map(|s| s.to_string()).collect();
-        ignored_dirs.extend(strings(exclude.and_then(|e| e.get("dirs"))));
+        ignored_dirs.extend(declared_exclude_dirs.iter().cloned());
 
         let locks = match doc.get("locks") {
             Some(toml::Value::Array(items)) => items.clone(),
@@ -590,6 +597,7 @@ impl Config {
             },
             excluded_patterns: strings(exclude.and_then(|e| e.get("patterns"))),
             ignored_dirs,
+            declared_exclude_dirs,
             areas: string_map(doc.get("areas")),
             modules: string_map(doc.get("modules")),
             crosscutting_modules: strings(doc.get("crosscutting_modules")),
@@ -710,12 +718,25 @@ impl Config {
     /// del proyecto no avisan si faltan, las entradas declaradas sí
     /// (T-RUST-19DT).
     pub fn dir_excludes(&self) -> DirExcludes {
+        // Declarada manda sobre la fija del mismo nombre (T-RUST-19FP):
+        // `build` declarado en el toml poda siempre, aunque git lo siga.
+        // La igualdad es por regla ya interpretada, así `build` y
+        // `build/` cuentan como la misma declaración. Las configs
+        // armadas a mano (sin `declared_exclude_dirs`) conservan la
+        // lectura de siempre: lo que no es un default, declara.
+        let declaradas: Vec<crate::exclude::DirRule> = self
+            .declared_exclude_dirs
+            .iter()
+            .map(|d| crate::exclude::DirRule::parse(d))
+            .collect();
         let mut out = DirExcludes::new();
+        out.set_root(&self.root);
         for entry in &self.ignored_dirs {
-            if DEFAULT_IGNORED.contains(&entry.as_str()) {
-                out.builtin(entry);
-            } else {
+            let regla = crate::exclude::DirRule::parse(entry);
+            if declaradas.contains(&regla) || !DEFAULT_IGNORED.contains(&entry.as_str()) {
                 out.declare(entry);
+            } else {
+                out.builtin(entry);
             }
         }
         out

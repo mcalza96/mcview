@@ -19,10 +19,64 @@
 //! viejas `views/`, `graph/`, `render/` y `extraction/` eran carpetas del
 //! Python retirado: como nombre habrían podado `crates/views` y
 //! `crates/graph` completos, así que se quitaron del toml.
+//!
+//! T-RUST-19FP: las carpetas fijas `build`, `out` y `coverage` son
+//! condicionales. Si git sigue al menos un archivo fuente bajo una de
+//! ellas (a cualquier profundidad), esa carpeta no se poda y dentro
+//! solo entran los archivos seguidos; lo no seguido que conviva ahí
+//! sigue fuera. Una entrada declarada en `[exclude].dirs` poda siempre,
+//! aunque esté en git, y el resto de las fijas (`dist`, `node_modules`,
+//! …) no cambia. Sin git, sin repositorio o si git falla, todo queda
+//! como antes. Git se consulta como mucho una vez por construcción y
+//! solo cuando aparece una carpeta con uno de esos nombres.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+
+/// Carpetas fijas que ceden ante git (T-RUST-19FP): con al menos un
+/// archivo fuente seguido bajo ellas no se podan. El resto de
+/// `DEFAULT_IGNORED` poda siempre, como hasta hoy.
+pub const CONDITIONAL_IGNORED: &[&str] = &["build", "out", "coverage"];
+
+/// Extensiones de archivo fuente de los lenguajes del ticket (Python,
+/// TypeScript/JavaScript, Go y Rust) que rescatan una carpeta
+/// condicional cuando git las sigue.
+const FUENTE_EXTS: &[&str] = &[
+    ".py", ".pyi", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".astro",
+    ".go", ".rs",
+];
+
+fn es_fuente(rel: &str) -> bool {
+    FUENTE_EXTS.iter().any(|e| rel.ends_with(e))
+}
+
+fn es_condicional(name: &str) -> bool {
+    CONDITIONAL_IGNORED.contains(&name)
+}
+
+/// Carpetas condicionales que el índice rescata: cada archivo fuente
+/// seguido rescata a sus ancestros con nombre condicional.
+fn rescatadas(tracked: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for f in tracked {
+        if !es_fuente(f) {
+            continue;
+        }
+        let partes: Vec<&str> = f.split('/').collect();
+        let mut prefijo = String::new();
+        for seg in partes[..partes.len().saturating_sub(1)].iter() {
+            if !prefijo.is_empty() {
+                prefijo.push('/');
+            }
+            prefijo.push_str(seg);
+            if es_condicional(seg) {
+                out.insert(prefijo.clone());
+            }
+        }
+    }
+    out
+}
 
 /// Una entrada de `[exclude].dirs`, ya interpretada.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -80,6 +134,16 @@ pub struct DirExcludes {
     /// Si `warn_unmatched` habla. Apagado en las copias que mcview arma por
     /// su cuenta (la base de `--diff`): el aviso habla del árbol del usuario.
     announce: bool,
+    /// Raíz del proyecto para consultar git (T-RUST-19FP); `None` en las
+    /// construcciones sin raíz (tests): ahí nada se rescata, como antes.
+    root: Option<PathBuf>,
+    /// Archivos seguidos por git bajo `root`; `None` mientras git no se
+    /// consultó. Se carga una sola vez y solo si aparece una carpeta
+    /// condicional.
+    tracked: Option<BTreeSet<String>>,
+    /// Carpetas condicionales (relativas, con `/`) que git rescata
+    /// porque sigue al menos un archivo fuente bajo ellas.
+    rescued: BTreeSet<String>,
 }
 
 impl Default for DirExcludes {
@@ -87,6 +151,9 @@ impl Default for DirExcludes {
         DirExcludes {
             entries: Vec::new(),
             announce: true,
+            root: None,
+            tracked: None,
+            rescued: BTreeSet::new(),
         }
     }
 }
@@ -101,6 +168,34 @@ impl DirExcludes {
     pub fn quiet(mut self) -> DirExcludes {
         self.announce = false;
         self
+    }
+
+    /// Fija la raíz del proyecto (T-RUST-19FP): de ahí sale, perezoso y
+    /// una sola vez, el índice de git que rescata las carpetas
+    /// condicionales. Quien arma las reglas desde la config la pasa
+    /// siempre; sin raíz no hay rescate. Es `&mut` y no un encadenado
+    /// porque el grafo deja de ver firmes las llamadas sobre un
+    /// receptor nacido de otro método (`x.with_root(..).declare(..)`
+    /// sale ambiguo; sobre `DirExcludes::new()` no).
+    pub fn set_root(&mut self, root: &Path) {
+        self.root = Some(root.to_path_buf());
+    }
+
+    /// Carga el índice de git una sola vez (T-RUST-19FP) y calcula qué
+    /// carpetas condicionales rescata. Sin raíz, sin repositorio o si
+    /// git falla: conjunto vacío, es decir, como antes.
+    fn ensure_tracked(&mut self) {
+        if self.tracked.is_some() {
+            return;
+        }
+        let tracked = match &self.root {
+            Some(root) if !root.as_os_str().is_empty() => {
+                crate::worktree::tracked_files(root)
+            }
+            _ => BTreeSet::new(),
+        };
+        self.rescued = rescatadas(&tracked);
+        self.tracked = Some(tracked);
     }
 
     /// Suma una entrada declarada por el usuario: si no calza, avisa.
@@ -124,15 +219,54 @@ impl DirExcludes {
     }
 
     /// La única decisión: ¿se poda la carpeta `rel` (con `/`, desde la raíz)?
+    /// Una entrada fija condicional (`build`, `out`, `coverage`) no poda
+    /// si git sigue un archivo fuente bajo esa carpeta; una declarada
+    /// poda siempre (T-RUST-19FP).
     pub fn is_excluded(&mut self, rel: &str) -> bool {
+        if rel.rsplit('/').next().is_some_and(es_condicional) {
+            self.ensure_tracked();
+        }
         let mut hit = false;
         for entry in &mut self.entries {
             if entry.rule.matches(rel) {
                 entry.matched = true;
-                hit = true;
+                let rescatada = !entry.declared
+                    && matches!(&entry.rule, DirRule::Name(n) if es_condicional(n))
+                    && self.rescued.contains(rel);
+                if !rescatada {
+                    hit = true;
+                }
             }
         }
         hit
+    }
+
+    /// ¿Entra el archivo `rel` (con `/`, desde la raíz) en un recorrido
+    /// que ya decidió no podar sus carpetas (T-RUST-19FP, punto 2)?
+    /// Dentro de una carpeta condicional rescatada solo entran los
+    /// archivos seguidos por git; fuera de ellas, todo entra como antes.
+    /// Quien recorre consulta esto por archivo, además de
+    /// [`Self::is_excluded`] por carpeta.
+    pub fn allows_file(&mut self, rel: &str) -> bool {
+        let partes: Vec<&str> = rel.split('/').collect();
+        if partes.len() < 2 || !partes[..partes.len() - 1].iter().any(|s| es_condicional(s)) {
+            return true;
+        }
+        self.ensure_tracked();
+        let mut prefijo = String::new();
+        for seg in &partes[..partes.len() - 1] {
+            if !prefijo.is_empty() {
+                prefijo.push('/');
+            }
+            prefijo.push_str(seg);
+            if self.rescued.contains(&prefijo) {
+                return self
+                    .tracked
+                    .as_ref()
+                    .is_some_and(|t| t.contains(rel));
+            }
+        }
+        true
     }
 
     /// Las entradas declaradas que no calzaron con ninguna carpeta.
@@ -291,5 +425,146 @@ mod tests {
             relative_dir(Path::new("/r"), Path::new("/r/a/b")),
             "a/b".to_owned()
         );
+    }
+
+    fn con_seguidos(files: &[&str]) -> DirExcludes {
+        let tracked: BTreeSet<String> = files.iter().map(|f| f.to_string()).collect();
+        DirExcludes {
+            tracked: Some(tracked.clone()),
+            rescued: rescatadas(&tracked),
+            ..DirExcludes::default()
+        }
+    }
+
+    #[test]
+    fn condicional_rescatada_si_git_sigue_fuente() {
+        let mut e = con_seguidos(&[
+            "src/build/a.py",
+            "src/out/b.ts",
+            "src/coverage/c.go",
+            "src/dist/d.py",
+            "x/y/build/z.rs",
+        ]);
+        e.builtin("build");
+        e.builtin("out");
+        e.builtin("coverage");
+        e.builtin("dist");
+        assert!(!e.is_excluded("src/build"));
+        assert!(!e.is_excluded("src/out"));
+        assert!(!e.is_excluded("src/coverage"));
+        assert!(!e.is_excluded("x/y/build"), "a cualquier profundidad");
+        assert!(e.is_excluded("src/dist"), "`dist` no cambia");
+    }
+
+    #[test]
+    fn condicional_sin_fuente_seguida_poda() {
+        let mut e = con_seguidos(&["src/build/nota.md", "src/build/gen.txt"]);
+        e.builtin("build");
+        assert!(e.is_excluded("src/build"));
+        let mut e = con_seguidos(&[]);
+        e.builtin("build");
+        assert!(e.is_excluded("build"));
+    }
+
+    #[test]
+    fn declarada_poda_aunque_git_siga() {
+        let mut e = con_seguidos(&["src/build/a.py"]);
+        e.declare("build");
+        e.builtin("build");
+        assert!(e.is_excluded("src/build"));
+        let mut e = con_seguidos(&["src/build/a.py"]);
+        e.declare("src/build");
+        assert!(e.is_excluded("src/build"));
+    }
+
+    #[test]
+    fn dentro_de_rescatada_solo_seguidos() {
+        let mut e = con_seguidos(&["src/build/a.py", "src/build/package.json"]);
+        e.builtin("build");
+        e.builtin("out");
+        assert!(e.allows_file("src/build/a.py"));
+        assert!(e.allows_file("src/build/package.json"));
+        assert!(!e.allows_file("src/build/gen.py"), "lo generado no seguido sigue fuera");
+        assert!(!e.allows_file("src/build/sub/gen.py"));
+        assert!(e.allows_file("src/out/gen.py"), "sin rescate manda la poda de carpeta");
+        assert!(e.allows_file("otro/gen.py"));
+        assert!(e.allows_file("raiz.py"));
+    }
+
+    #[test]
+    fn condicionales_anidadas_rescatan_juntas() {
+        let mut e = con_seguidos(&["src/build/out/a.py"]);
+        e.builtin("build");
+        e.builtin("out");
+        assert!(!e.is_excluded("src/build"));
+        assert!(!e.is_excluded("src/build/out"));
+        assert!(e.allows_file("src/build/out/a.py"));
+        assert!(!e.allows_file("src/build/out/gen.py"));
+    }
+
+    #[test]
+    fn sin_carpeta_condicional_no_se_consulta_git() {
+        let mut e = DirExcludes::new();
+        e.set_root(Path::new("/no/existe"));
+        e.builtin("build");
+        assert!(!e.is_excluded("src"));
+        assert!(e.tracked.is_none(), "git solo se consulta si aparece una condicional");
+        assert!(e.is_excluded("src/build"), "sin repositorio, como antes");
+    }
+
+    fn git_excluye(dir: &Path, args: &[&str]) {
+        let st = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(dir)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("git");
+        assert!(st.success(), "git {args:?}");
+    }
+
+    #[test]
+    fn git_real_rescata_y_deja_de_rescatar() {
+        let base = crate::tmp_test::fixture("facts-exclude-cond");
+        let repo = base.join("repo");
+        std::fs::create_dir_all(repo.join("src/build")).expect("carpetas");
+        std::fs::write(repo.join("src/build/a.py"), "def a():\n    pass\n").expect("a.py");
+        git_excluye(&repo, &["init", "-q", "."]);
+        git_excluye(&repo, &["add", "src/build/a.py"]);
+
+        let mut viva = DirExcludes::new();
+        viva.set_root(&repo);
+        viva.builtin("build");
+        assert!(!viva.is_excluded("src/build"), "git sigue la fuente: no poda");
+        assert!(viva.allows_file("src/build/a.py"));
+        assert!(!viva.allows_file("src/build/gen.py"));
+
+        // La raíz en una subcarpeta: el índice llega relativo a ella.
+        let mut e = DirExcludes::new();
+        e.set_root(&repo.join("src"));
+        e.builtin("build");
+        assert!(!e.is_excluded("build"));
+
+        git_excluye(&repo, &["rm", "-q", "--cached", "src/build/a.py"]);
+        // La misma construcción no vuelve a consultar git (a lo sumo
+        // una vez): su índice ya cargado sigue rescatando la carpeta.
+        assert!(
+            !viva.is_excluded("src/build"),
+            "una sola consulta por construcción"
+        );
+        let mut e = DirExcludes::new();
+        e.set_root(&repo);
+        e.builtin("build");
+        assert!(e.is_excluded("src/build"), "deja de estar seguida: poda otra vez");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

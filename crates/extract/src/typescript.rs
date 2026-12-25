@@ -3289,24 +3289,74 @@ fn usos_constantes(
 
 /// Extract one TypeScript/TSX source text into [`FileFacts`].
 ///
-/// The TSX grammar parses every extension, mirroring
-/// `ts.py:_Parser.create`, on purpose.
+/// The pathless entry keeps the TSX grammar, as before (T-RUST-19FO keeps
+/// it unchanged): callers without a path get exactly today's facts. The
+/// path-aware entry ([`extract_typescript_for_path`]) chooses the grammar
+/// by extension instead.
 pub fn extract_typescript(src: &str) -> Option<FileFacts> {
     extract_with_rel(src, None)
 }
 
 /// Path-aware TypeScript entry (T-RUST-18B): `extract_typescript` plus the
 /// Astro endpoint decorators when `rel` is one. Path-agnostic callers
-/// (`extract_typescript`, `extract_for_language`) are unchanged.
+/// (`extract_typescript`, `extract_for_language`) are unchanged. Since
+/// T-RUST-19FO the grammar is chosen by extension ([`parse_para_rel`]):
+/// `.ts`/`.mts`/`.cts` parse as TypeScript, everything else as TSX.
 pub fn extract_typescript_for_path(rel: &str, src: &str) -> Option<FileFacts> {
     extract_with_rel(src, Some(rel))
 }
 
-fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
-    let language: tree_sitter::Language = tree_sitter_typescript::LANGUAGE_TSX.into();
+/// Whether `rel` is a plain-TypeScript extension (T-RUST-19FO): `.ts`,
+/// `.mts` or `.cts` (a `.d.ts` ends in `.ts` and counts too). Everything
+/// else — `.tsx`, `.jsx`, `.js`, `.mjs`, `.cjs`, `.astro`, the rest —
+/// keeps the TSX grammar it had.
+fn es_extension_ts(rel: &str) -> bool {
+    rel.ends_with(".ts") || rel.ends_with(".mts") || rel.ends_with(".cts")
+}
+
+/// The TS grammar for `rel` (T-RUST-19FO, the one place both TypeScript
+/// readers pick it: [`extract_with_rel`] here and `seams::scan_typescript`).
+/// `.ts`/`.mts`/`.cts` read with `LANGUAGE_TYPESCRIPT`, where `<Tipo>valor`
+/// is a type assertion; every other path reads with `LANGUAGE_TSX`, where
+/// it would be a JSX tag. `None` (no path) is TSX, as the pathless entry
+/// always was.
+pub(crate) fn gramatica_para(rel: Option<&str>) -> tree_sitter::Language {
+    if rel.is_some_and(es_extension_ts) {
+        tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()
+    } else {
+        tree_sitter_typescript::LANGUAGE_TSX.into()
+    }
+}
+
+fn parse_con(language: tree_sitter::Language, src: &str) -> Option<tree_sitter::Tree> {
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&language).ok()?;
-    let tree = parser.parse(src, None)?;
+    parser.parse(src, None)
+}
+
+/// Parse `src` with the grammar for `rel` (T-RUST-19FO). Trap: a `.ts`
+/// carrying JSX by mistake does not compile under the TypeScript grammar
+/// but does under TSX — when the chosen grammar leaves syntax errors and
+/// TSX leaves none, the TSX tree wins, exactly as today, so the file is
+/// never lost over the switch. The normal case parses once; the second
+/// parse happens only in that trap.
+pub(crate) fn parse_para_rel(rel: &str, src: &str) -> Option<tree_sitter::Tree> {
+    let tree = parse_con(gramatica_para(Some(rel)), src)?;
+    if es_extension_ts(rel) && tree.root_node().has_error() {
+        if let Some(tsx) = parse_con(tree_sitter_typescript::LANGUAGE_TSX.into(), src) {
+            if !tsx.root_node().has_error() {
+                return Some(tsx);
+            }
+        }
+    }
+    Some(tree)
+}
+
+fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
+    let tree = match rel {
+        Some(rel) => parse_para_rel(rel, src)?,
+        None => parse_con(gramatica_para(None), src)?,
+    };
     let root = tree.root_node();
     let nodes = crate::walk_nodes(root);
     // T-OPT-01: una búsqueda de augmentación por archivo, no por nodo.

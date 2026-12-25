@@ -2282,16 +2282,30 @@ fn resolve(
             // define el nombre (ni su cadena de reexportes) no lleva
             // a él: es un valor importado (objeto, enum, instancia),
             // no el módulo. El sitio queda ambiguo para los destinos
-            // de nivel superior; sin archivo resuelto se conserva la
-            // lectura de hoy.
+            // de nivel superior.
+            // T-RUST-19FQ: lo mismo cuando el especificador no
+            // resuelve a ningún archivo del proyecto (un módulo
+            // generado no versionado, un paquete no encontrado): el
+            // receptor es un valor importado de origen desconocido,
+            // no un módulo conocido, y no da firmeza por sí solo. La
+            // excepción es el paquete propio sin entrada encontrada
+            // (19FJ): nombra al proyecto y conserva su lectura.
             let mut debil_si_libre = !receptor_conocido;
             if !externo && !debil_si_libre {
                 if let Some(m) = spec_marcado {
-                    if let Some(archivo) =
-                        resolver_spec_ts(rel, m, g, &mut ts_ctx.as_deref_mut(), Some(name))
-                    {
-                        if !nombre_definido_en_cadena(g, &mut ts_ctx, &archivo, name) {
-                            debil_si_libre = true;
+                    match resolver_spec_ts(rel, m, g, &mut ts_ctx.as_deref_mut(), Some(name)) {
+                        Some(archivo) => {
+                            if !nombre_definido_en_cadena(g, &mut ts_ctx, &archivo, name) {
+                                debil_si_libre = true;
+                            }
+                        }
+                        None => {
+                            let es_propio = ts_ctx
+                                .as_deref_mut()
+                                .is_some_and(|ts| ts.es_paquete_propio(m));
+                            if !es_propio {
+                                debil_si_libre = true;
+                            }
                         }
                     }
                 }

@@ -56,6 +56,13 @@ pub struct ProjectConfig {
     /// defaults carried over.
     #[serde(default)]
     pub ignored_dirs: Vec<String>,
+    /// `[exclude].dirs` as declared, verbatim (T-RUST-19FP): a declared
+    /// entry explains an excluded file even when git follows the
+    /// folder; a builtin conditional (`build`/`out`/`coverage`) does
+    /// not explain a file git follows. Empty in pure-graph uses, as
+    /// declared.
+    #[serde(default)]
+    pub declared_exclude_dirs: Vec<String>,
     #[serde(default)]
     pub modules: BTreeMap<String, Vec<String>>,
     #[serde(default)]

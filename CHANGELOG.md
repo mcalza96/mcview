@@ -13,6 +13,7 @@ When you upgrade:
   inside the folder that holds `mcview.toml` (`.` or a subfolder).
   Point it there: a root outside that folder is now rejected instead
   of being read and given a `.mcview/` of its own.
+- TypeScript: `.ts`, `.mts` and `.cts` files are now read with the TypeScript grammar instead of TSX, so an angle-bracket assertion (`<Tipo>valor`) no longer swallows the rest of the file as a JSX tag and symbols after it (classes included) are no longer lost; `.tsx`, `.jsx`, `.js`, `.mjs` and `.cjs` read as before, and a `.ts` carrying JSX by mistake still reads with TSX.
 
 ### Added
 
@@ -190,6 +191,11 @@ When you upgrade:
 - A source file that is a symbolic link to a target outside the project
   root is no longer indexed; the warning counts how many were omitted.
   Links whose target stays inside the project are indexed as before.
+- A `build`, `out` or `coverage` folder holding a git-tracked source
+  file (Python, TypeScript/JavaScript, Go or Rust, at any depth) is no
+  longer pruned: tracked files inside are indexed and untracked ones
+  stay out, a folder declared in `[exclude].dirs` still prunes always,
+  and without git the behaviour is unchanged.
 
 ### Fixed
 
@@ -222,6 +228,7 @@ When you upgrade:
   declared — an enum member, a class/interface/type property, a
   parameter, `catch` binding or destructuring key — is not a use of
   a same-named symbol either; the shorthand `{ ok }` still is.
+- TypeScript/JavaScript (since 0.7.0): `X.f()` (also `X?.f()`, `X["f"]` and `X.g.f()`) with `X` imported from a specifier that resolves to no project file no longer counts as a firm use of a same-named top-level symbol in another file; it stays ambiguous, so it does not drag that file into `--impact`, while an own package with no entry found keeps its firm reading and a certainly external specifier still joins nothing.
 - TypeScript and JavaScript (since 0.7.0): `tsconfig.json`/`jsconfig.json`
   are now read as TypeScript reads them: `//` and `/* */` comments,
   trailing commas and a leading BOM no longer discard every `paths`

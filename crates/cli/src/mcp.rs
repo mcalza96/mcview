@@ -243,6 +243,13 @@ fn tree_stamp(root: &Path, excludes: &mut DirExcludes) -> Stamp {
                 }
                 continue;
             }
+            // T-RUST-19FP: el sello sigue la misma regla de archivo que
+            // el índice; si la carpeta pasa a estar seguida (o deja de
+            // estarlo), el sello cambia porque el archivo entra o sale.
+            let rel = mcview_facts::relative_dir(root, &path);
+            if !excludes.allows_file(&rel) {
+                continue;
+            }
             let name = entry.file_name();
             let name = name.to_string_lossy();
             // T-RUST-19FH: `.json` entra —el grafo TS lee tsconfig y
@@ -1690,5 +1697,59 @@ mod tests {
             "editar el tsconfig de arriba debe mover el sello"
         );
         let _ = std::fs::remove_dir_all(&proyecto);
+    }
+
+    /// T-RUST-19FP: el sello sigue la regla de la carpeta rescatada: un
+    /// archivo de `build` entra al pasar a estar seguido y sale al
+    /// dejar de estarlo, sin que su contenido ni su fecha cambien.
+    #[test]
+    fn tree_stamp_cambia_cuando_build_pasa_a_seguida() {
+        fn git_mcp(dir: &Path, args: &[&str]) {
+            let st = std::process::Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .current_dir(dir)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .expect("git");
+            assert!(st.success(), "git {args:?}");
+        }
+        let root = crate::tmp_test::fixture("mcp-stamp-build-19fp");
+        std::fs::create_dir_all(root.join("src/build")).expect("carpetas");
+        std::fs::write(root.join("src/build/a.py"), "x = 1\n").expect("a.py");
+        std::fs::write(root.join("src/build/gen.py"), "y = 2\n").expect("gen.py");
+        git_mcp(&root, &["init", "-q", "."]);
+        git_mcp(&root, &["add", "src/build/a.py"]);
+
+        let mut excludes = DirExcludes::new();
+        excludes.set_root(&root);
+        excludes.builtin("build");
+        let antes = tree_stamp(&root, &mut excludes);
+        assert!(
+            antes.contains_key(&root.join("src/build/a.py")),
+            "seguido entra al sello: {antes:?}"
+        );
+        assert!(
+            !antes.contains_key(&root.join("src/build/gen.py")),
+            "lo no seguido no entra: {antes:?}"
+        );
+
+        git_mcp(&root, &["rm", "-q", "--cached", "src/build/a.py"]);
+        let mut excludes = DirExcludes::new();
+        excludes.set_root(&root);
+        excludes.builtin("build");
+        let despues = tree_stamp(&root, &mut excludes);
+        assert_ne!(antes, despues, "dejar de estar seguida mueve el sello");
+        assert!(!despues.contains_key(&root.join("src/build/a.py")));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

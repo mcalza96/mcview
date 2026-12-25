@@ -54,6 +54,7 @@ pub(crate) fn to_project_config(cfg: &FactsConfig) -> ProjectConfig {
         // unresolved target naming an existing excluded file can say so.
         excluded_patterns: cfg.excluded_patterns.clone(),
         ignored_dirs: cfg.ignored_dirs.iter().cloned().collect(),
+        declared_exclude_dirs: cfg.declared_exclude_dirs.clone(),
         modules: cfg.modules.clone(),
         areas: cfg.areas.clone(),
         surfaces: cfg.surfaces.clone(),
@@ -1428,6 +1429,10 @@ fn build_exists_index(
                 Err(_) => continue,
             };
             if excluded.iter().any(|rx| rx.is_match(&rel)) {
+                continue;
+            }
+            // T-RUST-19FP: la misma regla de archivo que `collect::walk`.
+            if !excludes.allows_file(&rel) {
                 continue;
             }
             // T-SEG-05: la misma regla que `collect::walk`.

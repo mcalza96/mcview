@@ -190,6 +190,11 @@ When you upgrade:
 - A source file that is a symbolic link to a target outside the project
   root is no longer indexed; the warning counts how many were omitted.
   Links whose target stays inside the project are indexed as before.
+- A `build`, `out` or `coverage` folder holding a git-tracked source
+  file (Python, TypeScript/JavaScript, Go or Rust, at any depth) is no
+  longer pruned: tracked files inside are indexed and untracked ones
+  stay out, a folder declared in `[exclude].dirs` still prunes always,
+  and without git the behaviour is unchanged.
 
 ### Fixed
 

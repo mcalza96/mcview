@@ -389,6 +389,13 @@ impl ResolveIndex {
             && !self.dueno.contains_key(&id)
     }
 
+    /// Declaración suelta de un script (ni módulo ni ambiental): solo se
+    /// nombra pelada o a través del objeto global.
+    pub(crate) fn es_suelto_de_script(&self, id: SymId) -> bool {
+        let p = &self.props[id as usize];
+        !p.es_module && !p.ambient && self.es_objetivo_tras_punto(id)
+    }
+
     /// `true` cuando `(arch, name)` es exportado del archivo, con el
     /// fail-open de la cadena de reexports: sin listas de export vale todo
     /// (T-OPT-03: conjunto en vez de recorrer la lista).

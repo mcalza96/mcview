@@ -69,7 +69,7 @@ fn abre_ambito(kind: &str) -> bool {
 }
 
 impl<'a> receptor::Visita<'a> for Pase<'a> {
-    fn entrar(&mut self, n: Node<'a>) {
+    fn entrar(&mut self, n: Node<'a>, _: Option<Node<'a>>) {
         let kind = n.kind();
         if abre_ambito(kind) {
             self.ambitos.abrir();
@@ -100,7 +100,7 @@ impl<'a> receptor::Visita<'a> for Pase<'a> {
 
     /// Una declaración liga al salir: su lado derecho todavía ve la
     /// variable anterior del mismo nombre.
-    fn salir(&mut self, n: Node<'a>) {
+    fn salir(&mut self, n: Node<'a>, padre: Option<Node<'a>>) {
         let kind = n.kind();
         match kind {
             "function_declaration" | "method_declaration" | "type_spec" | "type_alias" => {
@@ -109,7 +109,7 @@ impl<'a> receptor::Visita<'a> for Pase<'a> {
             "type_switch_statement" => {
                 self.alias_switch.pop();
             }
-            "parameter_list" if n.parent().is_some_and(|p| es_declaracion(p.kind())) => {
+            "parameter_list" if padre.is_some_and(|p| es_declaracion(p.kind())) => {
                 self.ligar_parametros(n)
             }
             "var_spec" => self.ligar_var(n),

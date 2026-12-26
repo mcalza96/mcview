@@ -294,6 +294,33 @@ impl ResolveIndex {
         None
     }
 
+    /// De `candidatos`, la función interna que un nombre suelto alcanza en
+    /// `line`: declarada en el cuerpo de una función que contiene al sitio;
+    /// entre varias gana la del cuerpo más cercano.
+    pub(crate) fn interna(&self, rel: &str, line: i64, candidatos: &[SymId]) -> Option<SymId> {
+        let abarca = |f: SymId, l: i64| {
+            let i = f as usize;
+            self.sym_line[i] <= l && l <= self.sym_end[i]
+        };
+        let largo = |f: SymId| self.sym_end[f as usize] - self.sym_line[f as usize];
+        let vecinos = self.by_file.get(rel)?;
+        let contiene = |t: SymId| {
+            let externas = vecinos.iter().copied().filter(|&f| {
+                f != t && abarca(f, self.sym_line[t as usize]) && largo(f) >= largo(t)
+            });
+            // Lo declarado directamente en una clase es un miembro suyo.
+            let f = externas.min_by_key(|&f| largo(f));
+            f.filter(|&f| !self.props[f as usize].es_clase)
+        };
+        candidatos
+            .iter()
+            .copied()
+            .filter(|&t| self.file(t) == rel && !self.top_level(t))
+            .filter_map(|t| contiene(t).filter(|&f| abarca(f, line)).map(|f| (largo(f), t)))
+            .min()
+            .map(|(_, t)| t)
+    }
+
     /// Candidatos del nombre `name` para un sitio de la familia `fam`
     /// (T-RUST-19FR): solo los de esa familia (más los de familia
     /// desconocida). `fam = None` es el pase global histórico, sin

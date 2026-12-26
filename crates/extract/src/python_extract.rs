@@ -1077,6 +1077,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         const_tables: Vec::new(),
         const_uses: Vec::new(),
         py_imports,
+        types: Default::default(),
     }
 }
 
@@ -1110,6 +1111,7 @@ pub fn extract_python(src: &str) -> FileFacts {
     facts
         .ref_sites
         .extend(referencias_globals(root, src, &facts.locales));
+    facts.types = crate::py_receptores::tipos_python(root, src);
     facts
 }
 

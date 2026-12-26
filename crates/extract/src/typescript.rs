@@ -4445,6 +4445,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         const_tables,
         const_uses,
         py_imports: Vec::new(),
+        types: Default::default(),
     })
 }
 
@@ -4600,6 +4601,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         const_tables,
         const_uses,
         py_imports: Vec::new(),
+        types: Default::default(),
     })
 }
 

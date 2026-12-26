@@ -38,6 +38,8 @@ pub mod serialize;
 pub mod py_skeleton;
 pub mod python_extract;
 mod receptor;
+mod py_receptores;
+mod rust_receptores;
 mod ts_receptores;
 pub mod rust_extract;
 pub mod seams;

@@ -22,6 +22,12 @@ pub(crate) const ELEMENTO: &str = "[]";
 pub(crate) const BASE: &str = "<base>";
 /// `DeclField::variant` de un tipo cuyos métodos pone otro: una interfaz.
 pub(crate) const ABIERTO: &str = "<abierto>";
+/// `DeclField::variant` de un trait: se conoce entero, pero llamar a uno de
+/// sus métodos despacha a quien lo implemente.
+pub(crate) const RASGO: &str = "<rasgo>";
+/// El tipo de quien recibe la llamada: lo que devuelve un método `-> Self`
+/// o `return self`, también cuando se hereda.
+pub(crate) const PROPIO: &str = "<propio>";
 /// Final de un nombre que se llama: `crear()` es lo que devuelve `crear`, y
 /// el campo `m()` de una interfaz, lo que devuelve su método `m`.
 pub(crate) const LLAMADA: &str = "()";
@@ -29,6 +35,22 @@ pub(crate) const LLAMADA: &str = "()";
 const TOPE: usize = 8;
 
 pub(crate) type Cadena = Vec<ReceiverStep>;
+
+/// `tipo` con [`PROPIO`] donde nombra a `dueno`, si el retorno se escribió
+/// como «este mismo tipo».
+pub(crate) fn de_si_mismo(tipo: String, dueno: &str, mismo: bool) -> String {
+    let marcas = tipo.len() - tipo.trim_start_matches(ELEMENTO).len();
+    if mismo && &tipo[marcas..] == dueno {
+        format!("{}{PROPIO}", &tipo[..marcas])
+    } else {
+        tipo
+    }
+}
+
+/// ¿Está `palabra` en `texto`, entera?
+pub(crate) fn nombra(texto: &str, palabra: &str) -> bool {
+    texto.split(|c: char| !c.is_alphanumeric() && c != '_').any(|p| p == palabra)
+}
 
 /// Lo que un extractor cuenta de los tipos de un archivo.
 #[derive(Default)]
@@ -39,6 +61,20 @@ pub(crate) struct Tipos {
 }
 
 impl Tipos {
+    /// Quita los sitios sin tipo que no cambian nada. Uno sin tipo solo dice
+    /// algo si no se distingue de otro de su línea que sí lo tiene.
+    pub(crate) fn quitar_mudos(&mut self) {
+        let mut conocidos: HashMap<u32, Vec<String>> = HashMap::new();
+        for d in self.deferred_receivers.iter().filter(|d| !d.steps.is_empty()) {
+            conocidos.entry(d.line).or_default().push(d.method.clone());
+        }
+        self.deferred_receivers.retain(|d| {
+            !d.steps.is_empty()
+                || d.receiver.is_empty()
+                    && conocidos.get(&d.line).is_some_and(|ms| ms.contains(&d.method))
+        });
+    }
+
     /// Un campo de `owner`, o con `variant` su base o que es abierto.
     pub(crate) fn campo(&mut self, owner: &str, variant: &str, field: &str, tipo: String) {
         if owner.is_empty() {
@@ -67,20 +103,23 @@ impl Tipos {
     }
 }
 
-/// Lo que cada lenguaje hace al abrir y al cerrar un nodo.
+/// Lo que cada lenguaje hace al abrir y al cerrar un nodo. El padre viene
+/// dado: `Node::parent` baja cada vez desde la raíz.
 pub(crate) trait Visita<'a> {
-    fn entrar(&mut self, n: Node<'a>);
-    fn salir(&mut self, n: Node<'a>);
+    fn entrar(&mut self, n: Node<'a>, padre: Option<Node<'a>>);
+    fn salir(&mut self, n: Node<'a>, padre: Option<Node<'a>>);
 }
 
 /// Recorre el árbol entero, de arriba abajo y en orden. Una hoja no abre
 /// nada ni es un receptor: se pasa de largo, que son la mayoría de los nodos.
 pub(crate) fn recorrer<'a>(raiz: Node<'a>, v: &mut impl Visita<'a>) {
     let mut cursor = raiz.walk();
+    let mut abiertos: Vec<Node<'a>> = Vec::new();
     loop {
         let n = cursor.node();
         if n.child_count() > 0 {
-            v.entrar(n);
+            v.entrar(n, abiertos.last().copied());
+            abiertos.push(n);
             cursor.goto_first_child();
             continue;
         }
@@ -88,9 +127,19 @@ pub(crate) fn recorrer<'a>(raiz: Node<'a>, v: &mut impl Visita<'a>) {
             if !cursor.goto_parent() {
                 return;
             }
-            v.salir(cursor.node());
+            if let Some(n) = abiertos.pop() {
+                v.salir(n, abiertos.last().copied());
+            }
         }
     }
+}
+
+/// Los hijos con nombre de un nodo, sin los comentarios.
+pub(crate) fn nombrados(n: Node) -> Vec<Node> {
+    crate::children_of(n)
+        .into_iter()
+        .filter(|c| c.is_named() && !matches!(c.kind(), "comment" | "line_comment" | "block_comment"))
+        .collect()
 }
 
 pub(crate) fn linea(n: Node) -> u32 {
@@ -117,6 +166,11 @@ pub(crate) enum Ligadura<'a> {
 }
 
 impl Ambitos {
+    /// Cuántos ámbitos hay abiertos.
+    pub(crate) fn hondura(&self) -> usize {
+        self.pila.len()
+    }
+
     pub(crate) fn abrir(&mut self) {
         self.pila.push(Vec::new());
     }
@@ -126,6 +180,31 @@ impl Ambitos {
             if let Some(ligaduras) = self.vivas.get_mut(&nombre) {
                 ligaduras.pop();
             }
+        }
+    }
+
+    /// Cierra una rama que pudo no ejecutarse: lo que asignó sigue vivo
+    /// afuera, y si choca con lo que había el tipo ya no se sabe. No sale lo
+    /// que la rama solo afirmaba (`estrechos`), y `nada` no choca con nadie.
+    pub(crate) fn cerrar_rama(
+        &mut self,
+        estrechos: &[(String, Option<Cadena>)],
+        nada: &[ReceiverStep],
+    ) {
+        for nombre in self.pila.pop().unwrap_or_default() {
+            let Some((_, dentro)) = self.vivas.get_mut(&nombre).and_then(Vec::pop) else {
+                continue;
+            };
+            if estrechos.iter().any(|(n, c)| *n == nombre && *c == dentro) {
+                continue;
+            }
+            let es_nada = |c: &Option<Cadena>| c.as_deref() == Some(nada);
+            let junto = match self.vivas.get(&nombre).and_then(|l| l.last()) {
+                Some((_, fuera)) if *fuera == dentro || es_nada(&dentro) => fuera.clone(),
+                Some((_, fuera)) if !es_nada(fuera) => None,
+                _ => dentro,
+            };
+            self.ligar(&nombre, junto);
         }
     }
 
@@ -175,6 +254,11 @@ pub(crate) fn raiz(tipo: &str) -> Cadena {
     }]
 }
 
+/// La cadena de `self` en un método de `tipo`.
+pub(crate) fn yo(tipo: &str) -> Cadena {
+    vec![ReceiverStep::Root { name: "self".to_owned(), path: tipo.to_owned() }]
+}
+
 /// La cadena de un nombre del módulo: lo que devuelve si es función, su tipo
 /// si es variable, él mismo si es un tipo.
 pub(crate) fn libre(nombre: &str, modulo: &str) -> Cadena {
@@ -212,6 +296,12 @@ pub(crate) fn campo(cadena: Cadena, nombre: &str) -> Option<Cadena> {
             index: None,
         },
     )
+}
+
+/// El campo que una variable de patrón toma en la posición `i`.
+pub(crate) fn campo_de_patron(cadena: Cadena, nombre: &str, i: usize) -> Option<Cadena> {
+    let index = Some(i as u32);
+    con(cadena, ReceiverStep::Field { field: nombre.to_owned(), index })
 }
 
 pub(crate) fn elemento(cadena: Cadena) -> Option<Cadena> {

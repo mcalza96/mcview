@@ -9,7 +9,7 @@
 use crate::children_of;
 use crate::receptor::{self, linea, Tipos, Ambitos, Cadena, Ligadura, ABIERTO, BASE, ELEMENTO, LLAMADA};
 use mcview_facts::{DeferredReceiver, ReceiverStep};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use tree_sitter::Node;
 
 /// Lo que importa el archivo: nombre local → (nombre en origen, módulo).
@@ -45,6 +45,8 @@ struct Clase {
 #[derive(Default)]
 struct Funcion {
     retornos: Vec<Option<String>>,
+    /// Algún `return` devuelve algo que no es `this`.
+    otro: bool,
 }
 
 struct Pase<'a> {
@@ -79,21 +81,7 @@ pub(crate) fn tipos_ts<'a>(
         out: Tipos::default(),
     };
     receptor::recorrer(raiz, &mut p);
-    let conocidos: BTreeSet<(u32, String)> = p
-        .out
-        .deferred_receivers
-        .iter()
-        .filter(|d| !d.steps.is_empty())
-        .map(|d| (d.line, d.method.clone()))
-        .collect();
-    let con_dato: Vec<bool> = p
-        .out
-        .deferred_receivers
-        .iter()
-        .map(|d| !d.steps.is_empty() || conocidos.contains(&(d.line, d.method.clone())))
-        .collect();
-    let mut con_dato = con_dato.into_iter();
-    p.out.deferred_receivers.retain(|_| con_dato.next().unwrap_or(false));
+    p.out.quitar_mudos();
     p.out
 }
 
@@ -145,7 +133,7 @@ pub(crate) fn clase_de<'a>(n: Node, src: &'a str) -> Option<&'a str> {
 }
 
 impl<'a> receptor::Visita<'a> for Pase<'a> {
-    fn entrar(&mut self, n: Node<'a>) {
+    fn entrar(&mut self, n: Node<'a>, padre: Option<Node<'a>>) {
         match n.kind() {
             "program" | "statement_block" | "switch_case" | "switch_default" => {
                 self.ambitos.abrir();
@@ -174,11 +162,13 @@ impl<'a> receptor::Visita<'a> for Pase<'a> {
             | "function_expression"
             | "generator_function"
             | "arrow_function"
-            | "method_definition" => self.abrir_funcion(n),
+            | "method_definition" => self.abrir_funcion(n, padre),
             "public_field_definition" | "field_definition" => self.anotar_campo(n),
             "return_statement" => {
                 let tipo = n.named_child(0).map(|v| self.retorno_de(v));
+                let yo = n.named_child(0).is_some_and(|v| v.kind() == "this");
                 if let (Some(tipo), Some(f)) = (tipo.flatten(), self.funciones.last_mut()) {
+                    f.otro |= !yo;
                     f.retornos.push(tipo);
                 }
             }
@@ -188,7 +178,7 @@ impl<'a> receptor::Visita<'a> for Pase<'a> {
         }
     }
 
-    fn salir(&mut self, n: Node<'a>) {
+    fn salir(&mut self, n: Node<'a>, _: Option<Node<'a>>) {
         match n.kind() {
             "program" | "statement_block" | "switch_case" | "switch_default" | "for_statement"
             | "for_in_statement" | "catch_clause" => self.ambitos.cerrar(),
@@ -569,17 +559,17 @@ impl<'a> Pase<'a> {
         self.ligar_patron(izq, elemento);
     }
 
-    fn abrir_funcion(&mut self, n: Node<'a>) {
+    fn abrir_funcion(&mut self, n: Node<'a>, padre: Option<Node<'a>>) {
         let nombres = self.params_de_tipo(n);
         self.params_tipo.push(nombres);
         self.funciones.push(Funcion::default());
         // El elemento que un contenedor pasa a `xs.map((x) => …)`.
-        let elemento = self.elemento_recorrido(n);
+        let elemento = self.elemento_recorrido(n, padre);
         self.ambitos.abrir();
         // Solo la flecha y el método de una clase conservan el `this`.
         let propio = n.kind() == "arrow_function"
             || n.kind() == "method_definition"
-                && n.parent().is_some_and(|p| p.kind() == "class_body");
+                && padre.is_some_and(|p| p.kind() == "class_body");
         if !propio {
             self.ambitos.ligar("this", None);
             self.ambitos.ligar("super", None);
@@ -660,11 +650,11 @@ impl<'a> Pase<'a> {
         }
     }
 
-    fn elemento_recorrido(&self, n: Node<'a>) -> Option<Cadena> {
+    fn elemento_recorrido(&self, n: Node<'a>, padre: Option<Node<'a>>) -> Option<Cadena> {
         if !matches!(n.kind(), "arrow_function" | "function_expression") {
             return None;
         }
-        let llamada = n.parent().filter(|p| p.kind() == "arguments")?.parent()?;
+        let llamada = padre.filter(|p| p.kind() == "arguments")?.parent()?;
         let f = llamada.child_by_field_name("function")?;
         if f.kind() != "member_expression"
             || !RECORREN.contains(&self.texto(f.child_by_field_name("property")?))
@@ -833,9 +823,12 @@ impl<'a> Pase<'a> {
         let mut f = self.funciones.pop().unwrap_or_default();
         let cuerpo = n.child_by_field_name("body").filter(|b| b.kind() != "statement_block");
         if let Some(r) = cuerpo.and_then(|c| self.retorno_de(c)) {
+            f.otro |= cuerpo.is_none_or(|c| c.kind() != "this");
             f.retornos.push(r);
         }
-        let tipo = match n.child_by_field_name("return_type") {
+        let escrito = n.child_by_field_name("return_type");
+        let mismo = escrito.map_or(!f.otro, |t| receptor::nombra(self.texto(t), "this"));
+        let tipo = match escrito {
             Some(t) => self.tipo(t),
             None => self.retorno_de_firmas(n).or_else(|| match f.retornos.split_first() {
                 Some((Some(t), resto)) if resto.iter().all(|r| r.as_ref() == Some(t)) => {
@@ -882,7 +875,9 @@ impl<'a> Pase<'a> {
             Some(_) => linea_de_miembro(simbolo),
             None => linea(simbolo),
         };
-        self.out.retorno(line, nombre, owner.unwrap_or_default(), tipo);
+        let owner = owner.unwrap_or_default();
+        let tipo = receptor::de_si_mismo(tipo, owner, mismo);
+        self.out.retorno(line, nombre, owner, tipo);
     }
 
     /// Las firmas sobrecargadas escritas justo antes de `n`, si todas

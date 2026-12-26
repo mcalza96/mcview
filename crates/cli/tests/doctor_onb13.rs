@@ -157,9 +157,9 @@ fn equipo_sano_sale_0_una_linea_por_revision_y_no_escribe() {
     ] {
         assert!(out.contains(esperado), "falta {esperado:?}: {out}");
     }
-    // Una línea por revisión: cuatro revisiones y ninguna línea `problem`.
+    // Una línea por revisión: seis revisiones y ninguna línea `problem`.
     let lineas: Vec<&str> = out.lines().filter(|l| !l.is_empty()).collect();
-    assert_eq!(lineas.len(), 6, "encabezado, cuatro revisiones y cierre: {out:?}");
+    assert_eq!(lineas.len(), 8, "encabezado, seis revisiones y cierre: {out:?}");
     assert!(lineas.iter().all(|l| !l.starts_with("problem")), "{out}");
 
     let (code, out, err) = ejecutar(&raiz, &proyecto, &["doctor", "--json"], &[binfake]);
@@ -168,7 +168,7 @@ fn equipo_sano_sale_0_una_linea_por_revision_y_no_escribe() {
     assert_eq!(v["ok"], true, "{v}");
     assert_eq!(v["problems"], 0, "{v}");
     assert_eq!(v["nothing_written"], true, "{v}");
-    assert_eq!(v["checks"].as_array().unwrap().len(), 4, "{v}");
+    assert_eq!(v["checks"].as_array().unwrap().len(), 6, "{v}");
     for area in ["project", "PATH", "Claude Code", "Claude Code MCP"] {
         let c = revision(&v, area).expect("revisión presente");
         assert_eq!(c["status"], "ok", "{c}");
@@ -519,6 +519,88 @@ fn el_mcp_que_no_se_puede_saber_no_se_da_por_bueno() {
     assert_eq!(estado, "skip", "{detalle}");
 }
 
+/// El bloque de reglas tal cual lo imprime `setup --dry-run --json`: para
+/// escribir un `AGENTS.md`/`CLAUDE.md` ya correcto sin duplicar el texto.
+fn bloque_agents_md(raiz: &Path, proyecto: &Path) -> String {
+    let (code, out, err) = ejecutar(raiz, proyecto, &["setup", "--dry-run", "--json"], &[]);
+    assert_eq!(code, 0, "el plan de setup corre: {err} {out}");
+    json_de(&out)["agents_md"]["block"]
+        .as_str()
+        .expect("el plan trae el bloque de AGENTS.md")
+        .to_owned()
+}
+
+fn reglas_presentes(proyecto: &Path, bloque: &str) {
+    write(proyecto, "AGENTS.md", bloque);
+    write(proyecto, "CLAUDE.md", bloque);
+}
+
+/// Instala los hooks de `agente` en `rel_destino` (relativo a `raiz`) con el
+/// bloque que imprime `mcview hook --setup <agente>`: el mismo texto que
+/// `setup` fusionaría, sin ejecutar el instalador completo.
+fn instalar_hooks(raiz: &Path, proyecto: &Path, agente: &str, rel_destino: &str) {
+    let (code, out, err) = ejecutar(raiz, proyecto, &["hook", "--setup", agente], &[]);
+    assert_eq!(code, 0, "hook --setup {agente}: {err}");
+    let inicio = out.find('{').expect("el bloque trae JSON");
+    let texto = &out[inicio..];
+    let _: serde_json::Value =
+        serde_json::from_str(texto.trim()).expect("el bloque es JSON válido");
+    write(raiz, rel_destino, texto);
+}
+
+/// Lo mismo para el plugin entero de opencode (sin las dos líneas de
+/// encabezado que imprime `hook --setup opencode`).
+fn instalar_plugin_opencode(raiz: &Path, proyecto: &Path) {
+    let (code, out, err) = ejecutar(raiz, proyecto, &["hook", "--setup", "opencode"], &[]);
+    assert_eq!(code, 0, "hook --setup opencode: {err}");
+    let corte = out
+        .match_indices('\n')
+        .nth(1)
+        .expect("el encabezado tiene dos líneas")
+        .0;
+    write(
+        raiz,
+        "home/.config/opencode/plugin/mcview.js",
+        &out[corte + 1..],
+    );
+}
+
+/// Corre doctor en texto y en `--json` contra el mismo equipo, sin tocarlo.
+fn doctor_texto_y_json(
+    raiz: &Path,
+    cwd: &Path,
+    binfake: &Path,
+) -> (i32, String, i32, serde_json::Value) {
+    let (code, out, _err) = ejecutar(raiz, cwd, &["doctor"], &[binfake.to_path_buf()]);
+    let (code_json, out_json, _err) = ejecutar(
+        raiz,
+        cwd,
+        &["doctor", "--json"],
+        &[binfake.to_path_buf()],
+    );
+    (code, out, code_json, json_de(&out_json))
+}
+
+fn lineas_con(out: &str, area: &str) -> Vec<String> {
+    out.lines()
+        .filter(|l| l.contains(area))
+        .map(|l| l.to_owned())
+        .collect()
+}
+
+/// Proyecto git configurado sin agentes montados (cada caso instala lo suyo).
+fn proyecto_configurado(nombre: &str) -> (Dir, PathBuf, PathBuf) {
+    let (guarda, raiz, proyecto) = escenario(nombre);
+    write(&proyecto, "mcview.toml", "[project]\nroot = \".\"\n");
+    write(&proyecto, "pyproject.toml", "[project]\nname = \"x\"\n");
+    (guarda, raiz, proyecto)
+}
+
+fn instalar_skill(raiz: &Path, proyecto: &Path, agente: &str) {
+    let (code, _out, err) = ejecutar(raiz, proyecto, &["skill", "--setup", agente], &[]);
+    assert_eq!(code, 0, "la skill de {agente} se instala: {err}");
+}
+
 /// Doctor no ejecuta a ningún agente: preguntarle a su CLI podría arrancar
 /// los servidores que declara el repo.
 #[cfg(unix)]
@@ -530,4 +612,402 @@ fn doctor_no_ejecuta_al_agente() {
     let (code, out, err) = ejecutar(&raiz, &proyecto, &["doctor"], &[binfake]);
     assert_eq!(code, 0, "{out} {err}");
     assert!(!marca.exists(), "doctor corrió el agente");
+}
+
+/// T-RUST-19FV: sin hooks ni bloque de reglas, ambas líneas son `advice`
+/// con `fix: mcview setup` —no cuentan como problema, no cambian el código
+/// de salida y el cierre cuenta los dos consejos. En texto y en `--json`.
+#[test]
+fn hooks_y_reglas_ausentes_son_consejo_que_no_es_problema() {
+    let (raiz, proyecto, binfake, _guarda) = equipo_sano("hooks-reglas-ausentes");
+    let (code, out, code_json, v) = doctor_texto_y_json(&raiz, &proyecto, &binfake);
+    assert_eq!(code, 0, "el consejo no sale 1: {out}");
+    assert_eq!(code_json, 0, "{v}");
+    assert!(out.contains("advice"), "{out}");
+    assert!(out.contains("Claude Code hooks"), "{out}");
+    assert!(out.contains("fix: mcview setup"), "{out}");
+    assert!(
+        out.contains("doctor: no problems found; 2 advice"),
+        "el cierre cuenta los consejos: {out}"
+    );
+    let de_problema: Vec<&str> = out.lines().filter(|l| l.starts_with("problem")).collect();
+    assert!(de_problema.is_empty(), "{out}");
+
+    assert_eq!(v["ok"], true, "{v}");
+    assert_eq!(v["problems"], 0, "{v}");
+    assert_eq!(v["advice"], 2, "{v}");
+    let hooks = revision(&v, "Claude Code hooks").expect("revisión de hooks");
+    assert_eq!(hooks["status"], "advice", "{hooks}");
+    assert_eq!(hooks["fix"], "mcview setup", "{hooks}");
+    assert!(
+        hooks["detail"].as_str().unwrap().contains("settings.json"),
+        "{hooks}"
+    );
+    let reglas = revision(&v, "agent rules").expect("revisión de reglas");
+    assert_eq!(reglas["status"], "advice", "{reglas}");
+    assert_eq!(reglas["fix"], "mcview setup", "{reglas}");
+    let detalle = reglas["detail"].as_str().unwrap();
+    assert!(detalle.contains("AGENTS.md"), "{reglas}");
+    assert!(detalle.contains("CLAUDE.md"), "{reglas}");
+}
+
+/// Con los hooks instalados y el bloque ya presente, ambas líneas salen
+/// `ok` y sin arreglo, en texto y en `--json`.
+#[test]
+fn hooks_instalados_y_reglas_presentes_salen_ok() {
+    let (raiz, proyecto, binfake, _guarda) = equipo_sano("hooks-reglas-ok");
+    instalar_hooks(&raiz, &proyecto, "claude", "home/.claude/settings.json");
+    let bloque = bloque_agents_md(&raiz, &proyecto);
+    reglas_presentes(&proyecto, &bloque);
+
+    let (code, out, code_json, v) = doctor_texto_y_json(&raiz, &proyecto, &binfake);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(code_json, 0, "{v}");
+    assert_eq!(v["problems"], 0, "{v}");
+    assert_eq!(v["advice"], 0, "{v}");
+    assert!(out.contains("hooks installed at"), "{out}");
+    assert!(out.contains("mcview block already present in"), "{out}");
+    assert!(!out.lines().any(|l| l.starts_with("advice")), "{out}");
+
+    for area in ["Claude Code hooks", "agent rules"] {
+        let c = revision(&v, area).expect("revisión presente");
+        assert_eq!(c["status"], "ok", "{c}");
+        assert!(c["fix"].is_null(), "{c}");
+    }
+    let reglas = revision(&v, "agent rules").unwrap();
+    let detalle = reglas["detail"].as_str().unwrap();
+    assert!(detalle.contains("AGENTS.md"), "{reglas}");
+    assert!(detalle.contains("CLAUDE.md"), "{reglas}");
+}
+
+/// Un plugin distinto del de mcview también es `advice` (lo distinto cuenta
+/// como el faltante), y el nuestro instalado sale `ok`.
+#[test]
+fn hooks_distintos_son_consejo_y_los_propios_ok() {
+    let (_guarda, raiz, proyecto) = proyecto_configurado("hooks-distinto");
+    instalar_skill(&raiz, &proyecto, "opencode");
+    let binfake = raiz.join("bin");
+    agente_falso(&binfake, "opencode");
+    agente_falso(&binfake, "mcview");
+    write(
+        &raiz,
+        "home/.config/opencode/opencode.json",
+        "{\"mcp\":{\"servers\":{\"mcview\":{\"type\":\"local\",\"command\":[\"mcview\",\"--mcp\"],\"codemode\":false}}}}",
+    );
+    let bloque = bloque_agents_md(&raiz, &proyecto);
+    reglas_presentes(&proyecto, &bloque);
+    write(
+        &raiz,
+        "home/.config/opencode/plugin/mcview.js",
+        "// otro plugin\n",
+    );
+
+    let (code, out, code_json, v) = doctor_texto_y_json(&raiz, &proyecto, &binfake);
+    assert_eq!(code, 0, "lo distinto es consejo, no problema: {out}");
+    assert_eq!(code_json, 0, "{v}");
+    assert_eq!(v["problems"], 0, "{v}");
+    assert_eq!(v["advice"], 1, "{v}");
+    let hooks = revision(&v, "opencode hooks").expect("revisión de hooks");
+    assert_eq!(hooks["status"], "advice", "{hooks}");
+    assert_eq!(hooks["fix"], "mcview setup", "{hooks}");
+    assert!(
+        hooks["detail"].as_str().unwrap().contains("different plugin"),
+        "{hooks}"
+    );
+    assert!(out.contains("opencode hooks"), "{out}");
+
+    instalar_plugin_opencode(&raiz, &proyecto);
+    let (code, out, code_json, v) = doctor_texto_y_json(&raiz, &proyecto, &binfake);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(code_json, 0, "{v}");
+    let hooks = revision(&v, "opencode hooks").expect("revisión de hooks");
+    assert_eq!(hooks["status"], "ok", "{hooks}");
+    assert!(hooks["fix"].is_null(), "{hooks}");
+}
+
+/// Un archivo de hooks que no se puede leer es `problem` (sale 1), no
+/// `advice`: `setup` no lo toca, hay que arreglarlo a mano.
+#[test]
+fn hooks_que_no_se_pueden_leer_son_problema() {
+    let (raiz, proyecto, binfake, _guarda) = equipo_sano("hooks-ilegible");
+    write(&raiz, "home/.claude/settings.json", "{roto");
+    let bloque = bloque_agents_md(&raiz, &proyecto);
+    reglas_presentes(&proyecto, &bloque);
+
+    let (code, out, code_json, v) = doctor_texto_y_json(&raiz, &proyecto, &binfake);
+    assert_eq!(code, 1, "lo ilegible sí es problema: {out}");
+    assert_eq!(code_json, 1, "{v}");
+    assert_eq!(v["problems"], 1, "{v}");
+    assert_eq!(v["advice"], 0, "{v}");
+    let de_problema: Vec<&str> = out.lines().filter(|l| l.starts_with("problem")).collect();
+    assert_eq!(de_problema.len(), 1, "{out}");
+    assert!(de_problema[0].contains("Claude Code hooks"), "{out}");
+
+    let hooks = revision(&v, "Claude Code hooks").expect("revisión de hooks");
+    assert_eq!(hooks["status"], "problem", "{hooks}");
+    assert!(
+        hooks["detail"].as_str().unwrap().contains("cannot read"),
+        "{hooks}"
+    );
+    assert!(
+        hooks["detail"].as_str().unwrap().contains("settings.json"),
+        "{hooks}"
+    );
+    assert!(
+        hooks["fix"].as_str().unwrap().contains("by hand"),
+        "{hooks}"
+    );
+}
+
+/// Un `AGENTS.md` que no se puede leer (bytes que no son texto) es
+/// `problem` en `agent rules`, aunque el `CLAUDE.md` esté correcto.
+#[test]
+fn reglas_que_no_se_pueden_leer_son_problema() {
+    let (raiz, proyecto, binfake, _guarda) = equipo_sano("reglas-ilegible");
+    instalar_hooks(&raiz, &proyecto, "claude", "home/.claude/settings.json");
+    let bloque = bloque_agents_md(&raiz, &proyecto);
+    write(&proyecto, "CLAUDE.md", &bloque);
+    fs::write(proyecto.join("AGENTS.md"), [0xff_u8, 0xfe, 0xfd]).unwrap();
+
+    let (code, out, code_json, v) = doctor_texto_y_json(&raiz, &proyecto, &binfake);
+    assert_eq!(code, 1, "lo ilegible sí es problema: {out}");
+    assert_eq!(code_json, 1, "{v}");
+    assert_eq!(v["problems"], 1, "{v}");
+    assert_eq!(v["advice"], 0, "{v}");
+    let lineas = lineas_con(&out, "agent rules");
+    assert_eq!(lineas.len(), 1, "{out}");
+    assert!(lineas[0].starts_with("problem"), "{out}");
+
+    let reglas = revision(&v, "agent rules").expect("revisión de reglas");
+    assert_eq!(reglas["status"], "problem", "{reglas}");
+    let detalle = reglas["detail"].as_str().unwrap();
+    assert!(detalle.contains("AGENTS.md"), "{reglas}");
+    assert!(detalle.contains("could not be read"), "{reglas}");
+    assert!(
+        reglas["fix"].as_str().unwrap().contains("by hand"),
+        "{reglas}"
+    );
+}
+
+/// Bloque desactualizado en un archivo y sin bloque en el otro: un solo
+/// `advice` de `agent rules` que nombra a los dos.
+#[test]
+fn reglas_desactualizadas_o_sin_bloque_son_consejo() {
+    let (raiz, proyecto, binfake, _guarda) = equipo_sano("reglas-distinguidas");
+    instalar_hooks(&raiz, &proyecto, "claude", "home/.claude/settings.json");
+    write(
+        &proyecto,
+        "AGENTS.md",
+        "<!-- mcview:start -->\ntexto viejo\n<!-- mcview:end -->\n",
+    );
+    write(&proyecto, "CLAUDE.md", "# Claude\n");
+
+    let (code, out, code_json, v) = doctor_texto_y_json(&raiz, &proyecto, &binfake);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(code_json, 0, "{v}");
+    assert_eq!(v["problems"], 0, "{v}");
+    assert_eq!(v["advice"], 1, "{v}");
+    assert!(out.contains("doctor: no problems found; 1 advice"), "{out}");
+
+    let reglas = revision(&v, "agent rules").expect("revisión de reglas");
+    assert_eq!(reglas["status"], "advice", "{reglas}");
+    assert_eq!(reglas["fix"], "mcview setup", "{reglas}");
+    let detalle = reglas["detail"].as_str().unwrap();
+    assert!(detalle.contains("outdated"), "{reglas}");
+    assert!(detalle.contains("no mcview block"), "{reglas}");
+}
+
+/// Codex instalado: la línea sale `ok` y recuerda que los hooks se aprueban
+/// con `/hooks`, que doctor no puede saber si ya se hizo. Sin Claude Code,
+/// `CLAUDE.md` no aparece en `agent rules`.
+#[test]
+fn codex_instalado_recuerda_aprobar_con_hooks() {
+    let (_guarda, raiz, proyecto) = proyecto_configurado("codex-hooks");
+    instalar_skill(&raiz, &proyecto, "codex");
+    let binfake = raiz.join("bin");
+    agente_falso(&binfake, "codex");
+    agente_falso(&binfake, "mcview");
+    write(
+        &raiz,
+        "home/.codex/config.toml",
+        "[mcp_servers.mcview]\ncommand = \"mcview\"\nargs = [\"--mcp\"]\n",
+    );
+    instalar_hooks(&raiz, &proyecto, "codex", "home/.codex/hooks.json");
+    let bloque = bloque_agents_md(&raiz, &proyecto);
+    write(&proyecto, "AGENTS.md", &bloque);
+
+    let (code, out, code_json, v) = doctor_texto_y_json(&raiz, &proyecto, &binfake);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(code_json, 0, "{v}");
+    assert_eq!(v["problems"], 0, "{v}");
+    assert_eq!(v["advice"], 0, "{v}");
+
+    let hooks = revision(&v, "Codex hooks").expect("revisión de hooks de Codex");
+    assert_eq!(hooks["status"], "ok", "{hooks}");
+    assert!(hooks["fix"].is_null(), "{hooks}");
+    let detalle = hooks["detail"].as_str().unwrap();
+    assert!(detalle.contains("/hooks"), "{hooks}");
+    assert!(detalle.contains("cannot tell"), "{hooks}");
+    let lineas = lineas_con(&out, "Codex hooks");
+    assert_eq!(lineas.len(), 1, "{out}");
+    assert!(lineas[0].contains("/hooks"), "{out}");
+
+    let reglas = revision(&v, "agent rules").expect("revisión de reglas");
+    assert_eq!(reglas["status"], "ok", "{reglas}");
+    assert!(
+        !reglas["detail"].as_str().unwrap().contains("CLAUDE.md"),
+        "sin Claude Code no hay CLAUDE.md: {reglas}"
+    );
+}
+
+/// Con los hooks de Claude Code instalados, los de Grok valen sin su archivo
+/// propio; sin los de Claude, Grok vuelve a pedir los suyos (`advice`).
+#[test]
+fn grok_vale_con_los_hooks_de_claude_code() {
+    let (_guarda, raiz, proyecto) = proyecto_configurado("grok-cubre");
+    instalar_skill(&raiz, &proyecto, "claude");
+    instalar_skill(&raiz, &proyecto, "grok");
+    let binfake = raiz.join("bin");
+    agente_falso(&binfake, "claude");
+    agente_falso(&binfake, "grok");
+    agente_falso(&binfake, "mcview");
+    write(&raiz, "home/.claude.json", &mcp_json("mcview"));
+    instalar_hooks(&raiz, &proyecto, "claude", "home/.claude/settings.json");
+    let bloque = bloque_agents_md(&raiz, &proyecto);
+    reglas_presentes(&proyecto, &bloque);
+
+    let (code, out, code_json, v) = doctor_texto_y_json(&raiz, &proyecto, &binfake);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(code_json, 0, "{v}");
+    assert_eq!(v["problems"], 0, "{v}");
+    assert_eq!(v["advice"], 0, "{v}");
+    let grok = revision(&v, "Grok hooks").expect("revisión de hooks de Grok");
+    assert_eq!(grok["status"], "ok", "{grok}");
+    assert!(grok["fix"].is_null(), "{grok}");
+    assert!(
+        grok["detail"].as_str().unwrap().contains("Claude Code hooks"),
+        "{grok}"
+    );
+    let claude = revision(&v, "Claude Code hooks").expect("revisión de Claude");
+    assert_eq!(claude["status"], "ok", "{claude}");
+
+    fs::remove_file(raiz.join("home/.claude/settings.json")).unwrap();
+    let (code, out, code_json, v) = doctor_texto_y_json(&raiz, &proyecto, &binfake);
+    assert_eq!(code, 0, "siguen siendo consejos: {out}");
+    assert_eq!(code_json, 0, "{v}");
+    assert_eq!(v["problems"], 0, "{v}");
+    assert_eq!(v["advice"], 2, "{v}");
+    let grok = revision(&v, "Grok hooks").expect("revisión de Grok sin Claude");
+    assert_eq!(grok["status"], "advice", "{grok}");
+    assert_eq!(grok["fix"], "mcview setup", "{grok}");
+    let claude = revision(&v, "Claude Code hooks").expect("revisión de Claude");
+    assert_eq!(claude["status"], "advice", "{claude}");
+}
+
+/// Fuera de un proyecto, `agent rules` se salta (`skip`): no es consejo ni
+/// problema, y el resto de la máquina se revisa igual.
+#[test]
+fn fuera_de_proyecto_agent_rules_se_salta() {
+    let raiz = fixture("doctor-onb13-fuera-reglas");
+    fs::create_dir_all(raiz.join("home")).unwrap();
+    let cwd = raiz.join("suelto");
+    fs::create_dir_all(&cwd).unwrap();
+    let binfake = raiz.join("bin");
+    agente_falso(&binfake, "mcview");
+
+    let (code, out, code_json, v) = doctor_texto_y_json(&raiz, &cwd, &binfake);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(code_json, 0, "{v}");
+    assert_eq!(v["problems"], 0, "{v}");
+    assert_eq!(v["advice"], 0, "{v}");
+    let lineas = lineas_con(&out, "agent rules");
+    assert_eq!(lineas.len(), 1, "{out}");
+    assert!(lineas[0].starts_with("skip"), "{out}");
+
+    let reglas = revision(&v, "agent rules").expect("revisión de reglas");
+    assert_eq!(reglas["status"], "skip", "{reglas}");
+    assert!(
+        reglas["detail"].as_str().unwrap().contains("not in a project"),
+        "{reglas}"
+    );
+    assert!(reglas["fix"].is_null(), "{reglas}");
+}
+
+/// Trampa: con las revisiones nuevas, doctor sigue solo leyendo —ni crea
+/// `.mcview`, ni escribe archivos, ni ejecuta al agente— en texto y `--json`.
+#[test]
+fn doctor_solo_lee_aunque_revisa_hooks_y_reglas() {
+    let (raiz, proyecto, binfake, _guarda) = equipo_sano("solo-lee-hooks");
+    instalar_hooks(&raiz, &proyecto, "claude", "home/.claude/settings.json");
+    let marca = raiz.join("ejecutado");
+    if cfg!(unix) {
+        write(
+            &binfake,
+            "claude",
+            &format!("#!/bin/sh\n: > '{}'\n", marca.display()),
+        );
+    }
+    let home = raiz.join("home");
+    let antes_proy = lista_archivos(&proyecto);
+    let antes_home = lista_archivos(&home);
+
+    let (code, out, code_json, v) = doctor_texto_y_json(&raiz, &proyecto, &binfake);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(code_json, 0, "{v}");
+    assert!(revision(&v, "Claude Code hooks").is_some(), "{v}");
+    assert!(revision(&v, "agent rules").is_some(), "{v}");
+    assert_eq!(lista_archivos(&proyecto), antes_proy);
+    assert_eq!(lista_archivos(&home), antes_home);
+    assert!(!proyecto.join(".mcview").exists(), "sin índice creado");
+    if cfg!(unix) {
+        assert!(!marca.exists(), "doctor corrió el agente");
+    }
+}
+
+/// Un `CLAUDE.md` que ya importa `AGENTS.md` no pide bloque propio: Claude
+/// Code ya lee ese archivo.
+#[test]
+fn claude_que_importa_agents_no_pide_bloque_propio() {
+    let (raiz, proyecto, binfake, _guarda) = equipo_sano("claude-importa");
+    instalar_hooks(&raiz, &proyecto, "claude", "home/.claude/settings.json");
+    let bloque = bloque_agents_md(&raiz, &proyecto);
+    write(&proyecto, "AGENTS.md", &bloque);
+    write(&proyecto, "CLAUDE.md", "# Claude\n\n@AGENTS.md\n");
+
+    let (code, out, code_json, v) = doctor_texto_y_json(&raiz, &proyecto, &binfake);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(code_json, 0, "{v}");
+    assert_eq!(v["advice"], 0, "{v}");
+    let reglas = revision(&v, "agent rules").expect("revisión de reglas");
+    assert_eq!(reglas["status"], "ok", "{reglas}");
+    assert!(
+        reglas["detail"].as_str().unwrap().contains("imports AGENTS.md"),
+        "{reglas}"
+    );
+}
+
+/// Un `CLAUDE.md` enlazado al `AGENTS.md` del proyecto tampoco pide bloque
+/// propio (en Windows sin permiso para enlaces, el caso se salta y lo dice).
+#[test]
+fn claude_enlazado_a_agents_no_pide_bloque_propio() {
+    let (raiz, proyecto, binfake, _guarda) = equipo_sano("claude-enlace");
+    instalar_hooks(&raiz, &proyecto, "claude", "home/.claude/settings.json");
+    let bloque = bloque_agents_md(&raiz, &proyecto);
+    let agents = proyecto.join("AGENTS.md");
+    write(&proyecto, "AGENTS.md", &bloque);
+    if let Err(e) = enlace(&agents, &proyecto.join("CLAUDE.md")) {
+        eprintln!("skipped: cannot create a symbolic link on this system ({e})");
+        return;
+    }
+
+    let (code, out, code_json, v) = doctor_texto_y_json(&raiz, &proyecto, &binfake);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(code_json, 0, "{v}");
+    assert_eq!(v["advice"], 0, "{v}");
+    let reglas = revision(&v, "agent rules").expect("revisión de reglas");
+    assert_eq!(reglas["status"], "ok", "{reglas}");
+    assert!(
+        reglas["detail"].as_str().unwrap().contains("link to AGENTS.md"),
+        "{reglas}"
+    );
 }

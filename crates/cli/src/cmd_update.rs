@@ -31,7 +31,7 @@ use std::process::Command;
 const REPO: &str = "mcalza96/mcview";
 const BASE_DEFECTO: &str = "https://github.com/mcalza96/mcview/releases/download";
 const SOPORTADOS: &str =
-    "aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu x86_64-pc-windows-msvc";
+    "aarch64-apple-darwin aarch64-unknown-linux-musl x86_64-apple-darwin x86_64-unknown-linux-gnu x86_64-unknown-linux-musl x86_64-pc-windows-msvc";
 
 const AYUDA: &str = "usage: mcview update [--check] [--json]\n\
      updates mcview itself to the latest release (the only command that uses the network);\n\
@@ -202,14 +202,34 @@ fn ultima_version(base: &str, tmp: &Path) -> Result<String, String> {
     ))
 }
 
-fn objetivo() -> Result<String, String> {
-    if let Ok(t) = std::env::var("MCVIEW_TARGET") {
-        if !t.trim().is_empty() {
-            return Ok(t.trim().to_owned());
-        }
-    }
-    match (std::env::consts::OS, std::env::consts::ARCH) {
+/// ¿El sistema bajo `raiz` usa musl como libc? Mismo criterio que
+/// `linux_musl()` en `scripts/install.sh`: `libc.musl-*` es el nombre
+/// propio de Alpine; otro sistema musl solo tiene el cargador
+/// `ld-musl-*`, que también puede estar en uno con glibc (paquete `musl`
+/// de Debian), así que ahí decide el cargador de glibc.
+fn es_musl(raiz: &Path) -> bool {
+    let hay = |prefijo: &str| {
+        ["lib", "usr/lib"].iter().any(|dir| {
+            std::fs::read_dir(raiz.join(dir)).is_ok_and(|entradas| {
+                entradas
+                    .flatten()
+                    .any(|e| e.file_name().to_string_lossy().starts_with(prefijo))
+            })
+        })
+    };
+    hay("libc.musl-") || (!raiz.join("lib64/ld-linux-x86-64.so.2").exists() && hay("ld-musl-"))
+}
+
+/// El target publicado para este equipo. Misma tabla que
+/// `detect_target()` en `scripts/install.sh` (un test falla si se
+/// separan): musl midió más de 10 % más lento que glibc (T-ONB-15),
+/// así que en x86_64 con glibc se conserva el binario gnu y el musl
+/// queda para los sistemas musl y para ARM64 (sin gnu publicado).
+fn objetivo_para(os: &str, arch: &str, musl: bool) -> Result<String, String> {
+    match (os, arch) {
+        ("linux", "x86_64") if musl => Ok("x86_64-unknown-linux-musl".to_owned()),
         ("linux", "x86_64") => Ok("x86_64-unknown-linux-gnu".to_owned()),
+        ("linux", "aarch64" | "arm64") => Ok("aarch64-unknown-linux-musl".to_owned()),
         ("macos", "aarch64") => Ok("aarch64-apple-darwin".to_owned()),
         ("macos", "x86_64") => Ok("x86_64-apple-darwin".to_owned()),
         ("windows", "x86_64") => Ok("x86_64-pc-windows-msvc".to_owned()),
@@ -217,6 +237,19 @@ fn objetivo() -> Result<String, String> {
             "no published binary for this system ({os}/{arch}). Published targets: {SOPORTADOS}"
         )),
     }
+}
+
+fn objetivo() -> Result<String, String> {
+    if let Ok(t) = std::env::var("MCVIEW_TARGET") {
+        if !t.trim().is_empty() {
+            return Ok(t.trim().to_owned());
+        }
+    }
+    objetivo_para(
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        es_musl(Path::new("/")),
+    )
 }
 
 struct Procedencia {
@@ -903,6 +936,62 @@ mod tests {
     }
 
     #[test]
+    fn objetivo_linux_segun_arquitectura_y_libc() {
+        // La misma tabla que detect_target() en scripts/install.sh:
+        // glibc x86_64 conserva gnu; musl x86_64 y todo ARM64 van a musl.
+        assert_eq!(
+            objetivo_para("linux", "x86_64", true).unwrap(),
+            "x86_64-unknown-linux-musl"
+        );
+        assert_eq!(
+            objetivo_para("linux", "x86_64", false).unwrap(),
+            "x86_64-unknown-linux-gnu"
+        );
+        assert_eq!(
+            objetivo_para("linux", "aarch64", false).unwrap(),
+            "aarch64-unknown-linux-musl"
+        );
+        assert_eq!(
+            objetivo_para("linux", "arm64", true).unwrap(),
+            "aarch64-unknown-linux-musl"
+        );
+        assert_eq!(
+            objetivo_para("macos", "aarch64", false).unwrap(),
+            "aarch64-apple-darwin"
+        );
+        assert_eq!(
+            objetivo_para("windows", "x86_64", false).unwrap(),
+            "x86_64-pc-windows-msvc"
+        );
+        let err = objetivo_para("linux", "riscv64", false).unwrap_err();
+        assert!(err.contains("x86_64-unknown-linux-musl"), "{err}");
+        assert!(err.contains("aarch64-unknown-linux-musl"), "{err}");
+    }
+
+    #[test]
+    fn es_musl_distingue_los_sistemas() {
+        // (archivos presentes, ¿musl?): los mismos casos que el 6c de
+        // scripts/tests/install_test.sh.
+        let glibc = "lib64/ld-linux-x86-64.so.2";
+        for (nombre, archivos, musl) in [
+            ("alpine", vec!["lib/ld-musl-x86_64.so.1", "lib/libc.musl-x86_64.so.1"], true),
+            ("alpine-gcompat", vec!["lib/libc.musl-x86_64.so.1", glibc], true),
+            ("void-musl", vec!["usr/lib/ld-musl-x86_64.so.1"], true),
+            ("debian", vec![glibc], false),
+            ("debian-con-musl", vec!["lib/ld-musl-x86_64.so.1", glibc], false),
+            ("vacio", vec![], false),
+        ] {
+            let raiz = crate::tmp_test::fixture(nombre);
+            for a in archivos {
+                let p = raiz.join(a);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, "").unwrap();
+            }
+            assert_eq!(es_musl(&raiz), musl, "{nombre}");
+        }
+    }
+
+    #[test]
     fn sha256_publicado() {
         let bueno = "a".repeat(64);
         assert_eq!(sha256_texto(&format!("{bueno}  mcview.tar.gz\n")).as_deref(), Some(bueno.as_str()));
@@ -913,8 +1002,7 @@ mod tests {
 
     #[test]
     fn procedencia_exige_prefijo_del_instalador() {
-        let base = std::env::temp_dir().join(format!("mcview-update-prov-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = crate::tmp_test::fixture("update-prov");
         let bin = base.join("bin");
         let estado = base.join("share").join("mcview-rust");
         std::fs::create_dir_all(&estado).unwrap();

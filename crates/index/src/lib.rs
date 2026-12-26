@@ -42,6 +42,8 @@ pub mod derived;
 mod seams;
 #[cfg(test)]
 mod test_env;
+#[cfg(test)]
+mod tmp_test;
 pub mod timings;
 
 use collect::Collected;
@@ -210,6 +212,12 @@ pub struct Index {
     /// so [`Index::facts`] can deserialize exactly what it is asked for.
     pending: Option<PendingFacts>,
     file_hashes: BTreeMap<String, String>,
+    /// Content hashes of the tree's `package.json` files (T-RUST-19FA),
+    /// plus —T-RUST-19FH, TypeScript only— every `.json` of the tree and
+    /// the `.json` above the root up to the toml folder (`../` keys):
+    /// mixed into [`Index::facts_hash`] because the TS graph reads them;
+    /// an edit there must not serve a stale derived graph.
+    manifests: BTreeMap<String, String>,
     disk: DiskCache,
     derived: Option<Derived>,
     /// (facts hash at read time, observations) — runtime files are
@@ -220,6 +228,10 @@ pub struct Index {
     /// `@generated`/`DO NOT EDIT`/`Code generated` o `linguist-generated`
     /// en `.gitattributes`. Se calcula una vez sobre las claves de hechos.
     generated: Option<BTreeSet<String>>,
+    /// T-RUST-19FS (punto 3): JavaScript files the walk left unread for
+    /// exceeding 256 KB, counted at walk time (also on the fast path,
+    /// which always walks first).
+    js_omitted: usize,
 }
 
 /// The config's exclude patterns, compiled (shared by [`Index::open`] and
@@ -322,6 +334,24 @@ impl Index {
         Index::build(cfg, fingerprint, true, true, None)
     }
 
+    /// Open from an already-loaded config that came from `config_path`
+    /// (T-RUST-19FD): the toml's folder becomes the project root the
+    /// views compare against, so a target outside `project.root` can
+    /// be explained even when the index is built without reopening
+    /// the file (the MCP server).
+    pub fn from_config_at(mut cfg: Config, config_path: &Path) -> Result<Index, String> {
+        // T-RUST-19FH: la carpeta del toml es el techo de la búsqueda
+        // de configuración TS, también cuando la config ya venía cargada.
+        cfg.config_dir = Some(
+            mcview_facts::absolute(config_path)
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default(),
+        );
+        let fingerprint = collect::sha256_hex(format!("{:?}", cfg).as_bytes());
+        Index::build(cfg, fingerprint, true, true, Some(config_path))
+    }
+
     fn build(
         cfg: Config,
         config_fingerprint: String,
@@ -362,6 +392,11 @@ impl Index {
         } else {
             AttrSource::read(&cfg.root)
         };
+        // T-RUST-19FH: hashes of the `.json` above the measured root
+        // (up to the toml folder). Cheap (one listing per ancestor) and
+        // recomputed here so an edit there breaks the fast path below
+        // instead of serving a stale derived graph.
+        let arriba = collect::hashes_arriba(&cfg);
         if !cache_disabled() {
             if let Some(meta) = collect::read_fast_meta(&cfg.root) {
                 let file_hashes: BTreeMap<String, String> = meta
@@ -369,11 +404,19 @@ impl Index {
                     .iter()
                     .map(|(rel, f)| (rel.clone(), f.facts_hash.clone()))
                     .collect();
+                let arriba_coherente = arriba.iter().all(|(k, h)| meta.manifests.get(k) == Some(h))
+                    && meta
+                        .manifests
+                        .iter()
+                        .filter(|(k, _)| k.starts_with("../"))
+                        .all(|(k, h)| arriba.get(k) == Some(h));
                 let coherent = meta.code == fast_code_stamp()
                     && meta.config == config_fingerprint
                     && walk.stamp.as_deref() == Some(meta.tree.as_str())
-                    && meta.facts_hash == Index::facts_hash_of(&config_fingerprint, &file_hashes)
-                    && meta.attrs == attrs;
+                    && meta.facts_hash
+                        == Index::facts_hash_of(&config_fingerprint, &file_hashes, &meta.manifests)
+                    && meta.attrs == attrs
+                    && arriba_coherente;
                 if coherent {
                     let pack = disk.snapshot();
                     // Every facts value must still be there: the pack is the
@@ -395,10 +438,12 @@ impl Index {
                                     .collect(),
                             }),
                             file_hashes,
+                            manifests: meta.manifests.clone(),
                             disk,
                             derived: None,
                             runtime: None,
                             generated: meta.generated,
+                            js_omitted: walk.js_omitted,
                         });
                     }
                 }
@@ -423,6 +468,21 @@ impl Index {
             }
             fs.insert(rel, c.facts);
         }
+        // T-RUST-19FA: content hashes of the tree's `package.json`
+        // files, mixed into the facts hash below: the TS graph reads
+        // them, so an edit must move the derived key instead of serving
+        // a stale graph. (The tree stamp above already covers them for
+        // the fast path.)
+        let mut manifests: BTreeMap<String, String> = BTreeMap::new();
+        for rel in &walk.manifests {
+            if let Ok(bytes) = std::fs::read(cfg.root.join(rel)) {
+                manifests.insert(rel.clone(), collect::sha256_hex(&bytes));
+            }
+        }
+        // T-RUST-19FH: los `.json` sobre la raíz (hasta el toml) mezclan
+        // igual: editar el tsconfig/package.json de arriba mueve la
+        // clave derivada, como editar el de dentro.
+        manifests.extend(arriba.iter().map(|(k, h)| (k.clone(), h.clone())));
         // Leave the snapshot for the next process (never when the cache is
         // off: the oracle must not read or write it, and an incomplete walk
         // has no stamp to trust).
@@ -434,10 +494,11 @@ impl Index {
                         code: fast_code_stamp(),
                         config: config_fingerprint.clone(),
                         tree: tree.clone(),
-                        facts_hash: Index::facts_hash_of(&config_fingerprint, &hs),
+                        facts_hash: Index::facts_hash_of(&config_fingerprint, &hs, &manifests),
                         attrs,
                         files: meta_files,
                         generated: None,
+                        manifests: manifests.clone(),
                     },
                 );
             }
@@ -450,10 +511,12 @@ impl Index {
             facts: OnceLock::from(fs),
             pending: None,
             file_hashes: hs,
+            manifests,
             disk,
             derived: None,
             runtime: None,
             generated: None,
+            js_omitted: walk.js_omitted,
         })
     }
 
@@ -722,15 +785,18 @@ impl Index {
     /// derivations (graph, PageRank, duplicates over the same config)
     /// are equal — that is what both cache layers key on.
     pub fn facts_hash(&self) -> String {
-        Self::facts_hash_of(&self.config_fingerprint, &self.file_hashes)
+        Self::facts_hash_of(&self.config_fingerprint, &self.file_hashes, &self.manifests)
     }
 
     /// [`facts_hash`](Self::facts_hash) over explicit inputs: the
     /// fast-path snapshot stores it and checks it against its own file
-    /// hashes before serving them.
+    /// hashes before serving them. `manifests` (package.json content
+    /// hashes, T-RUST-19FA) mixes after the file hashes; empty mixes
+    /// nothing, so pre-19FA snapshots hash as before.
     fn facts_hash_of(
         config_fingerprint: &str,
         file_hashes: &BTreeMap<String, String>,
+        manifests: &BTreeMap<String, String>,
     ) -> String {
         use sha2::{Digest, Sha256};
         let mut h = Sha256::new();
@@ -744,6 +810,12 @@ impl Index {
             h.update(rel.as_bytes());
             h.update(b"\0");
             h.update(fh.as_bytes());
+            h.update(b"\n");
+        }
+        for (rel, mh) in manifests {
+            h.update(rel.as_bytes());
+            h.update(b"\0");
+            h.update(mh.as_bytes());
             h.update(b"\n");
         }
         h.finalize().iter().map(|b| format!("{b:02x}")).collect()
@@ -1139,6 +1211,82 @@ impl Index {
         Ok(brief)
     }
 
+    /// Impact chain for one symbol target (T-RUST-19EZ, since 0.7.0):
+    /// every file that reaches it directly or indirectly. One entry
+    /// per resolved symbol; a file or module target is an error from
+    /// the view, naming the symbol form to ask with.
+    pub fn impact(
+        &mut self,
+        target: &str,
+    ) -> Result<Vec<mcview_views::orient::SymbolImpact>, mcview_views::orient::OrientError> {
+        self.ensure_derived();
+        let d = self.derived.as_ref().expect("derived ensured");
+        let test_scope = self.test_scope();
+        let is_test = |file: &str, line, name: &str| test_scope.is_test(file, line, name);
+        // T-RUST-19FC (since 0.7.0): proof lines for the product
+        // rows, read from disk under the indexed root. Each file is
+        // read once per answer however many rows it carries; a file
+        // that vanished or shrank since indexing yields no text
+        // (never a panic, never a misaligned line).
+        let root = self.cfg.root.clone();
+        let cache: RefCell<BTreeMap<String, Option<Vec<String>>>> =
+            RefCell::new(BTreeMap::new());
+        let line_text = |file: &str, line: u32| -> String {
+            let mut cache = cache.borrow_mut();
+            let lines = cache.entry(file.to_owned()).or_insert_with(|| {
+                std::fs::read_to_string(root.join(file))
+                    .ok()
+                    .map(|t| t.lines().map(str::to_owned).collect())
+            });
+            match line.checked_sub(1).and_then(|n| {
+                lines.as_ref().and_then(|v| v.get(n as usize))
+            }) {
+                Some(l) => l.clone(),
+                None => String::new(),
+            }
+        };
+        mcview_views::orient::impact_with_lines(
+            &d.views,
+            &self.pcfg,
+            &d.views.levels,
+            &is_test,
+            &line_text,
+            target,
+        )
+    }
+
+    /// The measured scope of an impact answer (T-RUST-19FB, since
+    /// 0.7.0): the indexed root, files indexed per language (from
+    /// the already-collected relpaths, never a new disk walk), and
+    /// whether a test area is declared (`[areas] test`, non-empty).
+    /// Without the declaration the note says tests may appear as
+    /// product.
+    pub fn impact_scope(&self) -> mcview_views::orient::ImpactScope {
+        let mut files_by_language: BTreeMap<String, usize> = BTreeMap::new();
+        for rel in self.file_hashes.keys() {
+            if let Some(entry) = mcview_extract::entry_for_path(rel) {
+                *files_by_language.entry(entry.id.to_owned()).or_default() += 1;
+            }
+        }
+        let tests_declared = self
+            .cfg
+            .areas
+            .get("test")
+            .is_some_and(|v| !v.is_empty())
+            || self.pcfg.areas.get("test").is_some_and(|v| !v.is_empty());
+        mcview_views::orient::ImpactScope {
+            root: self.cfg.root.to_string_lossy().replace('\\', "/"),
+            files_by_language,
+            js_omitted: self.js_omitted,
+            tests_declared,
+            note: if tests_declared {
+                String::new()
+            } else {
+                "no test area declared: tests may appear as product".to_owned()
+            },
+        }
+    }
+
     /// The seams whose literal is exactly `target`, or one of the targets of
     /// the surface it names. Exactly: a misspelled symbol that happens to be
     /// a piece of some route must stay unresolved.
@@ -1307,8 +1455,13 @@ impl Index {
                     let from = mcview_extract::cache::cache_dir(&cur.root)
                         .join(mcview_extract::cache::PACK_NAME);
                     let to_dir = mcview_extract::cache::cache_dir(&base.root);
-                    if from.is_file() && std::fs::create_dir_all(&to_dir).is_ok() {
-                        let _ = std::fs::copy(&from, to_dir.join(mcview_extract::cache::PACK_NAME));
+                    let dest = to_dir.join(mcview_extract::cache::PACK_NAME);
+                    if from.is_file()
+                        && mcview_facts::state_path_ok(&from)
+                        && mcview_facts::create_state_dir(&to_dir).is_ok()
+                        && mcview_facts::state_path_ok(&dest)
+                    {
+                        let _ = std::fs::copy(&from, &dest);
                     }
                 }
             }
@@ -1336,8 +1489,10 @@ impl Index {
         // instead of checking the whole tree out again.
         let memo = base_snapshot_memo(repo, r, toml_path);
         if let Some(p) = &memo {
-            if let Some(snap) = std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
-                return Ok(snap);
+            if mcview_facts::state_path_ok(p) {
+                if let Some(snap) = std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+                    return Ok(snap);
+                }
             }
         }
         let result = Self::with_ref_index(repo, Some(r), toml_path, |idx| idx.snapshot());
@@ -1701,10 +1856,16 @@ fn save_base_snapshot(path: &Path, snap: &mcview_views::diff::Snapshot) {
     if mcview_facts::create_state_dir(dir).is_err() {
         return;
     }
+    if !mcview_facts::state_path_ok(path) {
+        return;
+    }
     let Ok(bytes) = serde_json::to_vec(snap) else {
         return;
     };
     let tmp = dir.join(format!(".tmp-{}", std::process::id()));
+    if !mcview_facts::state_path_ok(&tmp) {
+        return;
+    }
     if std::fs::write(&tmp, bytes).is_err() || std::fs::rename(&tmp, path).is_err() {
         let _ = std::fs::remove_file(&tmp);
         return;
@@ -1713,6 +1874,7 @@ fn save_base_snapshot(path: &Path, snap: &mcview_views::diff::Snapshot) {
         .into_iter()
         .flatten()
         .flatten()
+        .filter(|e| !e.file_type().is_ok_and(|t| t.is_symlink()))
         .filter(|e| e.path().extension().is_some_and(|x| x == "snap"))
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
@@ -1749,15 +1911,8 @@ mod tests {
         assert!(body.contains("INDEX_CODE_HASH"), "facts_hash must mix the code hash");
     }
 
-    fn temp_root(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "mcview-index-test-{}-{tag}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
+    fn temp_root(tag: &str) -> crate::tmp_test::Dir {
+        let dir = crate::tmp_test::fixture(tag);
         std::fs::create_dir_all(dir.join("src")).expect("temp root");
         dir
     }

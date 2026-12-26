@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value};
 
 /// Top-level keys in stored order. The pack and the per-file hash are these
 /// bytes, so the order is part of the contract, not a preference.
-const KEYS: [&str; 26] = [
+const KEYS: [&str; 28] = [
     "alias",
     "ambient",
     "blocks",
@@ -32,6 +32,8 @@ const KEYS: [&str; 26] = [
     "pattern_receivers",
     "deferred_receivers",
     "fn_returns",
+    "const_tables",
+    "const_uses",
 ];
 
 /// One file's facts in the contract's JSON shape: what `FileFacts` derives,

@@ -4,10 +4,12 @@
 
 use mcview_index::Index;
 
+mod common;
+use common::fixture;
+
 #[test]
 fn orient_reads_the_same_homonyms_from_the_cache_as_from_all_facts() {
-    let dir = std::env::temp_dir().join(format!("mcview-topt17-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = fixture("topt17");
     std::fs::create_dir_all(dir.join("src")).unwrap();
     let toml = dir.join("mcview.toml");
     std::fs::write(&toml, "[project]\nname = \"r\"\nlanguage = \"rust\"\n").unwrap();

@@ -904,7 +904,9 @@ impl<'a> Translator<'a> {
         let mut children: Vec<PyNode> = vec![];
         let mut wildcard = false;
         for c in self.all_children(node) {
-            if c.kind() == "*" {
+            // T-RUST-19FJ: en la gramática el `*` es un nodo
+            // `wildcard_import`, no el token pelado.
+            if c.kind() == "*" || c.kind() == "wildcard_import" {
                 wildcard = true;
             }
         }

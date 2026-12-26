@@ -769,19 +769,15 @@ pub(crate) fn valor_json(v: &Value) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn temporal(nombre: &str) -> PathBuf {
-        let p = std::env::temp_dir().join(format!(
-            "mcview-skill-{}-{nombre}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).unwrap();
+    fn temporal(nombre: &str) -> crate::tmp_test::Dir {
+        let p = crate::tmp_test::fixture(nombre);
         p
     }
 
     #[test]
     fn instalar_y_refrescar_notoquen_una_copia_tocada_a_mano() {
-        let dest = temporal("copia").join("mcview");
+        let raiz_temporal = temporal("copia");
+        let dest = raiz_temporal.join("mcview");
         assert!(matches!(
             instalar(&dest, false).unwrap(),
             Resultado::Instalada

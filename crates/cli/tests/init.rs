@@ -7,15 +7,9 @@
 mod common;
 use common::*;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 
-fn fixture(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-init-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 fn toml(dir: &Path) -> String {
     fs::read_to_string(dir.join("mcview.toml")).unwrap()
@@ -768,6 +762,143 @@ fn next_app_dir_is_a_product_root_and_page_is_not_dead() {
     let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
     assert_eq!(code, 0, "status sale 0: {out}");
     assert!(!out.contains("page.tsx"), "page.tsx vivo: {out}");
+}
+
+#[test]
+fn react_email_emails_dir_is_product_and_template_not_dead() {
+    // T-RUST-19EQ (A): un paquete con `react-email` en dependencias carga
+    // por convención todo su `emails/`; esa carpeta va a `dirs` y a
+    // `product_dirs` como las demás convenciones, y la plantilla (su
+    // tipo de props y su componente) no sale DEAD.
+    let dir = fixture("emaileqdefecto");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"m\", \"private\": true, \"workspaces\": [\"packages/*\"]}\n",
+    );
+    write(
+        &dir,
+        "packages/correo/package.json",
+        "{\"name\": \"correo19eq\", \"dependencies\": {\"react-email\": \"2.0.0\"}}\n",
+    );
+    write(
+        &dir,
+        "packages/correo/emails/bienvenida.tsx",
+        "type BienvenidaProps = { nombre: string };\nexport default function Bienvenida({ nombre }: BienvenidaProps) { return nombre; }\n",
+    );
+    write(
+        &dir,
+        "packages/x/package.json",
+        "{\"name\": \"x\", \"exports\": {\".\": \"./src/index.ts\"}}",
+    );
+    write(&dir, "packages/x/src/index.ts", "export const x = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    let dirs = line_starting(&text, "dirs = ");
+    assert!(
+        dirs.contains("packages/correo/emails/"),
+        "dirs lleva emails/ del paquete react-email: {dirs}"
+    );
+    let prod = line_starting(&text, "product_dirs = ");
+    assert!(
+        prod.contains("packages/correo/emails/"),
+        "product lleva emails/: {prod}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(!out.contains("bienvenida.tsx"), "la plantilla vive: {out}");
+    assert!(!out.contains("Bienvenida"), "props y componente viven: {out}");
+}
+
+#[test]
+fn react_email_dir_flag_dir_is_product_and_not_dead() {
+    // T-RUST-19EQ (A): con `--dir` en `email dev`/`email export` manda esa
+    // carpeta, declarada como la convención por defecto cuando no hay flag.
+    let dir = fixture("emaileqdir");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"m\", \"private\": true, \"workspaces\": [\"packages/*\"]}\n",
+    );
+    write(
+        &dir,
+        "packages/correo/package.json",
+        "{\"name\": \"correo19eq\", \"dependencies\": {\"react-email\": \"2.0.0\"}, \"scripts\": {\"email\": \"email dev --dir plantillas\", \"email:export\": \"email export --dir=plantillas\"}}\n",
+    );
+    write(
+        &dir,
+        "packages/correo/plantillas/despedida.tsx",
+        "export default function Despedida() { return 1; }\n",
+    );
+    write(
+        &dir,
+        "packages/x/package.json",
+        "{\"name\": \"x\", \"exports\": {\".\": \"./src/index.ts\"}}",
+    );
+    write(&dir, "packages/x/src/index.ts", "export const x = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    let prod = line_starting(&text, "product_dirs = ");
+    assert!(
+        prod.contains("packages/correo/plantillas/"),
+        "product lleva la carpeta de --dir: {prod}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(
+        !out.contains("despedida.tsx"),
+        "la plantilla de --dir vive: {out}"
+    );
+}
+
+#[test]
+fn emails_dir_without_react_email_dep_stays_dead() {
+    // T-RUST-19EQ (A), contrario: sin `react-email` en dependencias, una
+    // carpeta `emails/` es un módulo común y su plantilla sigue DEAD.
+    let dir = fixture("emaileqsin");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"m\", \"private\": true, \"workspaces\": [\"packages/*\"]}\n",
+    );
+    write(
+        &dir,
+        "packages/correo/package.json",
+        "{\"name\": \"correo19eq\", \"dependencies\": {\"otro19eq\": \"2.0.0\"}}\n",
+    );
+    write(
+        &dir,
+        "packages/correo/emails/bienvenida.tsx",
+        "export default function Bienvenida() { return 1; }\n",
+    );
+    write(
+        &dir,
+        "packages/x/package.json",
+        "{\"name\": \"x\", \"exports\": {\".\": \"./src/index.ts\"}}",
+    );
+    write(&dir, "packages/x/src/index.ts", "export const x = 1;\n");
+
+    let (code, out, _err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out}");
+    let text = toml(&dir);
+    let dirs = line_starting(&text, "dirs = ");
+    assert!(
+        !dirs.contains("packages/correo/emails/"),
+        "sin la dependencia emails/ no se declara: {dirs}"
+    );
+
+    let (code, out, _err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out}");
+    assert!(
+        out.contains("bienvenida.tsx"),
+        "la plantilla sin convención sigue DEAD: {out}"
+    );
 }
 
 #[test]
@@ -3100,4 +3231,236 @@ fn init_go_carpetas_que_no_son_producto_ni_cambian_la_biblioteca() {
     let text = toml(&dir);
     let prod = line_starting(&text, "product_dirs = ");
     assert!(prod.contains("\"cmd/bench/main.go\"") && prod.contains("\"main.go\""), "{text}");
+}
+
+// ------------------------------------------------------------- T-RUST-19FD
+
+/// El ejemplo del ticket, de punta a punta: `app/` tiene 3 de 4
+/// archivos contables y `core/fx.py` afuera obliga a `root = "."`; la
+/// nota dice los conteos y el ejemplo; después `--impact` lista los
+/// tres de `app/` y nada de lo vivo sale DEAD por el cambio de
+/// prefijo.
+#[test]
+fn init_con_codigo_fuera_de_app_no_estrecha_py_y_el_impacto_llega() {
+    let dir = fixture("fuera-app-19fd");
+    write(&dir, "pyproject.toml", "[project]\nname = \"why\"\n");
+    write(&dir, "core/fx.py", "def tasa(x):\n    return x * 2\n");
+    for n in ["a", "b", "c"] {
+        write(
+            &dir,
+            &format!("app/{n}.py"),
+            &format!(
+                "from core.fx import tasa\n\n@register\ndef handler_{n}():\n    return tasa(1)\n"
+            ),
+        );
+    }
+
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out} {err}");
+    let nota = "`app/` holds 3 of 4 source files; 1 would be left outside the root (e.g. `core/fx.py`), so the root stays `.`";
+    assert!(out.contains(nota), "el resumen dice la nota: {out}");
+    let text = toml(&dir);
+    assert!(text.contains("root = \".\""), "con código afuera la raíz es `.`: {text}");
+    assert!(!text.contains("root = \"app\""), "app/ no estrecha: {text}");
+    assert!(text.contains(nota), "la nota va al toml: {text}");
+
+    let (code, out, err) = run(&dir, &["--orient", "core/fx.py::tasa", "--impact"]);
+    assert_eq!(code, 0, "impacto resuelve: {out} {err}");
+    for n in ["a", "b", "c"] {
+        assert!(out.contains(&format!("app/{n}.py")), "impacto lista app/{n}.py: {out}");
+    }
+
+    let (code, out, err) = run(&dir, &["--status", "DEAD_CANDIDATE"]);
+    assert_eq!(code, 0, "status sale 0: {out} {err}");
+    assert!(!out.contains("tasa"), "tasa vive con root `.`: {out}");
+    for n in ["a", "b", "c"] {
+        assert!(
+            !out.contains(&format!("handler_{n}")),
+            "handler_{n} vive con root `.`: {out}"
+        );
+    }
+}
+
+/// El mismo punto en TypeScript: `src/` con código contable en
+/// `core/` no estrecha y la nota lo dice.
+#[test]
+fn init_con_codigo_fuera_de_src_no_estrecha_ts() {
+    let dir = fixture("fuera-src-ts-19fd");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"x\", \"exports\": {\".\": \"./src/index.ts\"}}",
+    );
+    write(
+        &dir,
+        "core/fx.ts",
+        "export function tasa(x: number) { return x * 2; }\n",
+    );
+    for n in ["a", "b", "c"] {
+        write(
+            &dir,
+            &format!("src/{n}.ts"),
+            &format!(
+                "import {{ tasa }} from \"../core/fx.js\";\nexport function handler_{n}() {{ return tasa(1); }}\n"
+            ),
+        );
+    }
+    write(&dir, "src/index.ts", "export { handler_a } from \"./a.js\";\n");
+
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out} {err}");
+    assert!(
+        out.contains("1 would be left outside the root (e.g. `core/fx.ts`)"),
+        "la nota nombra el de afuera: {out}"
+    );
+    let text = toml(&dir);
+    assert!(text.contains("root = \".\""), "con código afuera la raíz es `.`: {text}");
+    assert!(!text.contains("root = \"src\""), "src/ no estrecha: {text}");
+}
+
+/// Rust y Go no cambian: sus archivos no pasaban por la regla de
+/// `src/app/lib/source` y siguen con `root = "."` aunque haya un
+/// `.rs` suelto fuera de `src/`.
+#[test]
+fn init_rust_y_go_no_estrechan_con_la_regla_nueva() {
+    let dir = fixture("rs-raiz-19fd");
+    write(
+        &dir,
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write(&dir, "src/lib.rs", "pub fn vive() {}\n");
+    write(&dir, "src/main.rs", "fn main() { demo::vive(); }\n");
+    write(&dir, "extra.rs", "pub fn suelta() {}\n");
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out} {err}");
+    let text = toml(&dir);
+    assert!(text.contains("root = \".\""), "rust sigue en `.`: {text}");
+    assert!(!text.contains("would be left outside"), "sin nota de estrechamiento: {text}");
+
+    let dir = fixture("go-raiz-19fd");
+    write(&dir, "go.mod", "module example.com/m\n\ngo 1.23\n");
+    write(&dir, "main.go", "package main\n\nfunc main() {}\n");
+    write(&dir, "pkg/api.go", "package pkg\n\nfunc Api() {}\n");
+    write(&dir, "pkg/otra.go", "package pkg\n\nfunc Otra() {}\n");
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out} {err}");
+    let text = toml(&dir);
+    assert!(text.contains("root = \".\""), "go sigue en `.`: {text}");
+    assert!(!text.contains("would be left outside"), "sin nota de estrechamiento: {text}");
+}
+
+/// Trampa 1: un `src/` normal, con tests, ejemplos y scripts afuera,
+/// sigue siendo la raíz: eso ya se trata aparte y no cuenta.
+#[test]
+fn init_src_normal_con_auxiliares_afuera_sigue_siendo_raiz() {
+    let dir = fixture("src-normal-19fd");
+    write(&dir, "pyproject.toml", "[project]\nname = \"x\"\n");
+    for n in ["a", "b", "c"] {
+        write(&dir, &format!("src/{n}.py"), "X = 1\n");
+    }
+    write(&dir, "tests/test_x.py", "def test_x():\n    pass\n");
+    write(&dir, "examples/e.py", "print(1)\n");
+    write(&dir, "scripts/tool.py", "print(2)\n");
+    write(&dir, "docs/nota.md", "# nota\n");
+
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out} {err}");
+    let text = toml(&dir);
+    assert!(text.contains("root = \"src\""), "src normal sigue raíz: {text}");
+    assert!(!text.contains("would be left outside"), "sin nota de afuera: {text}");
+}
+
+/// Trampa 2a: la configuración suelta en la raíz (`setup.py`,
+/// `conftest.py`, `next.config.ts`) no obliga a ampliar.
+#[test]
+fn init_config_suelta_en_la_raiz_no_obliga_a_ampliar() {
+    let dir = fixture("cfg-raiz-py-19fd");
+    write(&dir, "pyproject.toml", "[project]\nname = \"x\"\n");
+    for n in ["a", "b", "c"] {
+        write(&dir, &format!("src/{n}.py"), "X = 1\n");
+    }
+    write(&dir, "setup.py", "from setuptools import setup\nsetup()\n");
+    write(&dir, "conftest.py", "def util():\n    return 1\n");
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out} {err}");
+    let text = toml(&dir);
+    assert!(text.contains("root = \"src\""), "setup/conftest no amplían: {text}");
+
+    let dir = fixture("cfg-raiz-ts-19fd");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"x\", \"exports\": {\".\": \"./src/index.ts\"}}",
+    );
+    for n in ["a", "b", "c"] {
+        write(&dir, &format!("src/{n}.ts"), "export const x = 1;\n");
+    }
+    write(
+        &dir,
+        "next.config.ts",
+        "export default { reactStrictMode: true };\n",
+    );
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out} {err}");
+    let text = toml(&dir);
+    assert!(text.contains("root = \"src\""), "next.config no amplía: {text}");
+}
+
+/// Trampa 2b: un `main.py` suelto que importa de `app/` sí es código
+/// y obliga a ampliar, con el ejemplo en la nota.
+#[test]
+fn init_main_suelto_que_importa_de_app_obliga_a_ampliar() {
+    let dir = fixture("main-suelto-19fd");
+    write(&dir, "pyproject.toml", "[project]\nname = \"x\"\n");
+    for n in ["a", "b", "c"] {
+        write(&dir, &format!("app/{n}.py"), "def corre():\n    return 1\n");
+    }
+    write(
+        &dir,
+        "main.py",
+        "from app.a import corre\n\ndef main():\n    corre()\n",
+    );
+
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out} {err}");
+    assert!(
+        out.contains("1 would be left outside the root (e.g. `main.py`)"),
+        "la nota nombra main.py: {out}"
+    );
+    let text = toml(&dir);
+    assert!(text.contains("root = \".\""), "main.py suelto amplía: {text}");
+}
+
+/// Trampa: lo generado tampoco cuenta —ni por ruta (`routeTree.gen.ts`)
+/// ni por cabecera (`@generated`)— y el código externo con
+/// manifiesto propio tampoco.
+#[test]
+fn init_generado_y_externo_afuera_no_obligan_a_ampliar() {
+    let dir = fixture("gen-raiz-19fd");
+    write(
+        &dir,
+        "package.json",
+        "{\"name\": \"x\", \"exports\": {\".\": \"./src/index.ts\"}}",
+    );
+    for n in ["a", "b", "c"] {
+        write(&dir, &format!("src/{n}.ts"), "export const x = 1;\n");
+    }
+    write(&dir, "routeTree.gen.ts", "export const gen = 1;\n");
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out} {err}");
+    let text = toml(&dir);
+    assert!(text.contains("root = \"src\""), "gen por ruta no amplía: {text}");
+
+    let dir = fixture("ext-raiz-19fd");
+    write(&dir, "pyproject.toml", "[project]\nname = \"x\"\n");
+    for n in ["a", "b", "c"] {
+        write(&dir, &format!("src/{n}.py"), "X = 1\n");
+    }
+    write(&dir, "vendor/lib/pyproject.toml", "[project]\nname = \"vend\"\n");
+    write(&dir, "vendor/lib/mod.py", "Y = 2\n");
+    let (code, out, err) = run(&dir, &["--init"]);
+    assert_eq!(code, 0, "init sale 0: {out} {err}");
+    let text = toml(&dir);
+    assert!(text.contains("root = \"src\""), "externo vendorizado no amplía: {text}");
 }

@@ -82,6 +82,117 @@ them. Figures (2026-12-15, main after T-RUST-19AH):
 - Honest reading: `DEAD_CANDIDATE` precision is still low. That is why it is a hypothesis to
   read, never a deletion order, as the caveats section already says.
 
+### How many affected files are right
+
+`--orient <file>::<symbol> --impact`, 0.7.2 against 0.7.3. In each project, up to 60
+functions and methods with 3 or more affected files, drawn with a fixed seed, compared with what the
+language's own tool says (`go/types`, `tsc`, pyright, rust-analyzer). Tests are left out. Each cell is
+**precision / coverage**: of the files listed, how many are right; of the right ones, how many are
+listed. Only the confirmed list counts.
+
+| Language | Project | 0.7.2 | 0.7.3 |
+|---|---|---|---|
+| Go | apache/answer | .466 / .421 | .597 / .729 |
+| Go | TwiN/gatus | .809 / .820 | .910 / .935 |
+| Go | fish2018/pansou | 1.000 / .782 | 1.000 / .992 |
+| Go | Jguer/yay | .948 / .802 | .974 / .998 |
+| Go | gogf/gf | .582 / .513 | .949 / .964 |
+| Go | jpillora/chisel | .930 / .887 | .990 / .995 |
+| TypeScript | jackyzha0/quartz | 1.000 / .673 | 1.000 / .734 |
+| TypeScript | C4illin/ConvertX | 1.000 / .876 | 1.000 / .876 |
+| TypeScript | GLips/Figma-Context-MCP | .921 / .932 | .926 / 1.000 |
+| TypeScript | Vendicated/Vencord (*) | .998 / .688 | .998 / .847 |
+| TypeScript | graphql/graphiql | .837 / .845 | .869 / .884 |
+| TypeScript | darkroomengineering/lenis | 1.000 / .191 | 1.000 / .896 |
+| Python | cactus-compute/cactus (*) | .904 / .696 | .947 / .981 |
+| Python | Gallopsled/pwntools (*) | .813 / .373 | .833 / .601 |
+| Python | vibrantlabsai/ragas (*) | .800 / .222 | .880 / .553 |
+| Python | aio-libs/aiohttp | .969 / .166 | .991 / .580 |
+| Python | FareedKhan-dev/train-llm-from-scratch | .988 / .797 | .987 / .774 |
+| Python | laramies/theHarvester | .895 / .150 | .979 / .313 |
+| Rust | universal-android-debloater-next-generation | .936 / .569 | .977 / .749 |
+| Rust | run-llama/liteparse | .927 / .491 | .942 / .557 |
+| Rust | cloudflare/quiche | .429 / .233 | .643 / .360 |
+| Rust | huggingface/tokenizers | .576 / .540 | .863 / .724 |
+| Rust | Automattic/harper | .036 / .401 | .877 / .173 |
+| Rust | serde-rs/serde | .795 / .916 | .958 / .521 |
+
+- **The projects were drawn at random before measuring**, in three rounds of eight. The first round
+  exposed a fault in pwntools and the second one in Vencord and in ragas; they were fixed, so the
+  four projects marked (*) helped to write the code and are not proof. The third round found one
+  more, and nothing was changed after it.
+- **That fault is still there.** In train-llm-from-scratch, 4 functions lose 9 correct files each. The
+  variable is declared with a type of a library, and the code checks with `isinstance`, inside a
+  conditional expression, that it is one of the project's own.
+- **Rust now has two lists.** Files reached only through a type go apart, as possible. That is why
+  the confirmed coverage of harper and serde goes down. Both lists together never lose a correct
+  file there (harper .679, serde .989), but they are much less precise (.056 and .542).
+- Coverage is far from complete in several projects. Dynamic calls, macros and what a library calls
+  back are not seen. A missing file is not proof that nothing depends on the function.
+
+### Tokens to find what a change affects
+
+Measured on 2026-12-24 and 2026-12-25 with an opencode agent running Hy4 flash, on one private
+TypeScript application. The question: for five functions, list every file under `app/` that reaches
+them, directly or through other functions. The answer key came from the TypeScript compiler, not
+from mcview. Each run started from scratch in its own container without internet access; no
+finished run was discarded.
+
+| median of 8 runs | without mcview | mcview before 0.7.0 | mcview 0.7.0 |
+|---|---|---|---|
+| tokens read, cache included | 5.86 M | 2.07 M | 2.18 M |
+| tokens read, not cached | 318 k | 149 k | 233 k |
+| tokens written, reasoning included | 31 k | 16 k | 17 k |
+| actions | 82.5 | 38.5 | 47 |
+| F1 against the key | 0.998 | 1.000 | 1.000 |
+
+- 0.7.0 against no mcview: 63% fewer tokens read (exact permutation test, p = 0.0009). The
+  uncached part alone is 27% lower, which could be chance (p = 0.14).
+- 0.7.0 against the build before it: no demonstrated difference (p = 0.69). The changes in between
+  made more projects resolve; they did not save more tokens here.
+- The runs without mcview were not repeated for 0.7.0, and the 0.7.0 runs all started at once, so
+  the times are not comparable and are left out.
+- In 7 of the 8 runs with 0.7.0 the agent still wrote its own analysis to check an answer that was
+  already right. Most of the remaining tokens go there.
+- Earlier runs on ordinary coding tickets showed no demonstrated advantage.
+
+How complete `--impact` is on other repositories is in the
+[0.7.0 notes](../CHANGELOG.md#070---2026-12-25).
+
+### Tokens to follow what a function calls
+
+Measured on 2026-12-25 with an opencode agent running Hy4 flash, on
+[Dokploy](https://github.com/Dokploy/dokploy) at `e4e60cf`. The question: for five functions drawn
+at random, list the functions each one calls directly and every file with code that can run when it
+is called. The answer key came from the TypeScript compiler, not from mcview. Each run had its own
+container without internet access and a 25-minute limit. The rule to call it a saving was written
+before the runs: median at least 20% lower, p below 0.05, and a score no more than 0.05 worse.
+
+| median of 8 runs | without mcview | mcview 0.7.2 |
+|---|---|---|
+| tokens read, cache included | 3.77 M | 1.66 M |
+| tokens read, not cached | 272 k | 163 k |
+| tokens written, reasoning included | 32.5 k | 17.4 k |
+| actions | 79.5 | 58.5 |
+| F1 against the key (average) | 0.942 | 0.999 |
+
+- 56% fewer tokens read (exact permutation test, p = 0.005; 95% interval from 25% to 76% fewer).
+  The uncached part alone is 40% lower, which could be chance (p = 0.10).
+- Three of the 8 runs without mcview listed 35 to 435 files that do not belong. The lowest score
+  with mcview was 0.995.
+- In these five functions the answer mcview gives is exactly the key. Dokploy was the second choice: the
+  first repository was set aside before any run because mcview was not accurate enough there.
+- One function defined inside another, which the key did not list and several runs did, counts neither
+  way on both sides. Without that adjustment the scores are 0.939 and 0.995.
+- The machine ran short of memory during the first batch, so the rest ran fewer at a time. No run was
+  lost or repeated, but the times are not comparable and are left out. A 3-run pilot with mcview
+  only is not counted.
+- The runs used the code released as 0.7.2, before its version number changed.
+- **An earlier measurement did not show a saving.** The same question on another public TypeScript
+  repository, with a build from before most of the 0.7.2 changes, read 22% fewer tokens (10.7 M
+  against 8.4 M, 8 runs per side, p = 0.70) with the same score. We do not know how much of the
+  difference comes from the changes and how much from the repository.
+
 ### Regression corpus
 
 `cargo run -p xtask -- regresion` runs 20 checks over the 6 repositories of the versioned corpus

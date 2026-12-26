@@ -3,6 +3,7 @@
 //! and the top of its main checkout. One definition, so both callers see
 //! the same repository the same way.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -57,6 +58,31 @@ pub fn worktree_tops(dir: &Path) -> Option<(PathBuf, PathBuf)> {
     (main_top != top).then_some((top, main_top))
 }
 
+/// Los archivos seguidos por git (en el índice) bajo `root`, relativos a
+/// `root` y con `/` en todo sistema, como los escribe `git ls-files`
+/// desde esa carpeta. Una sola consulta a git; sin repositorio o si git
+/// falla, el conjunto vacío (quien llama decide igual que sin git).
+/// T-RUST-19FP: es la única lectura del índice que alimenta la regla de
+/// `build`/`out`/`coverage` en [`crate::exclude`].
+pub fn tracked_files(root: &Path) -> BTreeSet<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["ls-files", "-z", "--cached"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output();
+    let Ok(out) = out else { return BTreeSet::new() };
+    if !out.status.success() {
+        return BTreeSet::new();
+    }
+    out.stdout
+        .split(|b| *b == 0)
+        .filter(|s| !s.is_empty())
+        .map(|s| String::from_utf8_lossy(s).replace('\\', "/"))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,9 +108,7 @@ mod tests {
 
     #[test]
     fn a_linked_worktree_names_its_top_and_the_main_checkout() {
-        let base =
-            std::env::temp_dir().join(format!("mcview-facts-worktree-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = crate::tmp_test::fixture("facts-worktree");
         let main = base.join("main");
         std::fs::create_dir_all(&main).expect("main");
         std::fs::write(main.join("a.txt"), "a\n").expect("a.txt");

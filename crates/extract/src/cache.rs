@@ -117,7 +117,8 @@ fn hex(bytes: &[u8]) -> String {
 const PACK_MAGIC: &[u8; 8] = b"MCVPACK1";
 
 /// Magic + version of one stored facts value (T-OPT-08; bumped by
-/// T-OPT-16): `MCF3`, then the canonical hash (32 bytes), a chunk count and
+/// T-OPT-16; `MCF4` by T-RUST-19EY, whose per-file cost tables an
+/// `MCF3` value cannot carry): `MCF4`, then the canonical hash (32 bytes), a chunk count and
 /// one deflated chunk per top-level field. A reader asks for the fields it
 /// needs and inflates only those: the saved facts are dominated by one
 /// field (`ref_sites` is ~86 % of a real repo), so decoding everything to
@@ -126,7 +127,7 @@ const PACK_MAGIC: &[u8; 8] = b"MCVPACK1";
 /// whose hash was computed over a deflated copy of the text — is never
 /// served as if it were `MCF3`: it is a miss and gets re-extracted, exactly
 /// like an `MCF1` value.
-const FACTS_MAGIC: &[u8; 4] = b"MCF3";
+const FACTS_MAGIC: &[u8; 4] = b"MCF4";
 
 /// Domain-separating prefix of the canonical hash ([`facts_hash`]): the
 /// hash of a file's facts is sha256(prefix + compact JSON text), computed
@@ -514,6 +515,9 @@ fn decode_frame(bytes: &[u8]) -> Option<BTreeMap<String, Value>> {
 /// mtime+len means the bytes we read are still the bytes on disk — and a
 /// match lets `flush` skip the re-read + re-parse of the whole pack.
 fn stat_sig(path: &Path) -> Option<(u128, u64)> {
+    if !mcview_facts::state_path_ok(path) {
+        return None;
+    }
     let m = std::fs::metadata(path).ok()?;
     let ns = m
         .modified()
@@ -664,7 +668,11 @@ impl DiskCache {
     /// with no pack of its own. Read-only: the worktree never writes,
     /// locks or deletes anything there.
     fn seed_pack(&self) -> Option<&Path> {
-        if !self.use_seed || cache_disabled() || self.pack_path().is_file() {
+        if !self.use_seed
+            || cache_disabled()
+            || !mcview_facts::state_path_ok(&self.pack_path())
+            || self.pack_path().is_file()
+        {
             return None;
         }
         self.seed.get_or_init(|| self.find_seed_pack()).as_deref()
@@ -677,7 +685,7 @@ impl DiskCache {
         let root = mcview_facts::worktree::canon(root)?;
         let rel = root.strip_prefix(&top).ok()?;
         let pack = cache_dir(&main_top.join(rel)).join(PACK_NAME);
-        pack.is_file().then_some(pack)
+        (mcview_facts::state_path_ok(&pack) && pack.is_file()).then_some(pack)
     }
 
     /// Load the pack once (under the caller's lock). Garbage bytes, a
@@ -719,6 +727,9 @@ impl DiskCache {
     /// instance holding a stale snapshot. Unreadable or not a frame
     /// ([`encode_frame`]): empty, like any miss.
     fn read_pack_filtered(pack: &Path) -> BTreeMap<String, Value> {
+        if !mcview_facts::state_path_ok(pack) {
+            return BTreeMap::new();
+        }
         std::fs::read(pack)
             .ok()
             .and_then(|bytes| decode_frame(&bytes))
@@ -1002,7 +1013,13 @@ impl DiskCache {
         if mcview_facts::create_state_dir(&self.dir).is_err() {
             return;
         }
+        if !mcview_facts::state_path_ok(&self.pack_path()) {
+            return;
+        }
         let tmp = self.dir.join(format!(".tmp-pack-{}", std::process::id()));
+        if !mcview_facts::state_path_ok(&tmp) {
+            return;
+        }
         if std::fs::write(&tmp, &raw).is_ok() {
             let _ = std::fs::rename(&tmp, self.pack_path());
         } else {
@@ -1068,11 +1085,17 @@ impl DiskCache {
     /// Delete temp leftovers of a killed run. A concurrent writer's file
     /// deleted here is just a miss there — never wrong facts.
     fn sweep_temp(&self) {
+        if !mcview_facts::state_path_ok(&self.dir) {
+            return;
+        }
         let entries = match std::fs::read_dir(&self.dir) {
             Ok(e) => e,
             Err(_) => return,
         };
         for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|t| t.is_symlink()) {
+                continue;
+            }
             if entry.file_name().to_string_lossy().starts_with(".tmp-") {
                 let _ = std::fs::remove_file(entry.path());
             }
@@ -1107,15 +1130,8 @@ impl Drop for DiskCache {
 mod tests {
     use super::*;
 
-    fn temp_root(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "mcview-cache-test-{}-{tag}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
+    fn temp_root(tag: &str) -> crate::tmp_test::Dir {
+        let dir = crate::tmp_test::fixture(tag);
         std::fs::create_dir_all(&dir).expect("temp root");
         dir
     }
@@ -1243,6 +1259,43 @@ mod tests {
         let m2 = std::fs::metadata(&pack).expect("pack").modified().expect("mtime");
         assert_eq!(m1, m2, "warm flush rewrote an unchanged pack");
         assert_eq!(std::fs::read(&pack).expect("pack bytes"), bytes1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn drop_does_not_resurrect_a_deleted_root() {
+        // T-RUST-19ER: datos sin guardar, la raíz se borra con el índice
+        // abierto y al soltarlo (flush y Drop→save) no debe reaparecer
+        // como carpeta fantasma con `.mcview/cache/pack.frm` adentro.
+        let root = temp_root("deleted-root");
+        let cache = DiskCache::new(&root);
+        let key = cache_key(b"fn main() {}", "src/lib.rs");
+        cache.put(&key, "{\"symbols\":[]}");
+        std::fs::remove_dir_all(&root).expect("borrar la raíz");
+        cache.flush();
+        assert!(!root.exists(), "el flush no resucita la raíz borrada");
+        drop(cache);
+        assert!(!root.exists(), "el Drop no resucita la raíz borrada");
+    }
+
+    #[test]
+    fn drop_saves_the_pack_when_the_root_exists_without_mcview() {
+        // T-RUST-19ER: la raíz existe pero falta `.mcview` ⇒ el caché se
+        // guarda igual, creando `.mcview/cache/pack.frm`.
+        let root = temp_root("root-no-mcview");
+        assert!(
+            !root.join(".mcview").exists(),
+            "la raíz parte sin `.mcview`"
+        );
+        let key = cache_key(b"fn main() {}", "src/lib.rs");
+        {
+            let cache = DiskCache::new(&root);
+            cache.put(&key, "{\"symbols\":[]}");
+        }
+        let pack = cache_dir(&root).join(PACK_NAME);
+        assert!(pack.is_file(), "el pack se guarda bajo la raíz presente");
+        let again = DiskCache::new(&root);
+        assert_eq!(again.get(&key).as_deref(), Some("{\"symbols\":[]}"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1588,7 +1641,7 @@ mod tests {
 
     /// Main pack with two file facts and one derived blob, already flushed.
     /// Returns `(main_root, pack_path, pack_bytes)`.
-    fn seeded_main(tag: &str) -> (PathBuf, PathBuf, Vec<u8>) {
+    fn seeded_main(tag: &str) -> (crate::tmp_test::Dir, PathBuf, Vec<u8>) {
         let main = temp_root(&format!("seed-main-{tag}"));
         let a = cache_key(b"uno", "src/a.rs");
         let b = cache_key(b"dos", "src/b.rs");

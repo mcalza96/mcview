@@ -7,10 +7,543 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-26
+
+`--impact` and `--orient` follow a method call by the type of its receiver, in
+Go, TypeScript, Rust and Python, and installing mcview leaves the agents ready
+to use it. No new token measurement was made for this version.
+
 ### Changed
 
+- `mcview setup` now includes the agents' hooks and the `AGENTS.md` block by default (and the same block in `CLAUDE.md` when Claude Code is detected, unless it links to or imports `AGENTS.md`); `--no-hooks` and `--no-agents-md` leave them out, `--hooks` and `--agents-md` are still accepted, and `--remove` also removes the `CLAUDE.md` block.
+- `mcview doctor` now also checks each detected agent's hooks and the project `agent rules` (`AGENTS.md`, and `CLAUDE.md` with Claude Code): missing or different ones are `advice` lines fixed by `mcview setup` (counted in the closing line and in `--json`, without changing the exit code), unreadable files are `problem`s, and installed Codex hooks remind you to approve them with `/hooks`.
+- `--orient <file>::<symbol> --impact` lists apart, under `only through a type`
+  (`type_only` in JSON), the files reached only because a type or trait is used
+  there and no use of the function was seen. They used to be mixed with the
+  confirmed ones. No file is lost: both lists together are the previous one.
+  Rust, and Go with embedded types; other languages answer as before.
+- Go, TypeScript, Rust and Python: a method call now goes to the method of the
+  receiver's type, when that type can be read in the project (a field, a
+  parameter, a constructor, what a function returns, a parent class), instead
+  of to whatever shares its name. TypeScript finds the uses of class methods,
+  which used to have none. Against each language's own compiler or type checker,
+  on 24 public projects, `--impact` confirms more of the affected files in 20,
+  the same in 1 and fewer in 3 (two of them in Rust, because of the separate
+  list above). [Table and limits](docs/measurements.md#how-many-affected-files-are-right).
+
+### Fixed
+
+- The pre-edit shell hook (`mcview hook`, `PreToolUse` on Bash) now also warns when the write target is a Python variable assigned a literal in the same command (`p='…'`, `open(p,'w')`, `p.write_text(`), a shell variable (`$F`, `${F}`, `"$F"`) in a redirection, `tee`, `sed -i` or `cd`, an unquoted `~`/`$HOME` path, or a command on the line after a `cd` (a heredoc is not cut). What the text cannot settle stays silent.
+- Rust: a method call (`conn.execute()`) is no longer a firm use of a free
+  function that happens to be the only `execute` of the project. It stays as
+  weak evidence. In one project such a function showed 37 firm uses, 1 of them
+  real; since 0.3.0.
+- Rust: the `main` of a `build.rs` no longer seeds the heat map when the
+  project has another entry point: it runs when the project is compiled, not
+  when it is used. In a project with several build scripts, they and their
+  shared helper held 37 % of the mass; since 0.4.0 this pushed the application
+  down the map. They are still alive, and mass figures of Rust projects with
+  build scripts change.
+- Python: a bare name (`log()`) no longer means a method called `log`, and a
+  name imported from outside the project no longer means its homonym inside.
+- TypeScript: an import whose module is not resolved no longer reaches a name
+  that the other file does not export.
+
+## [0.7.2] - 2026-12-25
+
+Following what a function calls costs an agent less, and more of those calls
+are found.
+
+**Tokens.** For five functions of Dokploy, an agent (Hy4 flash) listed what each
+one calls directly and every file with code it can reach, 8 runs per side:
+
+| Median of 8 runs | Without mcview | mcview 0.7.2 |
+| --- | --- | --- |
+| Input tokens, cached ones included | 3.77 M | 1.66 M |
+| Input tokens not read from cache | 0.27 M | 0.16 M |
+| Average score (F1) | 0.942 | 0.999 |
+
+- 56 % fewer input tokens (p = 0.005). The uncached part alone is 40 % lower,
+  which could be chance (p = 0.10).
+- **This is one project where mcview's own answer is exactly right.** Where it
+  misses calls, expect less.
+- An earlier build, on another repository, read 22 % fewer tokens, which could
+  be chance (p = 0.70).
+- We still have not shown a saving when editing code.
+- [How we measured it](docs/measurements.md#tokens-to-follow-what-a-function-calls).
+
+**If you read the MCP answers from a program:** `mcview_process` with
+`all: true` and `full: true` no longer returns `reachable_ids` or the weighted
+`symbols` list. It returns `files`, `files_to_check` and `files_only_types`.
+The CLI keeps `reachable_ids`.
+
+### Added
+
+- `--calls` and `mcview_calls` list the calls written in functions inside the target, each with `within`.
+- `--sequence --all` and `mcview_process` (`all: true`) say how many of the reached symbols arrive only past a type, that is, through what a struct, interface or trait (in Rust, also a constant) names or implements, and mark them `~type` (`through_types` and, in each symbol, `through_type` in JSON). Nothing is removed from the reach. That part is much less certain: on one Rust workspace 8 % of it was right, against 92 % for the rest.
+
+### Changed
+
+- `--sequence` and `mcview_process` without a destination: every call the entry itself makes is shown (it used to stop at 8), and types are no longer steps. The answer says how many types were named (`types_left_out` in JSON). Deeper levels keep the cap of 8, and `--to` and `--all` do not change.
+- `mcview_process` with `all: true` and `full: true` lists each reached symbol once, under its file: `files` are reached by calls, `files_to_check` have code but only a type leads there, and in `files_only_types` mcview found no function or class. The median answer is 64 to 77 % shorter on 15 projects.
+- `mcview --init` writes lists longer than 400 characters one entry per line, so reading the start of `mcview.toml` no longer pulls in every test file. An existing `mcview.toml` is not rewritten.
+- `--calls` answers can be longer, because they list more calls.
+
+### Fixed
+
+- TypeScript and JavaScript: `new C()` and components used as `<C/>` count as calls in `--calls`. Against the TypeScript compiler, the share of direct calls listed went from 29 to 97 % in chakra-ui, 68 to 97 % in heroui and 64 to 89 % in AiToEarn.
+- TypeScript and JavaScript: a constant whose call chain wraps a function, such as `create().use(x).handler(fn)`, is now that function, so `--sequence`, `--calls` and `--impact` follow its body. `procedure.use(fn)` and `program.command().action(fn)` are still not recognised.
+- TypeScript and JavaScript: a member of a module re-exported with `export * as X` resolves inside that module or stays unresolved, instead of matching by name anywhere.
+- Rust: `use crate::m::{self, X}` now binds the module, so `m::f()` is a firm use instead of an ambiguous one.
+- Rust and Go: the platform variants of one function (`#[cfg(unix)]` next to `#[cfg(windows)]`, `f_linux.go` next to `f_other.go`) are one destination, not homonyms. `--sequence` shows the first variant as the step; `--all`, `--impact` and `--orient` count every variant.
+
+## [0.7.1] - 2026-12-25
+
+Agents read less from mcview, and uses written in JavaScript are followed.
+
+**Tokens.** One editing task on Mantine (change functions and everything that
+depends on them), with one model (Hy4 flash), 7 runs per side:
+
+| Median of 7 runs | Without mcview | mcview before this change | mcview 0.7.1 |
+| --- | --- | --- | --- |
+| Input tokens, cached ones included | 4.45 M | 5.96 M | 4.97 M |
+| Input tokens not read from cache | 0.16 M | 0.28 M | 0.30 M |
+
+- 0.7.1 reads 17 % fewer input tokens than the previous mcview (p = 0.019).
+- **It does not save tokens on this task compared with not using mcview**, and
+  it still sends more uncached tokens, which usually cost more.
+- Quality did not fall: the automatic grader accepted 5, 4 and 6 of 7 runs.
+  With that few runs, this does not show that quality improved.
+- The groups did not all run at the same time.
+
+**Large JavaScript projects take longer the first time.** The first analysis of
+Babel went from 4.7 to 14.2 seconds, because its JavaScript is now read.
+
+### Added
+
+- MCP: `full: true` in `mcview_orient` returns an abbreviated answer whole.
+
+### Changed
+
+- Uses written in JavaScript files (`.js`, `.jsx`, `.mjs`, `.cjs`) are now followed like TypeScript ones — JavaScript over 256 KB is not read and is counted in the measured scope, and JavaScript itself never reports duplicates, homonyms or dead candidates.
+- MCP: long `mcview_orient` answers are abbreviated. They say what was left out, and `full: true` returns them whole; the CLI `--json` output does not change. Tool descriptions and server instructions are shorter.
+- Hook notices are shorter: nearby paths are relative, dependencies are a count, and the full-view command appears once per session.
+
+### Fixed
+
+- Mixed Go/Rust + TypeScript/Python repositories now resolve each file with its own language's rules (e.g. `tsconfig` aliases under `language = "go"`), and same-name lookups no longer cross languages.
+- JavaScript names no longer fall back to unrelated same-name symbols: a file's own top-level declaration wins, `value.name` does not reach another script's top-level declaration (except through `window` or `globalThis`), a script does not see a module's exports without importing them, and a package that is not the project's is external.
+
+## [0.7.0] - 2026-12-25
+
+`--orient <file>::<symbol> --impact` answers "what is affected if I change
+this function?", and imports resolve in many more projects.
+
+**How far to trust `--impact`.** Before this release we compared it once with
+the TypeScript compiler on five public repositories that were not used to
+develop it, 60 random functions each. Files that only re-export the function
+count neither way; a function without an answer counts as fully missed.
+
+| Repository | Listed files that are right | Affected files that are listed |
+| --- | --- | --- |
+| better-auth | 100.0 % | 95.6 % |
+| OpenMAIC | 100.0 % | 96.0 % |
+| AiToEarn | 97.2 % | 95.4 % |
+| agentmemory | 99.8 % | 89.6 % |
+| styled-components | 97.0 % | 14.5 % |
+
+- Our target was 95 % on both columns: three of the five reach it.
+- **A file that is not listed may still be affected.** In styled-components
+  nearly everything goes through one `Proxy` object that mcview does not
+  follow. Two projects used during development, zod and jest, list 69 % and
+  51 % of the affected files.
+- Extra files are possible too: in the Prisma repository, also used during
+  development, about one listed file in four is not affected.
+- Python, Go and Rust were not part of this comparison.
+- In a repository that mixes languages, check `language` in `mcview.toml`.
+  With a `go.mod` or a `Cargo.toml` at the root, `--init` picks that
+  language, and TypeScript imports through path aliases (`@/…`) are then not
+  followed: `--impact` reports those uses as ambiguous and lists almost
+  nothing. Set `language = "typescript"` to analyse the TypeScript side.
+
+**Tokens.** On one private TypeScript repository, an agent (Hy4 flash) asked
+which files five functions affect read a median of 2.2 million tokens with
+mcview and 5.9 million without it (8 runs each, not run at the same time),
+with equally correct answers. That is one model and one kind of question; we
+have not shown a saving on everyday coding tasks.
+
+When you upgrade:
+
+- `project.root` in `mcview.toml` without a git repository has to stay
+  inside the folder that holds `mcview.toml` (`.` or a subfolder).
+  Point it there: a root outside that folder is now rejected instead
+  of being read and given a `.mcview/` of its own.
+- TypeScript: `.ts`, `.mts` and `.cts` files are now read with the TypeScript grammar instead of TSX, so an angle-bracket assertion (`<Tipo>valor`) no longer swallows the rest of the file as a JSX tag and symbols after it (classes included) are no longer lost; `.tsx`, `.jsx`, `.js`, `.mjs` and `.cjs` read as before, and a `.ts` carrying JSX by mistake still reads with TSX.
+
+### Added
+
+- TypeScript (since 0.7.0): `--impact` no longer skips links in a
+  constant chain: a file that defines an intermediate constant
+  reached through another constant is listed (with the line of the
+  member that names it, even when nobody later uses the outer
+  constant), the dynamic `import()` forms (`.then(m => m.X)`,
+  destructured `await import(…)`, and inline
+  `(await import(…)).X`) reach an exported constant like a static
+  import, and type names (`typeof X`, generic arguments, type
+  annotations, `satisfies`) inside a module-level constant count as
+  members of that constant, so whoever uses the constant reaches
+  them `via`; a `typeof` import (type-only import or namespace
+  included) follows its binding, and a type alias that mentions a
+  module constant through `typeof` (inside a generic argument, for
+  instance) keeps the chain through `via` as well. Type-only
+  mentions still do not change liveness.
+- `--status NO_DIRECT_USE` and `mcview_status` with `level:
+  "NO_DIRECT_USE"` (since 0.7.0): a query, not a liveness level, listing
+  product functions and methods with no firm direct use from product
+  code — `unused` (`nobody`, or `tests only (N)`) first, then `check`
+  with the reason (ambiguous uses, re-exported only, public API, or the
+  name appearing in another non-test text file). Use it for "what does
+  the product not call?"; `DEAD_CANDIDATE` still answers "what is
+  unreachable from every root?".
+- TypeScript/JavaScript (since 0.7.0): when the measured root is a
+  subfolder (`root = "src"`), the `tsconfig.json`/`jsconfig.json` and
+  `package.json` above it — up to the folder holding `mcview.toml`,
+  never beyond — are now read too: `paths`/`baseUrl`/`extends` resolve
+  from the folder each file lives in, `package.json` dependencies and
+  `#…` imports apply, and a package named by any `package.json` under
+  that folder is never certainly external. Targets that land outside
+  the measured root do not resolve into it, and no file outside the
+  root enters the graph. With no `mcview.toml` (implicit root) nothing
+  is searched above the root.
+- TypeScript and Python (since 0.7.0): one function with overload
+  signatures (`export function f(...): ...;` in TypeScript, `@overload`
+  in Python — bare, dotted or imported under another name) is a single
+  symbol, at the implementation's line; with signatures only (`.d.ts`,
+  `declare`, `.pyi` stubs, ambient blocks) it is one symbol at the first
+  signature. Same-named functions in other scopes, classes or Python
+  `if`/`else` branches are not overloads and stay separate. A comment
+  (`//`, `/* … */` or JSDoc) between TypeScript overload signatures, or
+  between the last signature and the implementation, no longer splits
+  the function into one symbol per signature: any other statement in
+  between still does.
+- TypeScript and JavaScript (since 0.7.0): a module-level `const` whose
+  value is a call to a plain name whose first argument is a function
+  written inline is a function, whatever the wrapper is
+  called; the fixed wrapper list keeps covering dotted callees and
+  identifier arguments. A method call on a value (`lista.map(fn)`) and
+  a function that comes after another argument (`relations(table, fn)`)
+  or nested inside an argument object do not count.
+- TypeScript and JavaScript (since 0.7.0): `import { b }` from a file
+  with `export { a as b }` is a firm use of `a` — also for
+  `export { a as default }` and through files that re-export `b`.
+- `--init` no longer narrows `project.root` to `src/`/`app/`/`lib/`/`source`
+  when measured code lives outside it (since 0.7.0): it took a folder holding
+  at least half the files, and the rest was never measured. Now the folder
+  is the root only when every counted file is inside it — tests, examples,
+  tooling, generated, external and excluded files do not count, and neither
+  does loose root configuration (`setup.py`, `conftest.py`, `*.config.ts`);
+  otherwise the root stays `.` and the note `--init` already prints says how
+  many files are inside, how many would be left outside, and one example.
+  Existing configurations are not rewritten: with `root = "app"` by hand,
+  `--orient` on a target that names an existing file outside that root now
+  says the file exists, names the configured root, and that it was not
+  measured — and so does a file under the root that `[exclude]` keeps out,
+  naming the rule. `--impact` answers are unchanged.
+- Python and TypeScript (since 0.7.0): an explicit import from a module
+  of the project now overrides a same-named function elsewhere instead
+  of leaving the use ambiguous. In Python, `from <own module> import f
+  [as g]` (absolute or relative, defined in `__init__.py`, re-exported
+  through it by name or with `*`, or brought in with `import *` from a
+  single such module) binds firmly to that module's `f`, and `m.f()` /
+  `impl.f()` resolve against the imported module; a local definition
+  still shadows the import. In TypeScript, a specifier naming an own
+  package (the `name` of a project `package.json`, with or without a
+  subpath) resolves through its `exports`/`main`/`module`/`types` when
+  they point at a versioned file, then through a covering `tsconfig`
+  alias, then through `src/index.*` or `index.*`, following re-exports
+  as a relative import would. When the import does not resolve, or two
+  own packages share a name, resolution is exactly as before.
+- TypeScript and JavaScript: an own package whose declared entry points at unversioned compiled output (`dist/…`) now links to its source under the package's `src/` (direct counterpart first, then the only source ending in the same tail, test files excluded); a declared entry that exists still wins, and a covering tsconfig alias still resolves before this search.
+- TypeScript and JavaScript (since 0.7.0): a name imported from a package
+  that is certainly external — a Node.js builtin (`node:fs`, `fs`, `path`,
+  subpaths included) or a package declared in a `package.json` of the
+  project (the nearest one to the file, or an ancestor within the
+  project) with a non-local version (`workspace:`/`file:`/`link:`/
+  `portal:` do not count) and not named by any project `package.json` of
+  its own — no longer counts as a use of a same-named symbol defined in
+  the project. This covers named, renamed, default and namespace
+  imports, `require` and re-exports; in every other case resolution is
+  exactly as before.
+- The `--impact` answer now shows why it can be trusted (since 0.7.0): each
+  product row carries the proof of its step — `uses_line` and `uses_text`, the
+  real line where the arriving symbol uses the next one and its text cut to
+  120 characters (for a `via` step, the line where the constant is used; for a
+  module-level step, the line where a table names the symbol) — and each chain
+  carries an `evidence` block counting the firm steps followed by class
+  (direct uses, `via` module-level constants, module-level uses) and the
+  ambiguous uses of every symbol on the chain, stated as zero when there are
+  none and split into those in already-listed files and the rest (exactly the
+  `ambiguous` block's total). The MCP caveat now says only what no block can
+  count: names built at runtime and plugins loaded by name. No file reached,
+  state or mass changes.
+- The `--impact` answer now fits whole and says what code it covers (since
+  0.7.0): the MCP form is still one JSON document, but each product row is one
+  compact line with no indent inside it, `product_files` (every reached product
+  file, paths only, sorted) comes right after the symbol header, and the
+  non-product side is summarized as its total plus the `other_files` routes —
+  text and `--json` keep every row. Every impact answer (text, `--json`, MCP)
+  carries one `scope` block: the measured root, how many files were indexed
+  per language, and whether the project declares its tests in `[areas]`; when
+  it does not, the block says tests may appear as product. No file reached,
+  state or mass changes.
+- `--orient <file>::<symbol> --impact` (since 0.7.0) now answers what breaks if
+  that function changes: every file that reaches it directly or indirectly,
+  following exactly the firm uses `--orient` lists (module-level constants
+  included, flagged `via`) — one row per file on its shortest path (from product
+  code when any reaches it), product
+  first and tests and other non-product files apart with their own total, the
+  complete list with no cap in text, `--json` and the MCP (`mcview_orient`
+  with `impact: true`). A module-level use adds its file and ends that branch;
+  the chain does not continue through a test; ambiguous uses are never
+  followed, and a `not assured` section counts them, naming the first few files
+  the list does not already hold, when there is something to warn about. It follows executing code: a file that only uses a
+  derived type does not appear. No new edges: states, mass and `firm_users`
+  do not move, and `--orient` without the option is unchanged.
+- `--orient <file>::<symbol>` now lists who reaches a function through a
+  module-level `const` table (`export const TABLE = { run: compute }` and
+  whoever uses `TABLE`): those rows carry `via` (since 0.7.0) with the
+  constant's name as written by the user — chains of constants included —
+  and the text prints `(via TABLE)`. The module reference from the file
+  that defines the table now carries the real line where the function is
+  named. This is brief information only: no new edges, so states, mass
+  and `firm_users` do not change; whoever uses a table counts as using
+  every function named in its value.
+- `--orient <file>::<symbol>` (since 0.7.0) now starts with the symbol
+  itself: its file and line, its liveness state and who uses it — firm
+  uses first (same-file ones apart), ambiguous ones counted apart, the
+  full list in `--json` under `symbol_targets`. The MCP `mcview_orient`
+  tool carries the same section. The rest of the brief still describes
+  the file, and now says so.
+- The opencode plugin now adds the session-start guide to every request of
+  a session (asked once per session, on opencode 2.6.4 and later): the same
+  orientation-before-writing guidance Claude Code gets at `SessionStart`.
+  On an opencode without the `context` hook the plugin adds no guide and
+  keeps working as before.
+- `mcview setup --agents-md` (since 0.7.0) adds a short block for mcview
+  between markers (`<!-- mcview:start -->` / `<!-- mcview:end -->`) to the
+  project's `AGENTS.md`, creating it if needed, so an agent that never
+  opens the skill still orients with mcview before anything else; the plan shows the
+  file and the full block before applying. Without the option, `AGENTS.md`
+  is not touched. `mcview setup --remove` removes the block again (and
+  deletes `AGENTS.md` if it only held the block).
+- Every query that names a function — `--orient`, `--sequence` (entry
+  and `--to`), `--duplicates` and `--calls`, plus their MCP tools —
+  accepts the same six forms (since 0.7.0): `name`, `path::symbol`,
+  `path:symbol`, `path:line`, `path:line:symbol` and `path#symbol`.
+  `--calls` now resolves through the shared resolver (an ambiguous name
+  is still an error listing the exact ids), an exact id whose line has
+  moved still resolves by name within its file, and an unresolved
+  qualified target shows a valid-form example plus similar names from
+  that file.
+
+### Changed
+
+- `mcview setup` now registers the opencode MCP server with
+  `"codemode": false`, so opencode shows mcview's tools directly instead
+  of grouping them behind its search. A registration that already exists
+  is left unchanged; `mcview doctor` then says what to add and in which
+  file (a hint only: the exit code does not change).
+- A source file that is a symbolic link to a target outside the project
+  root is no longer indexed; the warning counts how many were omitted.
+  Links whose target stays inside the project are indexed as before.
+- A `build`, `out` or `coverage` folder holding a git-tracked source
+  file (Python, TypeScript/JavaScript, Go or Rust, at any depth) is no
+  longer pruned: tracked files inside are indexed and untracked ones
+  stay out, a folder declared in `[exclude].dirs` still prunes always,
+  and without git the behaviour is unchanged.
+
+### Fixed
+
+- `value.name` no longer counts as a firm use of a same-named free
+  function of the project (since 0.7.0) in Python, TypeScript/JavaScript
+  and Go: a member of something that certainly comes from an external
+  package (a direct or namespace import, a Go package outside the
+  module, a Python absolute import with no matching project module, a
+  name that can only come from a barrel's `export *` to an external
+  package) is not a use of any project symbol at all, and a member
+  access on a value of unknown origin stays ambiguous instead of firm
+  when the only destination would be a module-level function. Methods
+  and known receivers (a project's own module, a class, a local
+  constant table, `require("./x").f()`, `import("./x").then((m) => m.f())`)
+  keep their firm resolution. In TypeScript, an object-literal key
+  (`{ ok: true }`) is no longer a use either; the shorthand (`{ ok }`)
+  still is.
+- A name after a dot (`x.f`, `x?.f`, `x["f"]`) no longer counts as a
+  firm use of a same-named module-level symbol of another file
+  (since 0.7.0) in TypeScript/JavaScript and Python: it is firm only
+  when the receiver leads to that symbol — an imported module or
+  namespace (also through a re-export chain), a constant table that
+  contains it, the class that owns the member, or a known receiver
+  type. An imported receiver that is not a module (an object, an
+  enum, an instance) gives no firmness by itself, so `stores.auth`
+  and `Svc.Asana` stay ambiguous for a free function, class, type or
+  constant of a third file instead of dragging it into `--impact`.
+  The use does not disappear: it becomes ambiguous, so it does not
+  create false dead candidates. In TypeScript the name being
+  declared — an enum member, a class/interface/type property, a
+  parameter, `catch` binding or destructuring key — is not a use of
+  a same-named symbol either; the shorthand `{ ok }` still is.
+- TypeScript/JavaScript (since 0.7.0): `X.f()` (also `X?.f()`, `X["f"]` and `X.g.f()`) with `X` imported from a specifier that resolves to no project file no longer counts as a firm use of a same-named top-level symbol in another file; it stays ambiguous, so it does not drag that file into `--impact`, while an own package with no entry found keeps its firm reading and a certainly external specifier still joins nothing.
+- TypeScript and JavaScript (since 0.7.0): `tsconfig.json`/`jsconfig.json`
+  are now read as TypeScript reads them: `//` and `/* */` comments,
+  trailing commas and a leading BOM no longer discard every `paths`
+  alias, and `extends` also accepts a list (TypeScript 5), with the
+  last entry that defines each field winning after the file itself. A
+  config file that exists but still cannot be read says so once on
+  stderr, naming the file and that its aliases were not applied.
+- A lazily loaded component (`dynamic(() => import("./Badge").then((m) => m.Badge))`,
+  `lazy(...)` likewise) is now a firm use of the imported module's export even
+  when the local constant receiving it has the same name (since 0.7.0): `m.X`
+  in the `then` callback — direct, as `{ default: m.X }`, destructured as
+  `({ X }) => …`, or returned from a `return` — resolves to export `X` of the
+  `import()` literal (relative or tsconfig alias) only, instead of landing
+  ambiguously on the same-named local and leaving the component with no
+  firm user.
+- A Rust function called through a `#[path]` module (for example
+  `crate::a::f()`) while the caller binds a same-named local no longer
+  shows up as a dead candidate: `#[path]` modules now resolve to their
+  files, and the local-variable trim only drops bare names.
+
+## [0.6.0] - 2026-12-23
+
+A security fix: update before opening a repository you do not trust. Linux on
+ARM64 and musl systems get their own binaries, and the flow and sequence
+pages are easier to read.
+
+### Security
+
+- mcview no longer follows symbolic links inside a project's `.mcview/`
+  folder. A cloned repository could carry one, and with the agent hook
+  installed, starting a session there was enough for mcview to delete or
+  overwrite files outside that repository. Versions 0.3.0 to 0.5.0 are
+  affected. With such a link mcview now runs without its cache, and the
+  command line says so.
+
+### Added
+
+- Linux musl binaries: `x86_64-unknown-linux-musl` (such as Alpine) and
+  `aarch64-unknown-linux-musl` (Linux ARM64, built and smoke-tested on an
+  ARM runner). The installer and `mcview update` choose the same file on
+  the same machine: gnu on glibc x86_64, musl on musl systems and on ARM64.
+  Musl measured more than 10% slower than glibc on glibc x86_64, so the
+  gnu binary — same file name as before — is kept where glibc works.
+
+### Changed
+
+- `--orient X --flow --html` draws the route and the neighbourhood with
+  mcview's own layout. `--sequence X --html` folds consecutive steps of one
+  lane into a group that states its count and opens on click. Both pages are
+  in English only; `--mermaid` prints the same text as before.
+
+### Fixed
+
+- `mcview doctor` checks the MCP registration of Claude Code, Codex and
+  opencode, and reports one that is missing or runs another program. It reads
+  their configuration files and still runs no agent.
+
+## [0.5.0] - 2026-12-23
+
+One command, `mcview setup`, now gets a machine and a repository ready.
+`--diagram` draws the modules, and what changed between two commits. Go
+projects get their product roots, and far fewer false dead candidates.
+
+When you upgrade:
+
+- `project.root` in `mcview.toml` has to stay inside the git repository that
+  holds the file. A `mcview.toml` outside any repository can point anywhere.
+- A new Codex skill copy goes to `~/.agents/skills/mcview`. A copy in the old
+  folder is still refreshed, and `mcview skill --remove codex` removes it.
+- An unknown argument prints a short error and a suggestion instead of the
+  whole help. The exit code is still 2.
+
+### Added
+
+- `mcview setup [--yes] [--dry-run] [--json]` finds the project and the
+  installed agents (Claude Code, Codex, opencode, Grok), shows a plan and
+  applies it after one confirmation: `mcview.toml`, the skill, the MCP server
+  and `PATH` in the shell profile, with a copy of the profile saved first.
+  `--no-path` leaves the profile alone. A second run finds nothing to do.
+- `mcview setup --hooks` also installs the hooks for Claude Code and Codex.
+  It keeps what the file already had, saves a copy, and leaves a file it
+  cannot read untouched. Codex asks you to approve them with `/hooks`.
+- `mcview setup --remove` undoes what `setup` did, after showing the plan. It
+  edits the current files, so your later changes stay, and it names whatever
+  it leaves. `mcview.toml` and your runtime censuses are kept.
+- `scripts/uninstall.ps1`, the Windows counterpart of `uninstall.sh`.
+- `mcview doctor [--json]` says what is missing in the project, in `PATH` and
+  in each agent's skill, with the command that fixes it. It only reads.
+- `mcview --diagram` draws the modules and their firm dependencies as a
+  standalone page, with no external tool. `--svg` prints only the drawing and
+  `--archify` prints archify JSON with `file:line` evidence.
+- `mcview --diagram --since REF` draws what changed: dependencies added,
+  removed, or with a different number of uses.
+- `mcview --calls FUNCTION` and the MCP tool `mcview_calls` list the calls of
+  a function in order, with where each one goes. A call without a known
+  destination is listed as `unresolved`.
+- `mcview skill --remove AGENT [--project]` deletes the files it installed
+  and names the ones you changed, which it leaves.
+- `mcview --init` declares the product of a Go project: each `main`, or the
+  packages of a library in the new `[roots] go_packages` key.
+- `mcview --init` declares the route files of React Router projects, and the
+  template folder of packages that use react-email.
+- Contributing guide, security policy and issue templates.
+
+### Changed
+
+- The module level of `--atlas` uses the boxes of `--diagram`, with the
+  number of uses on each arrow, and its text is in English.
+- `--help` groups the commands by question, one per line.
+- The installers speak English and end with the `mcview setup` command to run.
+- Text that comes from the analysed repository looks the same in every
+  output: control and invisible characters are written visibly and very long
+  names are shortened. In JSON, the fields used to ask again keep their exact
+  value. The agent hook adds one sentence saying that names are data, not
+  instructions.
 - `--debt` sets aside the duplicate groups and near pairs made only of test
   code, and says how many. `--duplicates` still lists them all.
+- mcview keeps `.mcview/` out of git by itself, with a `.gitignore` inside
+  that folder. Yours is not touched.
+- `--init` in a folder without supported code writes nothing and exits 1. In
+  a subfolder it says where the project root seems to be, and it warns when
+  it only found test roots.
+
+### Fixed
+
+- Go: types, constants and package variables count as used when the code
+  names them. Dead candidates went from 60 to 2 in glow, 34 to 4 in gum, 282
+  to 7 in fzf and 28 to 0 in cobra.
+- Go: several `// +build` lines are all required, and a negation counts only
+  when everything inside it is understood.
+- Rust: calling a standard-library method no longer counts as a firm use of a
+  project method with the same name.
+- Rust: a trait used only through a macro, and two tests with the same name
+  under opposite `cfg`, are no longer dead candidates.
+- `--sequence` keeps calls with the same name to different files as separate
+  steps.
+- `--sequence --runtime --json` prints valid JSON when there is no runtime
+  census.
+- `--orient`, `--sequence`, `--duplicates` and the MCP tools accept a path
+  typed from the repository root when `root` is a subfolder. When nothing
+  matches, the error suggests similar names.
+- `--init` finds `[project.scripts]` entries that point at a Python package,
+  and `python -m package` in workflows.
+- The duplicates header shows the minimum number of statements that was
+  really applied.
+- The MCP tools `mcview_map`, `mcview_status` and `mcview_diff` reject a
+  negative limit instead of accepting it.
+- mcview no longer recreates the folder of a project that was deleted while
+  it was running.
+- Three warnings that were still in Spanish are in English.
 
 ## [0.4.0] - 2026-12-23
 

@@ -53,6 +53,72 @@ pub struct BranchMark {
 /// homónimos de otros archivos.
 pub const PY_GLOBALS_REF_PATH: &str = "<module-globals>";
 
+/// Prefijo en `RefSite::path` de un sitio TypeScript cuyo nombre llega de
+/// un módulo ajeno por una vía que el grafo no resuelve por módulo
+/// (miembro de un namespace o de un `require`, nombre ligado por un
+/// `require` desestructurado, cláusula de reexportación) (T-RUST-19FA):
+/// lo que sigue al prefijo es el especificador crudo. El prefijo solo
+/// marca el origen —sin él, un `path` pelado dispara la resolución por
+/// módulo de 19B/19C— y el grafo decide: si el especificador es con
+/// certeza un paquete externo, el sitio no llega a símbolos de otros
+/// archivos; si no, el sitio se resuelve exactamente como hoy.
+pub const TS_SPEC_PATH_PREFIX: &str = "<ts-spec>:";
+
+/// Prefix in `RefSite::origin` of a TypeScript member site `X.m` whose `X`
+/// is a named import; the exported name of `X` follows. The module itself
+/// travels in `path` ([`TS_SPEC_PATH_PREFIX`]).
+pub const MEMBER_OF_ORIGIN_PREFIX: &str = "member-of:";
+
+/// Prefijo en `RefSite::path` de un sitio `valor.nombre` cuyo receptor
+/// tiene origen conocido sin especificador de módulo que decidir
+/// (T-RUST-19FG): una tabla constante local (`API.f` con
+/// `const API = { f }`), un módulo propio relativo en TS, o un módulo
+/// importado por vía relativa en Python. Lo que sigue al prefijo es el
+/// nombre del receptor o la vía escrita, solo como marca: el grafo
+/// trata el receptor como conocido (el acceso calificado sí puede ser
+/// un uso firme de una función libre) y no resuelve por módulo.
+pub const KNOWN_RECEIVER_PATH_PREFIX: &str = "<known-receiver>:";
+
+/// Prefijo en `RefSite::path` de un sitio Python `valor.nombre` cuyo
+/// receptor raíz viene ligado por un import absoluto de este archivo
+/// (T-RUST-19FG): lo que sigue es la ruta de módulo punteada de la que
+/// cuelga el acceso (el módulo ligado más los atributos intermedios).
+/// El grafo decide: si algún prefijo de esa ruta es un módulo del
+/// proyecto, el receptor es propio y conocido; si ninguno lo es, el
+/// miembro viene con certeza de un paquete externo y no es uso de
+/// ningún símbolo propio.
+pub const PY_MODULE_PATH_PREFIX: &str = "<py-module>:";
+
+/// Prefijo en `RefSite::path` de un sitio Python cuyo nombre llega ligado
+/// por un `from <módulo> import <nombre>` de este archivo (T-RUST-19FJ):
+/// lo que sigue es una lista separada por `;` de entradas
+/// `especificador|importado`, donde el especificador es la ruta de módulo
+/// punteada tal como se escribió (absoluta, o relativa con los puntos
+/// iniciales: `.impl`, `..x`, `.`) y `importado` es el nombre original en
+/// ese módulo (`"*"` en un import estrella, donde el buscado es el propio
+/// nombre del sitio). El extractor ya decidió ámbito y sombreado: solo
+/// marca el sitio cuando el enlace del ámbito más cercano que liga el
+/// nombre es ese import. El grafo decide: si el módulo resuelve a un
+/// archivo propio, el destino es el símbolo que ese módulo declara o
+/// reexporta, y ninguno otro; si no resuelve, el sitio sigue por el pase
+/// por nombre como hasta hoy.
+pub const PY_IMPORT_PATH_PREFIX: &str = "<py-import>:";
+
+/// Prefijo en `RefSite::path` de un sitio `valor.nombre` cuyo
+/// receptor es un valor de origen desconocido (T-RUST-19FG): un
+/// parámetro o local, el resultado de una llamada, un global no
+/// declarado en el archivo. Lo que sigue al prefijo es el nombre del
+/// receptor cuando lo hay, solo como marca: el grafo deja ambiguo el
+/// sitio si su único destino en firme sería una función libre. Sin
+/// la marca, el sitio se resuelve como hasta hoy (hechos anteriores
+/// a la marca conservan su lectura).
+/// T-RUST-19FK (since 0.7.0): la misma ambigüedad cubre una clase,
+/// un tipo o una constante de nivel superior como destino único, y
+/// en Python todo acceso por atributo que no resolvió directo
+/// contra un módulo propio (el receptor no lleva por sí solo al
+/// destino).
+pub const UNKNOWN_RECEIVER_PATH_PREFIX: &str = "<unknown-receiver>:";
+
 /// One reference site `(line, name, fuerza, lexico)` in walk order, plus
 /// the resolved qualified path (`T-RUST-04Q`): what the written path names
 /// once `super::`/`self::`/`crate::`, the file's `use` map and child
@@ -78,8 +144,17 @@ pub struct RefSite {
     /// o método con retorno declarado), `self`, `trait` (borde `dyn`,
     /// genérico acotado o `impl Trait`) o `field` (campo de patrón
     /// tipado en este archivo). `""` en todo lo demás (ruta escrita,
-    /// nombre pelado, otros lenguajes): el grafo decide ahí. Se omite si
+    /// nombre pelado, otros lenguajes): el grafo decide ahí. Excepción
+    /// T-RUST-19FG: en la fila TypeScript, `"object-key"` marca la clave
+    /// de un par de objeto literal (`{ ok: true }`), que no es uso de
+    /// ningún símbolo; el grafo omite ese sitio entero. Se omite si
     /// está vacío para que los hechos existentes lean igual.
+    /// T-RUST-19FK (since 0.7.0): en la misma fila, `"decl-name"`
+    /// marca el nombre de una declaración —miembro de enum,
+    /// propiedad o método de clase/interfaz/tipo, ligadura de
+    /// parámetro, `catch` o desestructuración— que nombra lo que se
+    /// está creando y no al homónimo de otro archivo; el grafo omite
+    /// ese sitio entero, igual que la clave.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub origin: String,
     /// T-RUST-19BE (rework ronda 1): the extractor marked this site as an
@@ -136,6 +211,71 @@ pub struct BlockEntry {
 /// object, not a value — T-RUST-19B).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportBinding {
+    pub imported: String,
+    pub spec: String,
+}
+
+/// One name a module-level `const` table's value names (T-RUST-19EY):
+/// `name` as written in the defining file, at `line`. `spec` is the raw
+/// specifier when the name was written through a namespace import
+/// (`ns.compute` / `ns["compute"]` in the defining file), empty for a bare
+/// or shorthand name. The graph resolves the name (local, imported or
+/// through the namespace spec) to the symbol it actually names.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConstMember {
+    pub name: String,
+    pub line: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub spec: String,
+}
+
+/// A module-level `const` that is not a function (T-RUST-19EY): a registry
+/// object/array/Map/call whose value names other functions. The constant
+/// is NOT a symbol; this row only lets the symbol brief say who reaches a
+/// named function through it. `exports` lists the names this same
+/// declaration is exported under locally (`export const TABLE`,
+/// `export { TABLE }`, `export { TABLE as T }`): the graph follows an
+/// import of any of them back to this declaration. Empty on every other
+/// row; skipped when empty so goldens without tables read as before.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConstTable {
+    pub name: String,
+    pub line: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<ConstMember>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exports: Vec<String>,
+}
+
+/// One execution-position use of a plausible constant name (T-RUST-19EY):
+/// a bare/shorthand identifier naming a local module-level `const` table
+/// or an imported binding, or a namespace access (`t.TABLE`). `name` is
+/// as written by the user (the property name for a namespace access);
+/// `spec` carries the namespace import's raw specifier then, empty
+/// otherwise. Type-only uses, imports and shadowed locals never land
+/// here. Walk order; empty on every other row.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConstUse {
+    pub line: u32,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub spec: String,
+}
+
+/// One module-level `from <módulo> import <nombre>` binding of a Python
+/// file (T-RUST-19FJ, since 0.7.0): the LOCAL name bound, the ORIGINAL
+/// name in the source module (`"*"` for a star import, where `local` is
+/// also `"*"`), and the module specifier as written (dotted absolute, or
+/// relative with its leading dots, `.` when the module part is empty).
+/// Only imports that bind at module level land here (not inside a
+/// function or class): they are what makes a `from paquete import f`
+/// through this file — typically a package `__init__.py` — re-export `f`.
+/// Walk order; duplicates kept (a `try`/`except ImportError` pair binds
+/// the same local twice and both stay). Empty on every non-Python row;
+/// skipped when empty so goldens without them read as before.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PyImport {
+    pub local: String,
     pub imported: String,
     pub spec: String,
 }
@@ -284,6 +424,24 @@ pub struct FnReturn {
     pub wrapped: bool,
 }
 
+/// Un alias de tipo de este archivo (T-RUST-19EP retorno): `line`/`name`
+/// localizan el símbolo `type`; `module` es su módulo definidor
+/// calificado; `target_name`/`target_path` son el tipo del lado
+/// derecho, ya sin genéricos ni referencias (`Bolsa` en
+/// `type Saco = Bolsa<i32>;`, `String` en `type Texto = String;`), con
+/// la ruta resuelta en el contexto del definidor o el nombre pelado si
+/// no resolvió. Solo viajan los alias de nivel de módulo (los asociados
+/// de un `impl`/`trait` no). Vacío en las demás filas; se omite cuando
+/// está vacío para que los dorados sin la clave lean como antes.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TypeAlias {
+    pub line: u32,
+    pub name: String,
+    pub module: String,
+    pub target_name: String,
+    pub target_path: String,
+}
+
 /// Una condición `#[cfg(…)]` sobre una función (T-RUST-19AH):
 /// `line`/`name` localizan el símbolo; `cfg` es el texto interior crudo
 /// del predicado (`unix`, `windows`, `target_os = "linux"`,
@@ -430,6 +588,14 @@ pub struct FileFacts {
     /// so goldens without it round-trip byte-identical.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub named_exports: Vec<String>,
+    /// T-RUST-19FF: exported name → LOCAL name for `export { a as b }` in
+    /// the file that defines `a` (since 0.7.0). `named_exports` keeps the
+    /// local name `a`; this map lets an import of `b` resolve to `a`
+    /// (also through re-exporting files). The `default` alias lives in
+    /// `default_exports`. Empty on every other row; skipped when empty
+    /// so goldens without it round-trip byte-identical.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub export_aliases: BTreeMap<String, String>,
     /// String literals per function in walk order (likewise skipped when
     /// empty, so goldens without literals round-trip byte-identical).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -514,6 +680,56 @@ pub struct FileFacts {
     /// walk. Vacío en las demás filas; se omite cuando está vacío.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fn_returns: Vec<FnReturn>,
+    /// Alias de tipo de nivel de módulo (T-RUST-19EP retorno), en orden
+    /// de walk. Vacío en las demás filas; se omite cuando está vacío
+    /// para que los dorados sin la clave lean como antes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub type_aliases: Vec<TypeAlias>,
+    /// Module-level non-function `const` tables of this TypeScript file
+    /// (T-RUST-19EY), in walk order. Vacío en las demás filas; se omite
+    /// cuando está vacío para que los dorados sin la clave lean como antes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub const_tables: Vec<ConstTable>,
+    /// Execution-position uses of plausible constant names in this
+    /// TypeScript file (T-RUST-19EY), in walk order. Vacío en las demás
+    /// filas; se omite cuando está vacío.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub const_uses: Vec<ConstUse>,
+    /// Module-level `from … import …` bindings of a Python file
+    /// (T-RUST-19FJ, since 0.7.0): the chain of re-exports through this
+    /// file's module namespace. Empty on every other row; likewise
+    /// skipped when empty so goldens without them read as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub py_imports: Vec<PyImport>,
+    /// What this file says about types, in the vocabulary every language
+    /// shares, for the rows whose older facts use another one (Rust).
+    /// Skipped when empty.
+    #[serde(default, skip_serializing_if = "TypeFacts::is_empty")]
+    pub types: TypeFacts,
+}
+
+/// Declared types of one file and the receiver of each `x.m()` in it. A
+/// name here carries its module (`shop::Crate`), so an `impl` written in
+/// another file still finds its type.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TypeFacts {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decl_fields: Vec<DeclField>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fn_returns: Vec<FnReturn>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub method_owners: Vec<MethodOwner>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "crate::compact_receivers")]
+    pub deferred_receivers: Vec<DeferredReceiver>,
+}
+
+impl TypeFacts {
+    pub fn is_empty(&self) -> bool {
+        self.decl_fields.is_empty()
+            && self.fn_returns.is_empty()
+            && self.method_owners.is_empty()
+            && self.deferred_receivers.is_empty()
+    }
 }
 
 #[cfg(test)]

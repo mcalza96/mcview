@@ -1,0 +1,391 @@
+//! Long MCP answers of `mcview_orient`, abbreviated without hiding
+//! anything: short answers stay as they are; a long one keeps its nearest
+//! evidence, says how much is left out and how to get it (`full: true`).
+
+use std::collections::BTreeMap;
+
+use mcview_views::graph::Graph;
+use mcview_views::sequence::{ReachByFile, ReachOutcome};
+use serde_json::{json, Map, Value};
+
+/// Above this many characters an answer is abbreviated.
+const ORIENT_LIMIT: usize = 8_000;
+const IMPACT_LIMIT: usize = 12_000;
+/// The file list of an impact answer is given whole up to this size.
+const IMPACT_MAX: usize = 24_000;
+
+fn pretty_len(v: &Value) -> usize {
+    serde_json::to_string_pretty(v).map_or(0, |s| s.len())
+}
+
+fn compact_len(v: &Value) -> usize {
+    serde_json::to_string(v).map_or(0, |s| s.len())
+}
+
+/// Shortens every list longer than `cap`, at any depth, leaving the number
+/// of missing items next to it as `<key>_omitted`.
+fn cap_lists(v: &mut Value, cap: usize) {
+    match v {
+        Value::Object(o) => {
+            let mut omitted: Vec<(String, usize)> = Vec::new();
+            for (k, x) in o.iter_mut() {
+                if let Value::Array(a) = x {
+                    if a.len() > cap {
+                        omitted.push((format!("{k}_omitted"), a.len() - cap));
+                        a.truncate(cap);
+                    }
+                }
+                cap_lists(x, cap);
+            }
+            for (k, n) in omitted {
+                let before = o.get(&k).and_then(Value::as_u64).unwrap_or(0);
+                o.insert(k, Value::from(before + n as u64));
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| cap_lists(x, cap)),
+        _ => {}
+    }
+}
+
+/// `mcview_orient`: same-name lists go first, they are the least specific
+/// to the target; then every list, a little shorter each time.
+pub(crate) fn orient(v: &mut Value) {
+    if pretty_len(v) <= ORIENT_LIMIT {
+        return;
+    }
+    if let Some(h) = v.get_mut("homonyms") {
+        cap_lists(h, 5);
+    }
+    for cap in [40, 20, 10, 5, 3] {
+        if pretty_len(v) <= ORIENT_LIMIT {
+            break;
+        }
+        cap_lists(v, cap);
+    }
+    v["abbreviated"] = Value::from(
+        "Long answer: each `*_omitted` counts the items left out of the list it names. Repeat the call with `full: true` to get them all.",
+    );
+}
+
+/// `mcview_process` with `all` and `full`: every reached symbol under its
+/// file, the files with no code apart. The weighted list is left out: it repeats
+/// symbols that are already here, and the call without `full` gives it.
+pub(crate) fn reach(v: &mut Value, graph: &Graph, outcome: &ReachOutcome) {
+    let (Value::Object(m), ReachOutcome::Reached(r)) = (v, outcome) else {
+        return;
+    };
+    for k in ["symbols", "floor", "not_listed"] {
+        m.remove(k);
+    }
+    let by_file = ReachByFile::new(graph, r);
+    for (key, part) in [
+        ("files", &by_file.code),
+        ("files_to_check", &by_file.to_check),
+        ("files_only_types", &by_file.only_types),
+    ] {
+        if key == "files" || !part.is_empty() {
+            m.insert(key.to_owned(), json!(part));
+        }
+    }
+    let mut note = "Every reached symbol, as `line:name` under its file. `files`: code reached by calls. `files_to_check`: only a type leads there; a call may still. `files_only_types`: mcview found no function or class in the file. A final `~` marks a symbol only a type leads to.".to_owned();
+    if r.weak_only.is_some() {
+        note.push_str(" All of it stands on firm links; `weak_only` counts what doubtful ones would add, NOT listed here.");
+    }
+    m.insert("list".to_owned(), Value::from(note));
+}
+
+/// That answer as text: one line per file instead of one per symbol.
+pub(crate) fn reach_text(payload: &Value) -> Option<String> {
+    let shown = crate::cmd_common::json_for_display(payload.clone());
+    let m = shown.as_object()?;
+    if !(m.contains_key("list") && m.contains_key("files")) {
+        return None;
+    }
+    let text = |v: &Value| serde_json::to_string(v).unwrap_or_default();
+    let entries: Vec<String> = m
+        .iter()
+        .map(|(k, v)| match v.as_object() {
+            Some(files) if k.starts_with("files") && !files.is_empty() => {
+                let rows: Vec<String> = files
+                    .iter()
+                    .map(|(f, s)| format!("{}:{}", text(&Value::from(f.as_str())), text(s)))
+                    .collect();
+                format!("\"{k}\": {{\n{}\n}}", rows.join(",\n"))
+            }
+            _ => format!("\"{k}\": {}", text(v)),
+        })
+        .collect();
+    Some(format!("{{\n{}\n}}", entries.join(",\n")))
+}
+
+/// A folder: its own files, its subfolders and how many files are below.
+#[derive(Default)]
+struct Folder {
+    files: Vec<String>,
+    folders: BTreeMap<String, Folder>,
+    total: usize,
+    open: bool,
+}
+
+impl Folder {
+    fn new(paths: &[String]) -> Self {
+        let mut root = Self::default();
+        for p in paths {
+            root.add(p);
+        }
+        root.join_single();
+        root
+    }
+
+    fn add(&mut self, path: &str) {
+        self.total += 1;
+        match path.split_once('/') {
+            Some((dir, rest)) => self
+                .folders
+                .entry(format!("{dir}/"))
+                .or_default()
+                .add(rest),
+            None => self.files.push(path.to_owned()),
+        }
+    }
+
+    /// `a/` that only holds `b/` is one entry, `a/b/`.
+    fn join_single(&mut self) {
+        self.folders = std::mem::take(&mut self.folders)
+            .into_iter()
+            .map(|(mut name, mut f)| {
+                while f.files.is_empty() && f.folders.len() == 1 {
+                    if let Some((n, inner)) = f.folders.pop_first() {
+                        name.push_str(&n);
+                        f = inner;
+                    }
+                }
+                f.join_single();
+                (name, f)
+            })
+            .collect();
+    }
+
+    /// Characters that listing the direct content of this folder adds.
+    fn cost(&self) -> usize {
+        let files: usize = self.files.iter().map(|f| f.len() + 3).sum();
+        let folders: usize = self.folders.keys().map(|d| d.len() + 9).sum();
+        files + folders + 8
+    }
+
+    fn cost_all(&self) -> usize {
+        self.cost() + self.folders.values().map(Self::cost_all).sum::<usize>()
+    }
+
+    /// Opens folders level by level, the cheapest first, while they fit; the
+    /// ones left closed are shown as their number of files.
+    fn open(&mut self, mut room: usize) {
+        let mut level = vec![self];
+        while !level.is_empty() {
+            level.sort_by_key(|f| f.cost());
+            let mut next = Vec::new();
+            for f in level {
+                let cost = f.cost();
+                if cost <= room {
+                    room -= cost;
+                    f.open = true;
+                    next.extend(f.folders.values_mut());
+                }
+            }
+            level = next;
+        }
+    }
+
+    fn json(&self) -> Value {
+        if !self.open {
+            return Value::from(self.total);
+        }
+        let files = Value::from(self.files.clone());
+        if self.folders.is_empty() {
+            return files;
+        }
+        let mut o: Map<String, Value> = self
+            .folders
+            .iter()
+            .map(|(d, f)| (d.clone(), f.json()))
+            .collect();
+        if !self.files.is_empty() {
+            o.insert("./".to_owned(), files);
+        }
+        Value::Object(o)
+    }
+}
+
+fn strings(v: Option<&Value>) -> Vec<String> {
+    v.and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// The `type_only` block of every symbol that has one.
+fn type_only(v: &mut Value) -> impl Iterator<Item = &mut Map<String, Value>> {
+    v.get_mut("impact")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.get_mut("type_only")?.as_object_mut())
+}
+
+/// `mcview_orient` with `impact: true`. The rows arrive nearest first: the
+/// ones that fit keep their evidence, every other file goes by folder.
+pub(crate) fn impact(v: &mut Value) {
+    // Files reached only through a type: their names; the path of each
+    // one comes with `full: true`.
+    for t in type_only(v) {
+        t.remove("product");
+        t.retain(|_, x| *x != 0 && x.as_array().is_none_or(|a| !a.is_empty()));
+    }
+    if compact_len(v) <= IMPACT_LIMIT {
+        return;
+    }
+    for t in type_only(v) {
+        for (list, tree) in [("product_files", "product_tree"), ("other_files", "other_tree")] {
+            if let Some(l) = t.remove(list) {
+                let mut files = Folder::new(&strings(Some(&l)));
+                files.open(IMPACT_LIMIT / 8);
+                t.insert(tree.to_owned(), files.json());
+            }
+        }
+    }
+    let total = compact_len(v);
+    let Some(symbols) = v.get_mut("impact").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let share = symbols.len().max(1);
+    let listed: usize = symbols
+        .iter()
+        .flat_map(|s| ["product", "product_files", "other_files"].map(|k| &s[k]))
+        .map(compact_len)
+        .sum();
+    // What no abbreviation touches: caveat, scope, ambiguous uses…
+    let limit = IMPACT_LIMIT.saturating_sub(total.saturating_sub(listed)) / share;
+    for s in symbols {
+        let Some(o) = s.as_object_mut() else { continue };
+        let mut files = Folder::new(&strings(o.get("product_files")));
+        let mut other = Folder::new(&strings(o.get("other_files")));
+        // The list is what was asked for: it goes whole when it can.
+        let whole = files.cost_all();
+        let room = if whole <= IMPACT_MAX / share { whole } else { limit / 2 };
+        files.open(room);
+        other.open(limit / 8);
+        // Evidence gets what the names leave free, and never less than a
+        // sixth: without it the list cannot be checked.
+        let room = limit.saturating_sub(room + limit / 8).max(limit / 6);
+        let mut used = 0;
+        let mut omitted = 0;
+        if let Some(rows) = o.get_mut("product").and_then(Value::as_array_mut) {
+            let keep = rows
+                .iter()
+                .take_while(|r| {
+                    used += compact_len(r) + 10;
+                    used <= room
+                })
+                .count();
+            omitted = rows.len() - keep;
+            rows.truncate(keep);
+        }
+        o.remove("product_files");
+        o.remove("other_files");
+        o.insert("product_omitted".to_owned(), Value::from(omitted));
+        o.insert("product_tree".to_owned(), files.json());
+        o.insert("other_tree".to_owned(), other.json());
+    }
+    v["abbreviated"] = Value::from(
+        "Long answer: `product` has the nearest files with their evidence and `product_tree` has all of them by folder; a number instead of names is how many files that folder has. For every row and name, repeat the call with `full: true`, or run `mcview --orient TARGET --impact --json`.",
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn files_in(v: &Value, prefix: &str, out: &mut Vec<String>) -> usize {
+        match v {
+            Value::Array(a) => {
+                out.extend(a.iter().filter_map(Value::as_str).map(|f| format!("{prefix}{f}")));
+                a.len()
+            }
+            Value::Object(o) => o
+                .iter()
+                .map(|(k, x)| {
+                    let below = if k == "./" { prefix.to_owned() } else { format!("{prefix}{k}") };
+                    files_in(x, &below, out)
+                })
+                .sum(),
+            n => n.as_u64().map_or(0, |n| n as usize),
+        }
+    }
+
+    fn impact_of(n: usize) -> (Value, Vec<String>) {
+        let files: Vec<String> = (0..n)
+            .map(|i| format!("packages/part{}/src/widgets/widget_{i}.ts", i % 90))
+            .collect();
+        let rows: Vec<Value> = files
+            .iter()
+            .map(|f| json!({"file": f, "line": 3, "uses_text": "render(value)", "distance": 1}))
+            .collect();
+        let v = json!({"caveat": "c", "impact": [{
+            "symbol": "draw", "product_total": n, "product": rows,
+            "product_files": files, "other_total": 0, "other_files": []
+        }]});
+        (v, files)
+    }
+
+    #[test]
+    fn a_short_answer_is_untouched() {
+        let (mut v, _) = impact_of(5);
+        let before = v.clone();
+        impact(&mut v);
+        assert_eq!(v, before);
+        let mut o = json!({"target": "a.ts", "homonyms": [{"name": "x", "files": ["b.ts"]}]});
+        let before = o.clone();
+        orient(&mut o);
+        assert_eq!(o, before);
+    }
+
+    #[test]
+    fn a_medium_impact_names_every_file() {
+        let (mut v, mut files) = impact_of(300);
+        impact(&mut v);
+        let s = &v["impact"][0];
+        let mut named = Vec::new();
+        assert_eq!(files_in(&s["product_tree"], "", &mut named), 300);
+        named.sort();
+        files.sort();
+        assert_eq!(named, files);
+    }
+
+    #[test]
+    fn a_huge_impact_is_bounded_and_its_counts_add_up() {
+        let (mut v, files) = impact_of(5000);
+        impact(&mut v);
+        assert!(compact_len(&v) < 32_000, "{}", compact_len(&v));
+        let s = &v["impact"][0];
+        let shown = s["product"].as_array().unwrap().len();
+        assert!(shown > 0);
+        assert_eq!(shown as u64 + s["product_omitted"].as_u64().unwrap(), 5000);
+        let mut named = Vec::new();
+        assert_eq!(files_in(&s["product_tree"], "", &mut named), 5000);
+        assert!(named.iter().all(|f| files.contains(f)));
+        assert!(v["abbreviated"].as_str().unwrap().contains("full: true"));
+    }
+
+    #[test]
+    fn a_long_orientation_counts_what_it_leaves_out() {
+        let files: Vec<String> = (0..900).map(|i| format!("src/story_{i}.tsx")).collect();
+        let mut v = json!({"target": "a.tsx", "homonyms": [{"name": "Usage", "files": files}]});
+        orient(&mut v);
+        assert!(pretty_len(&v) <= ORIENT_LIMIT);
+        let h = &v["homonyms"][0];
+        let shown = h["files"].as_array().unwrap().len() as u64;
+        assert_eq!(shown + h["files_omitted"].as_u64().unwrap(), 900);
+    }
+}

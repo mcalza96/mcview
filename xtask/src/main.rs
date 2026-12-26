@@ -540,14 +540,33 @@ struct Tiempo {
 }
 
 /// The compile seconds cargo itself reported (`Finished ... in X.XXs` on
-/// stderr), when it printed one.
+/// stderr), when it printed one. Past a minute cargo prints `Xm Ys`
+/// (`in 1m 23.45s`): sum both parts, or a long Windows compile reads as
+/// no compile time at all (T-RUST-19EK, from the 2026-12-23 run logs).
 fn tiempo_de_compilacion(stderr: &str) -> Option<f64> {
     let mut hallado = None;
     for linea in stderr.lines() {
         if linea.contains("Finished") {
             if let Some((_, resto)) = linea.rsplit_once(" in ") {
-                if let Ok(seg) = resto.trim().trim_end_matches('s').parse::<f64>() {
-                    hallado = Some(seg);
+                let mut total = 0.0f64;
+                let mut vale = !resto.trim().is_empty();
+                for token in resto.split_whitespace() {
+                    if let Some(min) = token.strip_suffix('m') {
+                        match min.parse::<f64>() {
+                            Ok(min) => total += min * 60.0,
+                            Err(_) => vale = false,
+                        }
+                    } else if let Some(seg) = token.strip_suffix('s') {
+                        match seg.parse::<f64>() {
+                            Ok(seg) => total += seg,
+                            Err(_) => vale = false,
+                        }
+                    } else {
+                        vale = false;
+                    }
+                }
+                if vale {
+                    hallado = Some(total);
                 }
             }
         }
@@ -1053,8 +1072,8 @@ mod tests {
         // Punto 4: extract recorre los fixtures de todos los crates sin
         // depender de ellos; un cambio bajo tests/ no puede quedar fuera.
         let repo = repo();
-        let base = commit(repo.path(), &[("crates/views/tests/parity.rs", "a\n")]);
-        let head = commit(repo.path(), &[("crates/views/tests/parity.rs", "b\n")]);
+        let base = commit(repo.path(), &[("crates/views/tests/it/parity.rs", "a\n")]);
+        let head = commit(repo.path(), &[("crates/views/tests/it/parity.rs", "b\n")]);
         assert_eq!(
             alcance(repo.path(), &pedido(&["mcview-views"]), false, Some(&base), Some(&head)).0,
             Alcance::Workspace
@@ -1146,8 +1165,8 @@ mod tests {
         // completo en el merge, pero en la entrega corren los paquetes
         // pedidos y se dice en una línea que la selección es parcial.
         let repo = repo();
-        let base = commit(repo.path(), &[("crates/views/tests/parity.rs", "a\n")]);
-        let head = commit(repo.path(), &[("crates/views/tests/parity.rs", "b\n")]);
+        let base = commit(repo.path(), &[("crates/views/tests/it/parity.rs", "a\n")]);
+        let head = commit(repo.path(), &[("crates/views/tests/it/parity.rs", "b\n")]);
         let (a, motivo) = alcance_entrega(repo.path(), &pedido(&["mcview-views"]), Some(&base), Some(&head));
         assert_eq!(a, sel(&["mcview-views"]));
         assert!(
@@ -1264,6 +1283,17 @@ mod tests {
         let stderr = "   Compiling alfa v0.1.0\n    Finished `test` profile [unoptimized] target(s) in 12.34s\n";
         assert_eq!(tiempo_de_compilacion(stderr), Some(12.34));
         assert_eq!(tiempo_de_compilacion("sin compilar\n"), None);
+    }
+
+    #[test]
+    fn tiempo_de_compilacion_lee_minutos_y_segundos() {
+        // T-RUST-19EK: una corrida de Windows de 252 s no dejaba línea
+        // `(compilar Xs)` en el registro; cargo imprime `1m 23.45s` pasado
+        // el minuto y el parser solo aceptaba segundos sueltos.
+        let stderr = "    Finished `test` profile [unoptimized] target(s) in 1m 23.45s\n";
+        assert_eq!(tiempo_de_compilacion(stderr), Some(83.45));
+        let stderr = "    Finished `test` profile [unoptimized] target(s) in 2m 3s\n";
+        assert_eq!(tiempo_de_compilacion(stderr), Some(123.0));
     }
 
     #[test]

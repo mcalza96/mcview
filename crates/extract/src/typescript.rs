@@ -13,7 +13,10 @@
 //! * reference sites for `identifier`, `type_identifier`,
 //!   `nested_type_identifier`, `property_identifier` (weight
 //!   `ATTRIBUTE_WEIGHT`, non-lexical), `shorthand_property_identifier` and
-//!   JSX element names, in walk order;
+//!   JSX element names, in walk order — plus, since T-RUST-19EX, one firm
+//!   site per export named by an `import("<literal>").then(cb)` callback,
+//!   with the literal in `path` and the generic by-name site of that same
+//!   `m.X` suppressed;
 //! * one skeleton per function symbol (`ts.py:skeleton` over the body's
 //!   top-level statements via `ts.py:_shape`), so `duplicates::analyze`
 //!   has shapes to queue (T-RUST-18L).
@@ -24,9 +27,10 @@
 //! finds no Python def and yields `[]` for every TS file.
 
 use crate::children_of;
+use crate::ts_receptores;
 use mcview_facts::{
-    AwaitStep, DecoratorEntry, FileFacts, FunctionWaits, ImportBinding, LocaleScope, Reexport,
-    RefSite, SkeletonEntry, SuspenseBoundary, SymbolFact,
+    AwaitStep, ConstMember, ConstTable, ConstUse, DecoratorEntry, FileFacts, FunctionWaits,
+    ImportBinding, LocaleScope, MethodOwner, Reexport, RefSite, SkeletonEntry, SuspenseBoundary, SymbolFact,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
@@ -193,7 +197,11 @@ fn ligan_field(kind: &str) -> Option<&'static str> {
 
 /// `ts.py:_WRAP_FUNCTION`: calls that wrap a function and return a function.
 /// T-RUST-19J retorno 2: entra `unstable_cache` (el `cache` de datos de
-/// Next; el `cfg = buildConfig(…)` de paridad sigue fuera a propósito).
+/// Next). T-RUST-19FF: la lista fija ya no es la única vía — ver
+/// [`is_functional`]: una llamada a un nombre simple con una función
+/// escrita ahí mismo como argumento directo también cuenta, sea cual
+/// sea el nombre de la envoltura, pero solo en una constante de módulo
+/// con identificador simple (retorno T-RUST-19FF).
 const WRAP_FUNCTION: &[&str] = &[
     "memo",
     "forwardRef",
@@ -220,34 +228,269 @@ fn declared_name(node: Node, src: &str) -> Option<String> {
         .map(|n| text(n, src).to_owned())
 }
 
-/// `ts.py:_walk`: preorder, children left to right.
+/// T-RUST-19FF (retorno, punto 2): ¿el declarador es una constante de
+/// **módulo**? Su declaración directa cuelga del `program`, sola o bajo
+/// un `export_statement` de nivel superior. Dentro de una función (o de
+/// cualquier otro bloque) no lo es.
+fn es_constante_de_modulo(node: Node) -> bool {
+    let Some(decl) = node.parent() else {
+        return false;
+    };
+    if !matches!(decl.kind(), "lexical_declaration" | "variable_declaration") {
+        return false;
+    }
+    match decl.parent() {
+        Some(p) if p.kind() == "program" => true,
+        Some(p) if p.kind() == "export_statement" => {
+            p.parent().map(|g| g.kind() == "program").unwrap_or(false)
+        }
+        _ => false,
+    }
+}
+
 /// `ts.py:_is_functional`.
+///
+/// T-RUST-19FF (punto 2): además de la lista fija [`WRAP_FUNCTION`], una
+/// llamada a un **nombre simple** (el callee es un `identifier` pelado,
+/// sin punto) que recibe una función **escrita ahí mismo** como primer
+/// argumento vuelve función a la constante, sea cual sea el nombre de la
+/// envoltura (`export const camel = memoizar((s) => …)`). La regla de
+/// forma descarta las dos trampas corrientes:
+/// - un método de un valor (`const n = lista.map((x) => …)`): el callee
+///   es un `member_expression`, no un nombre simple — no cuenta (salvo
+///   que el último segmento esté en la lista fija, como `React.memo`);
+/// - una función dentro de un objeto argumento
+///   (`const srv = crear({ alIniciar: () => … })`): no es argumento
+///   directo de la llamada, así que tampoco cuenta;
+/// - una función después de otro argumento
+///   (`const r = relations(tabla, (h) => …)`): configura un valor, no
+///   es lo envuelto — tampoco cuenta.
+///
+/// Retorno T-RUST-19FF: la vía genérica vale **solo** para una constante
+/// de módulo (exportada o no) cuyo nombre es un identificador simple, no
+/// un patrón. Una constante local conserva la conducta de `main`: dentro
+/// de una función, `const total = useMemo(() => …, [x])` es un valor, y
+/// `const { result } = renderHook(() => …)` nunca crea un símbolo con el
+/// texto del patrón. La vía de [`WRAP_FUNCTION`] no cambia, tampoco
+/// dentro de funciones.
 fn is_functional(node: Node, src: &str) -> bool {
     let Some(v) = node.child_by_field_name("value") else {
         return false;
     };
-    match v.kind() {
-        "arrow_function" | "function_expression" | "function" => true,
-        "call_expression" => {
-            let Some(f) = v.child_by_field_name("function") else {
-                return false;
-            };
-            let last = text(f, src).rsplit('.').next().unwrap_or("");
-            if !WRAP_FUNCTION.contains(&last) {
-                return false;
-            }
-            let Some(args) = v.child_by_field_name("arguments") else {
-                return false;
-            };
-            children_of(args).iter().any(|h| {
-                matches!(
-                    h.kind(),
-                    "arrow_function" | "function_expression" | "function" | "identifier"
-                )
-            })
-        }
-        _ => false,
+    if es_funcion_escrita(v.kind()) {
+        return true;
     }
+    if v.kind() == "call_expression" {
+        // Fixed list: any argument that is a function or a name (`memo(G)`),
+        // also inside functions.
+        let last = v
+            .child_by_field_name("function")
+            .map_or("", |f| text(f, src).rsplit('.').next().unwrap_or(""));
+        if WRAP_FUNCTION.contains(&last)
+            && v.child_by_field_name("arguments").is_some_and(|args| {
+                children_of(args)
+                    .iter()
+                    .any(|h| es_funcion_escrita(h.kind()) || h.kind() == "identifier")
+            })
+        {
+            return true;
+        }
+    }
+    node.child_by_field_name("name")
+        .is_some_and(|n| n.kind() == "identifier")
+        && es_constante_de_modulo(node)
+        && funcion_envuelta(v, src).is_some()
+}
+
+fn es_funcion_escrita(kind: &str) -> bool {
+    matches!(kind, "arrow_function" | "function_expression" | "function")
+}
+
+/// The function a call wraps: its first argument, written right there or
+/// itself a wrapping call (`memo(forwardRef(() => …))`). The callee may be a
+/// name, a call (`create()(fn)`) or a method of a chain that starts with a call
+/// (`create().handler(fn)`, [`parte_de_una_llamada`]), except the language's
+/// own methods that take a function and return data ([`METODOS_DE_DATOS`]).
+fn funcion_envuelta<'a>(valor: Node<'a>, src: &str) -> Option<Node<'a>> {
+    let mut v = valor;
+    loop {
+        while matches!(
+            v.kind(),
+            "parenthesized_expression"
+                | "as_expression"
+                | "satisfies_expression"
+                | "non_null_expression"
+        ) {
+            v = v.named_child(0)?;
+        }
+        if es_funcion_escrita(v.kind()) {
+            return Some(v);
+        }
+        if v.kind() != "call_expression" {
+            return None;
+        }
+        let f = v.child_by_field_name("function")?;
+        if f.kind() == "member_expression" {
+            let m = text(f.child_by_field_name("property")?, src);
+            if !WRAP_FUNCTION.contains(&m)
+                && (METODOS_DE_DATOS.contains(&m) || !parte_de_una_llamada(f))
+            {
+                return None;
+            }
+        } else if !matches!(f.kind(), "identifier" | "call_expression") {
+            return None;
+        }
+        v = children_of(v.child_by_field_name("arguments")?)
+            .into_iter()
+            .find(|h| h.is_named() && h.kind() != "comment")?;
+    }
+}
+
+/// Whether a method chain starts by calling a function by its name
+/// (`create().use(x).handler`), as opposed to hanging from a name
+/// (`z.object({}).refine`, `vi.fn`), where the result is that library's data.
+fn parte_de_una_llamada(metodo: Node) -> bool {
+    let mut n = metodo;
+    loop {
+        let hijo = match n.kind() {
+            "member_expression" => n.child_by_field_name("object"),
+            "call_expression" => n.child_by_field_name("function"),
+            _ => return false,
+        };
+        let Some(hijo) = hijo else {
+            return false;
+        };
+        if n.kind() == "call_expression" && hijo.kind() == "identifier" {
+            return true;
+        }
+        n = hijo;
+    }
+}
+
+/// Methods of the JavaScript standard library whose first argument is a
+/// function and whose result is data (Array, Promise, String, Iterator).
+const METODOS_DE_DATOS: &[&str] = &[
+    "catch",
+    "every",
+    "filter",
+    "finally",
+    "find",
+    "findIndex",
+    "findLast",
+    "findLastIndex",
+    "flatMap",
+    "forEach",
+    "map",
+    "reduce",
+    "reduceRight",
+    "some",
+    "sort",
+    "then",
+    "toSorted",
+];
+
+/// T-RUST-19FF (punto 1): ids de nodo de las **firmas** de sobrecarga que
+/// no son símbolo propio. En cada contenedor de sentencias (`program`,
+/// `statement_block`), una racha de declaraciones de función **seguidas**
+/// (hermanas directas, tras desenvolver `export`/`declare`), con el mismo
+/// nombre y **al menos una firma sin cuerpo** (`function_signature`), es
+/// una sola función: si la racha trae cuerpo, quedan los cuerpos (la
+/// implementación) y se suprimen las firmas; si solo hay firmas (`.d.ts`,
+/// `declare`, bloque ambiental), queda la primera. Dos funciones del
+/// mismo nombre en contenedores distintos (otro ámbito, otra clase, ramas
+/// de un `if`) nunca se juntan, y dos cuerpos seguidos sin firmas tampoco
+/// (redeclaración corriente, no sobrecarga). T-RUST-19FM: los comentarios
+/// entre hermanas no cortan la racha; otra sentencia entre medio sí.
+fn firmas_sobrecarga_suprimidas(root: Node, src: &str) -> BTreeSet<usize> {
+    fn desenvolver(mut n: Node) -> Node {
+        loop {
+            if !matches!(n.kind(), "export_statement" | "ambient_declaration") {
+                return n;
+            }
+            match n
+                .child_by_field_name("declaration")
+                // `declare function …`: el `ambient_declaration` no siempre
+                // expone el campo `declaration`; su único hijo nombrado es
+                // la firma.
+                .or_else(|| children_of(n).into_iter().find(|h| h.is_named()))
+            {
+                Some(d) => n = d,
+                None => return n,
+            }
+        }
+    }
+    let mut suprimidas = BTreeSet::new();
+    for cont in crate::walk_nodes(root) {
+        if !matches!(cont.kind(), "program" | "statement_block" | "class_body") {
+            continue;
+        }
+        // Rachas de hermanas con nombre: (nodo, ¿sin cuerpo?) por sentencia.
+        let mut racha: Vec<(usize, bool)> = Vec::new();
+        let mut nombre_racha: Option<String> = None;
+        let cerrar = |racha: &mut Vec<(usize, bool)>, suprimidas: &mut BTreeSet<usize>| {
+            if racha.is_empty() {
+                return;
+            }
+            let hay_cuerpo = racha.iter().any(|(_, sin_cuerpo)| !sin_cuerpo);
+            let hay_firma = racha.iter().any(|(_, sin_cuerpo)| *sin_cuerpo);
+            if !hay_firma {
+                racha.clear();
+                return;
+            }
+            if hay_cuerpo {
+                for (id, sin_cuerpo) in racha.iter() {
+                    if *sin_cuerpo {
+                        suprimidas.insert(*id);
+                    }
+                }
+            } else {
+                for (id, _) in racha.iter().skip(1) {
+                    suprimidas.insert(*id);
+                }
+            }
+            racha.clear();
+        };
+        for hija in children_of(cont) {
+            if !hija.is_named() {
+                continue;
+            }
+            // T-RUST-19FM: un comentario (línea, bloque o JSDoc) entre
+            // firmas, o entre la última firma y el cuerpo, no corta la
+            // racha; cualquier otra sentencia entre medio sí.
+            if hija.kind() == "comment" {
+                continue;
+            }
+            let decl = desenvolver(hija);
+            let es_funcion = declares_kind(decl.kind()) == Some("function");
+            let nombre = if es_funcion {
+                declared_name(decl, src).filter(|s| !s.is_empty())
+            } else {
+                None
+            };
+            match nombre {
+                Some(nm) if nombre_racha.as_deref() == Some(nm.as_str()) => {
+                    racha.push((
+                        decl.id(),
+                        decl.child_by_field_name("body").is_none(),
+                    ));
+                }
+                Some(nm) => {
+                    cerrar(&mut racha, &mut suprimidas);
+                    nombre_racha = Some(nm);
+                    racha.push((
+                        decl.id(),
+                        decl.child_by_field_name("body").is_none(),
+                    ));
+                }
+                None => {
+                    cerrar(&mut racha, &mut suprimidas);
+                    nombre_racha = None;
+                }
+            }
+        }
+        cerrar(&mut racha, &mut suprimidas);
+    }
+    suprimidas
 }
 
 /// T-RUST-18V: inner text of a plain `string` node (`"x"`, `'x'`), quotes
@@ -368,6 +611,45 @@ fn es_modulo(nodes: &[Node]) -> bool {
     nodes
         .iter()
         .any(|n| matches!(n.kind(), "import_statement" | "export_statement"))
+}
+
+/// T-RUST-19FS (punto 2): `true` cuando el texto es un módulo CommonJS —
+/// una llamada pelada `require(…)`, un `module.exports` o un `exports.…`.
+/// Se mira el árbol, no el texto: la forma con espacios o entre comentarios
+/// no cuenta, y la estructura sí.
+fn es_js_commonjs(nodes: &[Node], src: &str) -> bool {
+    for &n in nodes {
+        match n.kind() {
+            "call_expression" => {
+                if let Some(f) = n.child_by_field_name("function") {
+                    if f.kind() == "identifier" && text(f, src) == "require" {
+                        return true;
+                    }
+                }
+            }
+            "member_expression" => {
+                let (Some(obj), Some(prop)) = (
+                    n.child_by_field_name("object"),
+                    n.child_by_field_name("property"),
+                ) else {
+                    continue;
+                };
+                if obj.kind() != "identifier"
+                    || !matches!(prop.kind(), "identifier" | "property_identifier")
+                {
+                    continue;
+                }
+                let obj = text(obj, src);
+                if obj == "exports"
+                    || (obj == "module" && text(prop, src) == "exports")
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// T-RUST-19C: la cláusula de un `import` estático en el árbol.
@@ -873,6 +1155,55 @@ fn default_exported_name(node: Node, src: &str) -> Option<String> {
     without_token
 }
 
+/// T-RUST-19FF (punto 3): pares (exportado, local) de esta
+/// `export_statement` sin `source`: `export { a as b }` → (`b`, `a`).
+/// El alias `default` no entra (vive en `default_exports`, igual que en
+/// [`named_exported_names`]); sin alias no hay par (el nombre exportado
+/// ya es el local). Guardas espejo de `named_exported_names`.
+fn export_aliases_de(node: Node, src: &str) -> Vec<(String, String)> {
+    if node.kind() != "export_statement" {
+        return Vec::new();
+    }
+    if node.child_by_field_name("source").is_some() {
+        return Vec::new();
+    }
+    if children_of(node)
+        .iter()
+        .any(|k| !k.is_named() && k.kind() == "default")
+    {
+        return Vec::new();
+    }
+    let mut out: Vec<(String, String)> = Vec::new();
+    for h in children_of(node) {
+        if !h.is_named() || h.kind() != "export_clause" {
+            continue;
+        }
+        for spec in children_of(h) {
+            if spec.kind() != "export_specifier" {
+                continue;
+            }
+            let Some(local) = spec
+                .child_by_field_name("name")
+                .map(|nm| text(nm, src).to_owned())
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let Some(alias) = spec
+                .child_by_field_name("alias")
+                .map(|a| text(a, src).to_owned())
+                .filter(|s| !s.is_empty() && s != "default" && *s != local)
+            else {
+                continue;
+            };
+            if !out.iter().any(|(exp, _)| exp == &alias) {
+                out.push((alias, local));
+            }
+        }
+    }
+    out
+}
+
 /// T-RUST-18T (retorno M-474): the names this `export_statement` exports BY
 /// NAME — never the default: `export function F`, `export const F = …`,
 /// `export { F }`, `export { F as G }` (the LOCAL name `F`, the one declared
@@ -959,6 +1290,253 @@ fn import_result_pattern(call: Node) -> Option<Node> {
     }
     let name = decl.child_by_field_name("name")?;
     (name.kind() == "object_pattern").then_some(name)
+}
+
+/// T-RUST-19EX: el patrón del objeto que recibe el primer parámetro de una
+/// función (`arrow_function` con o sin paréntesis, `function_expression`):
+/// el identificador pelado, el `object_pattern` de la desestructuración o
+/// nada (sin parámetro, o un `...rest`, que no es el módulo).
+fn patron_de_parametros(cb: Node) -> Option<Node> {
+    let params = cb
+        .child_by_field_name("parameter")
+        .or_else(|| cb.child_by_field_name("parameters"))?;
+    match params.kind() {
+        "identifier" | "object_pattern" => Some(params),
+        "formal_parameters" => {
+            for h in children_of(params) {
+                match h.kind() {
+                    "required_parameter" | "optional_parameter" => {
+                        return h.child_by_field_name("pattern");
+                    }
+                    "identifier" | "object_pattern" => return Some(h),
+                    // Un `...rest` como primer parámetro no es el módulo.
+                    "rest_pattern" => return None,
+                    _ => {}
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// T-RUST-19EX: nombres que ligan los parámetros de una función (el mismo
+/// recorrido de patrones de `names_of_pattern`, para la sombra de `m`).
+fn nombres_ligados_de_funcion(f: Node, src: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let Some(params) = f
+        .child_by_field_name("parameter")
+        .or_else(|| f.child_by_field_name("parameters"))
+    else {
+        return out;
+    };
+    if params.kind() == "formal_parameters" {
+        for h in children_of(params) {
+            match h.kind() {
+                "required_parameter" | "optional_parameter" => {
+                    if let Some(pat) = h.child_by_field_name("pattern") {
+                        out.extend(names_of_pattern(pat, src));
+                    }
+                }
+                "rest_pattern" => {
+                    for c in children_of(h) {
+                        out.extend(names_of_pattern(c, src));
+                    }
+                }
+                _ => out.extend(names_of_pattern(h, src)),
+            }
+        }
+    } else {
+        out.extend(names_of_pattern(params, src));
+    }
+    out
+}
+
+/// T-RUST-19EX: `true` cuando el cuerpo de `raiz` (sin entrar a funciones
+/// anidadas: abren su propio ámbito) declara `nombre` (declarador de
+/// variable o declaración con nombre): ese `nombre` sombreado ya no es el
+/// parámetro del callback. Es conservador a propósito: un `const m` en un
+/// bloque interno tapa también los usos fuera del bloque, nunca al revés.
+fn declara_nombre_en_cuerpo(raiz: Node, nombre: &str, src: &str) -> bool {
+    let mut pila: Vec<Node> = children_of(raiz);
+    while let Some(n) = pila.pop() {
+        if n.kind() == "variable_declarator" {
+            if let Some(pat) = n.child_by_field_name("name") {
+                if names_of_pattern(pat, src).contains(nombre) {
+                    return true;
+                }
+            }
+        }
+        if declares_kind(n.kind()).is_some()
+            && declared_name(n, src).as_deref() == Some(nombre)
+        {
+            return true;
+        }
+        if opens_other_scope(n.kind()) {
+            continue;
+        }
+        pila.extend(children_of(n));
+    }
+    false
+}
+
+/// T-RUST-19EX: recoge los `param.X` dentro del callback `cb` que sí nombran
+/// al módulo (sin sombra intermedia: parámetro de una función anidada,
+/// declaración en el cuerpo, `catch` o `for-in/of` que liguen `param`). Cada
+/// uso deja el nombre del export, el nodo del miembro, si es llamada, y los
+/// ids del objeto y la propiedad cuyo sitio genérico queda suprimido.
+fn recoge_miembros_del_modulo<'a>(
+    cb: Node<'a>,
+    param: &str,
+    src: &str,
+    usos: &mut Vec<(String, Node<'a>, bool)>,
+    suprimir: &mut Vec<usize>,
+) {
+    let tapado_inicial = declara_nombre_en_cuerpo(cb, param, src);
+    // (nodo, tapado, es_la_raiz): la raíz es el propio callback, cuyo
+    // parámetro es el módulo buscado, no una sombra.
+    let mut pila: Vec<(Node, bool, bool)> = vec![(cb, tapado_inicial, true)];
+    while let Some((n, tapado, es_raiz)) = pila.pop() {
+        let mut tapado = tapado;
+        if !es_raiz {
+            if opens_other_scope(n.kind())
+                && (nombres_ligados_de_funcion(n, src).contains(param)
+                    || declara_nombre_en_cuerpo(n, param, src))
+            {
+                tapado = true;
+            } else if n.kind() == "catch_clause" {
+                if let Some(pat) = n.child_by_field_name("parameter") {
+                    if names_of_pattern(pat, src).contains(param) {
+                        tapado = true;
+                    }
+                }
+            } else if n.kind() == "for_in_statement" {
+                if let Some(pat) = n.child_by_field_name("left") {
+                    if names_of_pattern(pat, src).contains(param) {
+                        tapado = true;
+                    }
+                }
+            }
+        }
+        if !tapado && n.kind() == "member_expression" {
+            if let Some(obj) = n.child_by_field_name("object") {
+                if obj.kind() == "identifier" && text(obj, src) == param {
+                    if let Some(prop) = n.child_by_field_name("property") {
+                        if prop.kind() == "property_identifier" {
+                            let nombre = text(prop, src).to_owned();
+                            if !nombre.is_empty() {
+                                let es_llamada = n.parent().is_some_and(|p| {
+                                    matches!(p.kind(), "call_expression" | "new_expression")
+                                        && p.child_by_field_name("function")
+                                            .is_some_and(|f| f.id() == n.id())
+                                });
+                                usos.push((nombre, n, es_llamada));
+                                suprimir.push(obj.id());
+                                suprimir.push(prop.id());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for h in children_of(n).into_iter().rev() {
+            pila.push((h, tapado, false));
+        }
+    }
+}
+
+/// T-RUST-19EX: entradas de un patrón de objeto de parámetro: el nombre
+/// exportado y el nodo de la entrada (`{ X }`, `{ X: Y }`, `{ X = … }`). Un
+/// `...rest` no nombra ningún export.
+fn entradas_patron_objeto<'a>(
+    patron: Node<'a>,
+    src: &str,
+    out: &mut Vec<(String, Node<'a>)>,
+) {
+    match patron.kind() {
+        "shorthand_property_identifier_pattern" => {
+            let nombre = text(patron, src).to_owned();
+            if !nombre.is_empty() {
+                out.push((nombre, patron));
+            }
+        }
+        "pair_pattern" => {
+            if let Some(k) = patron.child_by_field_name("key") {
+                let nombre = if k.kind() == "string" {
+                    string_value(k, src).unwrap_or_default()
+                } else {
+                    text(k, src).to_owned()
+                };
+                if !nombre.is_empty() {
+                    out.push((nombre, k));
+                }
+            }
+        }
+        "assignment_pattern" | "object_assignment_pattern" => {
+            if let Some(izq) = patron.child_by_field_name("left") {
+                entradas_patron_objeto(izq, src, out);
+            }
+        }
+        "object_pattern" => {
+            for h in children_of(patron) {
+                entradas_patron_objeto(h, src, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// T-RUST-19EX: usos firmes de `import("<literal>").then(cb)` — el patrón de
+/// `dynamic()`/`lazy()` de Next y React, también pelado. Con `m` como primer
+/// parámetro, cada `m.X` del callback nombra el export `X` del módulo del
+/// literal (formas `m.X`, `({ default: m.X })` y el cuerpo con `return`);
+/// con `({ X }) => …`, la propia entrada del patrón lo nombra. Devuelve el
+/// literal, los usos (nombre, nodo, es_llamada) y los ids de los nodos cuyo
+/// sitio genérico por nombre queda suprimido. Sin literal, sin `.then`
+/// directo sobre el `import()`, o con otro primer argumento del callback:
+/// nada (como hoy).
+fn usos_import_then<'a>(
+    call: Node<'a>,
+    src: &str,
+) -> Option<(String, Vec<(String, Node<'a>, bool)>, Vec<usize>)> {
+    if call.kind() != "call_expression" {
+        return None;
+    }
+    let f = call.child_by_field_name("function")?;
+    if f.kind() != "member_expression" {
+        return None;
+    }
+    let prop = f.child_by_field_name("property")?;
+    if text(prop, src) != "then" {
+        return None;
+    }
+    let objeto = f.child_by_field_name("object")?;
+    let lit = dynamic_import_literal(objeto, src)?;
+    let args = call.child_by_field_name("arguments")?;
+    let cb = args.named_child(0)?;
+    if !matches!(
+        cb.kind(),
+        "arrow_function" | "function_expression" | "function"
+    ) {
+        return None;
+    }
+    let patron = patron_de_parametros(cb)?;
+    let mut usos: Vec<(String, Node, bool)> = Vec::new();
+    let mut suprimir: Vec<usize> = Vec::new();
+    if patron.kind() == "identifier" {
+        let param = text(patron, src).to_owned();
+        if param.is_empty() {
+            return None;
+        }
+        recoge_miembros_del_modulo(cb, &param, src, &mut usos, &mut suprimir);
+    } else if patron.kind() == "object_pattern" {
+        let mut entradas: Vec<(String, Node)> = Vec::new();
+        entradas_patron_objeto(patron, src, &mut entradas);
+        for (nombre, nodo) in entradas {
+            usos.push((nombre, nodo, false));
+        }
+    }
+    Some((lit, usos, suprimir))
 }
 
 /// `ts.py:_reach_of`.
@@ -1498,26 +2076,1461 @@ fn directiva(raiz: Node, src: &str) -> String {
     out
 }
 
+/// T-RUST-19EY: nodos que solo viven en posición de tipo. Un nombre ahí
+/// dentro (un `typeof TABLE` de tipo, una anotación) nunca es un uso en
+/// ejecución ni un miembro nombrado por el valor de una tabla.
+fn es_solo_tipo(kind: &str) -> bool {
+    matches!(
+        kind,
+        "type_annotation"
+            | "type_query"
+            | "type_arguments"
+            | "generic_type"
+            | "nested_type_identifier"
+            | "type_identifier"
+            | "predefined_type"
+            | "union_type"
+            | "intersection_type"
+            | "parenthesized_type"
+            | "tuple_type"
+            | "object_type"
+            | "function_type"
+            | "literal_type"
+            | "template_literal_type"
+            | "import_type"
+            | "conditional_type"
+            | "mapped_type"
+            | "keyof_expression"
+            | "infer_type"
+            | "indexed_access_type"
+    )
+}
+
+/// T-RUST-19EY: nodos que ligan nombres para el resto de su cuerpo (el
+/// mismo criterio que `opens_other_scope`, más las firmas y métodos).
+fn es_funcion_paseo(kind: &str) -> bool {
+    matches!(
+        kind,
+        "arrow_function"
+            | "function_expression"
+            | "generator_function"
+            | "function_declaration"
+            | "generator_function_declaration"
+            | "function_signature"
+            | "method_definition"
+            | "function"
+    )
+}
+
+/// Tope del paseo recursivo de 19EY: pasado de aquí no se baja (sin
+/// miembros ni usos en ese rincón), nunca se desborda la pila.
+const PROFUNDIDAD_MAX_PASEO: u32 = 400;
+
+fn linea_de(n: Node) -> u32 {
+    (n.start_position().row + 1) as u32
+}
+
+/// Contexto del paseo de 19EY: en modo miembros recoge los nombres que
+/// el valor de una tabla nombra; en modo usos, los usos en ejecución de
+/// nombres plausibles de constante (`candidatos`).
+struct PaseoCtx<'a> {
+    /// Local de namespace importado → especificador crudo.
+    ns: &'a BTreeMap<String, String>,
+    /// T-RUST-19FL: nombre local ligado por desestructuración de un
+    /// `import("<literal>")` (`const { trabajo } = await import(…)`) →
+    /// especificador crudo. Solo los nombres que en todo el archivo
+    /// ligan un único literal: ante dos literales distintos manda la
+    /// duda y no entra.
+    dinamicos: &'a BTreeMap<String, String>,
+    /// T-RUST-19FL: enlace solo-tipo (`import type { Edi } from …`),
+    /// local → (importado, especificador crudo), como `importes_tipo`.
+    tipos: &'a BTreeMap<String, (String, String)>,
+    /// T-RUST-19FL (retorno 1): namespace solo-tipo
+    /// (`import type * as b from …`), local → especificador crudo. Solo
+    /// vale en posición de tipo (`typeof b.X`, `b.Tipo`); el paseo de
+    /// valores nunca lo sigue (no trae valores).
+    tipos_ns: &'a BTreeMap<String, String>,
+    candidatos: &'a BTreeSet<String>,
+    /// Ids de los valores de las tablas de nivel de módulo: en modo usos
+    /// no se bajan (esos nombres ya son miembros de su tabla, no usos).
+    saltar: &'a BTreeSet<usize>,
+    augmentacion: &'a [(usize, usize)],
+    miembros: bool,
+}
+
+/// T-RUST-19FL: el valor de un declarador desenvuelto de `await`:
+/// `import("<literal>")` pelado o con awaits encima, si no `None`.
+fn valor_import_dinamico(mut n: Node, src: &str) -> Option<String> {
+    loop {
+        n = desnuda_parens(n);
+        if n.kind() != "await_expression" {
+            break;
+        }
+        n = n.named_child(0)?;
+    }
+    dynamic_import_literal(desnuda_parens(n), src)
+}
+
+/// T-RUST-19FL: el objeto de un acceso pelado de `await`/paréntesis:
+/// `(await import("…")).X` y `await import("…")` sin paréntesis.
+fn pelado_de_await(n: Node) -> Node {
+    let mut cur = desnuda_parens(n);
+    while cur.kind() == "await_expression" {
+        match cur.named_child(0) {
+            Some(h) => cur = desnuda_parens(h),
+            None => break,
+        }
+    }
+    cur
+}
+
+/// T-RUST-19FL: nombres que un ámbito (función o programa) liga con un
+/// `import("<literal>")` propio — desestructurado (`const { x } = …`,
+/// nombre `x`) o entero (`const m = …`, nombre `m`, su espacio de
+/// nombres) — sin bajar a ámbitos anidados (cada uno suma los suyos al
+/// entrar). Un nombre ligado dos veces en el ámbito con literales
+/// distintos sale con el último: el ámbito manda sobre el de fuera.
+/// El `bool` dice si es el entero: en `m.x` el módulo exporta `x`, pero
+/// en `const { auth } = …; auth.x` exporta `auth`.
+fn dinamicos_declarados_en(ambito: Node, src: &str) -> BTreeMap<String, (String, bool)> {
+    let mut out: BTreeMap<String, (String, bool)> = BTreeMap::new();
+    let mut pila: Vec<Node> = children_of(ambito);
+    while let Some(n) = pila.pop() {
+        if opens_other_scope(n.kind()) {
+            continue;
+        }
+        if n.kind() == "variable_declarator" {
+            if let Some(v) = n.child_by_field_name("value") {
+                if let Some(lit) = valor_import_dinamico(v, src) {
+                    if let Some(nombre) = n.child_by_field_name("name") {
+                        match nombre.kind() {
+                            "identifier" => {
+                                out.insert(text(nombre, src).to_owned(), (lit, true));
+                            }
+                            "object_pattern" => {
+                                for h in children_of(nombre) {
+                                    if h.kind() == "shorthand_property_identifier_pattern" {
+                                        out.insert(text(h, src).to_owned(), (lit.clone(), false));
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        pila.extend(children_of(n));
+    }
+    out
+}
+
+/// T-RUST-19FL: enlaces dinámicos de todo el archivo para el paseo de
+/// constantes: (desestructurados → literal, variables de namespace →
+/// literal). Un nombre ligado con dos literales distintos en el archivo
+/// no entra en ninguno: sin un único origen no hay a qué resolver.
+fn enlaces_dinamicos_archivo(
+    nodes: &[Node],
+    src: &str,
+) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+    fn empuja(
+        mapa: &mut BTreeMap<String, String>,
+        conflictos: &mut BTreeSet<String>,
+        nombre: String,
+        lit: String,
+    ) {
+        if nombre.is_empty() || conflictos.contains(&nombre) {
+            return;
+        }
+        match mapa.get(&nombre) {
+            Some(previo) if *previo != lit => {
+                mapa.remove(&nombre);
+                conflictos.insert(nombre);
+            }
+            Some(_) => {}
+            None => {
+                mapa.insert(nombre, lit);
+            }
+        }
+    }
+    let mut desestructurados: BTreeMap<String, String> = BTreeMap::new();
+    let mut espacios: BTreeMap<String, String> = BTreeMap::new();
+    let mut conf_des: BTreeSet<String> = BTreeSet::new();
+    let mut conf_esp: BTreeSet<String> = BTreeSet::new();
+    for &n in nodes {
+        if n.kind() != "variable_declarator" {
+            continue;
+        }
+        let Some(v) = n.child_by_field_name("value") else {
+            continue;
+        };
+        let Some(lit) = valor_import_dinamico(v, src) else {
+            continue;
+        };
+        let Some(nombre) = n.child_by_field_name("name") else {
+            continue;
+        };
+        match nombre.kind() {
+            "identifier" => empuja(
+                &mut espacios,
+                &mut conf_esp,
+                text(nombre, src).to_owned(),
+                lit,
+            ),
+            "object_pattern" => {
+                for h in children_of(nombre) {
+                    if h.kind() == "shorthand_property_identifier_pattern" {
+                        empuja(
+                            &mut desestructurados,
+                            &mut conf_des,
+                            text(h, src).to_owned(),
+                            lit.clone(),
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    (desestructurados, espacios)
+}
+
+/// T-RUST-19FL: `true` cuando el identificador es el blanco de un
+/// `typeof` en posición de tipo (`typeof X`, o `typeof X<…>`, que parsea
+/// como `instantiation_expression` con `X` en el campo `function`). Con
+/// `import type { X }` solo el espacio de tipos trae su especificador.
+fn es_blanco_de_typeof(n: Node) -> bool {
+    let Some(p) = n.parent() else {
+        return false;
+    };
+    p.kind() == "type_query"
+        || (p.kind() == "instantiation_expression"
+            && p.parent().is_some_and(|q| q.kind() == "type_query")
+            && p.child_by_field_name("function").is_some_and(|f| f.id() == n.id()))
+}
+
+/// T-RUST-19FL: paseo de una posición de tipo dentro del valor o la
+/// anotación de una constante de módulo (modo miembros): cada nombre de
+/// tipo —`type_identifier`, el blanco de un `typeof`, los argumentos de
+/// tipo anidados— cuenta como miembro nombrado por la constante, con el
+/// especificador de su enlace solo-tipo cuando lo trae (`import type`),
+/// para que el grafo lo resuelva por módulo y nunca por coincidencia.
+/// Un local ligado tapa al import, como en el paseo de valores.
+/// T-RUST-19FL (retorno 1): en modo usos el mismo paseo emite
+/// `ConstUse` solo para un nombre que puede ser constante (candidato,
+/// enlace solo-tipo o namespace solo-tipo), así un alias o una firma
+/// que dicen `typeof const` quedan enlazados por `via` — nunca por
+/// arista: la mención de tipo no mueve niveles.
+#[allow(clippy::too_many_arguments)]
+fn paseo_tipo(
+    n: Node,
+    src: &str,
+    bound: &BTreeSet<String>,
+    dyn_bound: &BTreeMap<String, (String, bool)>,
+    prof: u32,
+    ctx: &PaseoCtx,
+    members: &mut Vec<ConstMember>,
+    uses: &mut Vec<ConstUse>,
+) {
+    if prof > PROFUNDIDAD_MAX_PASEO {
+        return;
+    }
+    if !ctx.augmentacion.is_empty() && bajo_augmentacion(n, ctx.augmentacion) {
+        return;
+    }
+    let emite = |name: &str, spec: &str, members: &mut Vec<ConstMember>| {
+        if name.is_empty() {
+            return;
+        }
+        let m = ConstMember {
+            name: name.to_owned(),
+            line: linea_de(n),
+            spec: spec.to_owned(),
+        };
+        if !members.contains(&m) {
+            members.push(m);
+        }
+    };
+    let emite_uso = |name: &str, spec: &str, uses: &mut Vec<ConstUse>| {
+        if name.is_empty() {
+            return;
+        }
+        let u = ConstUse {
+            line: linea_de(n),
+            name: name.to_owned(),
+            spec: spec.to_owned(),
+        };
+        if !uses.contains(&u) {
+            uses.push(u);
+        }
+    };
+    match n.kind() {
+        "type_identifier" => {
+            let nombre = text(n, src);
+            if bound.contains(nombre) {
+                return;
+            }
+            if let Some((importado, spec)) = ctx.tipos.get(nombre) {
+                if ctx.miembros {
+                    emite(importado, spec, members);
+                } else {
+                    emite_uso(importado, spec, uses);
+                }
+            } else {
+                let spec = dyn_bound
+                    .get(nombre)
+                    .map(|(spec, _)| spec)
+                    .or_else(|| ctx.dinamicos.get(nombre))
+                    .cloned()
+                    .unwrap_or_default();
+                if ctx.miembros {
+                    emite(nombre, &spec, members);
+                } else if !spec.is_empty() || ctx.candidatos.contains(nombre) {
+                    emite_uso(nombre, &spec, uses);
+                }
+            }
+        }
+        "nested_type_identifier" => {
+            let completo = text(n, src);
+            let partes: Vec<&str> = completo.split('.').collect();
+            if partes.len() > 1 && !bound.contains(partes[0]) {
+                let ultimo = partes[partes.len() - 1];
+                if let Some(spec) = ctx.ns.get(partes[0]) {
+                    if ctx.miembros {
+                        emite(ultimo, spec, members);
+                    } else if ctx.candidatos.contains(ultimo) {
+                        emite_uso(ultimo, spec, uses);
+                    }
+                    return;
+                }
+                if let Some(spec) = ctx.tipos_ns.get(partes[0]) {
+                    if ctx.miembros {
+                        emite(ultimo, spec, members);
+                    } else {
+                        emite_uso(ultimo, spec, uses);
+                    }
+                    return;
+                }
+            }
+            for h in children_of(n) {
+                if h.is_named() {
+                    paseo_tipo(h, src, bound, dyn_bound, prof + 1, ctx, members, uses);
+                }
+            }
+        }
+        "identifier" => {
+            let nombre = text(n, src);
+            let spec = dyn_bound.get(nombre).map(|(spec, _)| spec).or_else(|| {
+                if bound.contains(nombre) {
+                    None
+                } else {
+                    ctx.dinamicos.get(nombre)
+                }
+            });
+            if bound.contains(nombre) && spec.is_none() {
+                return;
+            }
+            if ctx.miembros {
+                // T-RUST-19FL (retorno 1): `typeof X` con `import type`
+                // sigue el enlace solo-tipo (nombre importado y spec),
+                // como el `type_identifier`; sin eso el miembro pelado
+                // no resolvía fuera del archivo.
+                if spec.is_none() {
+                    if let Some((importado, tspec)) = ctx.tipos.get(nombre) {
+                        emite(importado, tspec, members);
+                        return;
+                    }
+                }
+                emite(nombre, spec.cloned().unwrap_or_default().as_str(), members);
+            } else if let Some(spec) = spec {
+                emite_uso(nombre, spec, uses);
+            } else if let Some((importado, tspec)) = ctx.tipos.get(nombre) {
+                emite_uso(importado, tspec, uses);
+            } else if ctx.candidatos.contains(nombre) {
+                emite_uso(nombre, "", uses);
+            }
+        }
+        "member_expression" => {
+            if let Some(o) = n.child_by_field_name("object") {
+                if o.kind() == "identifier" {
+                    let base = text(o, src);
+                    if !bound.contains(base) {
+                        if let Some(p) = n.child_by_field_name("property") {
+                            let prop = text(p, src);
+                            if let Some(spec) = ctx.ns.get(base) {
+                                if ctx.miembros {
+                                    emite(prop, spec, members);
+                                } else if ctx.candidatos.contains(prop) {
+                                    emite_uso(prop, spec, uses);
+                                }
+                                return;
+                            }
+                            // T-RUST-19FL (retorno 1): `typeof b.X` con
+                            // namespace solo-tipo sigue su especificador.
+                            if let Some(spec) = ctx.tipos_ns.get(base) {
+                                if ctx.miembros {
+                                    emite(prop, spec, members);
+                                } else {
+                                    emite_uso(prop, spec, uses);
+                                }
+                                return;
+                            }
+                        }
+                    }
+                }
+                paseo_tipo(o, src, bound, dyn_bound, prof + 1, ctx, members, uses);
+            }
+        }
+        "import_type" => {
+            let lit = n
+                .child_by_field_name("source")
+                .and_then(|s| string_value(s, src));
+            if let (Some(lit), Some(nm)) = (lit, n.child_by_field_name("name")) {
+                let completo = text(nm, src);
+                let ultimo = completo.rsplit('.').next().unwrap_or("");
+                if ctx.miembros {
+                    emite(ultimo, &lit, members);
+                } else if ctx.candidatos.contains(ultimo) {
+                    emite_uso(ultimo, &lit, uses);
+                }
+            }
+        }
+        _ => {
+            for h in children_of(n) {
+                if h.is_named() && h.kind() != "comment" {
+                    paseo_tipo(h, src, bound, dyn_bound, prof + 1, ctx, members, uses);
+                }
+            }
+        }
+    }
+}
+
+/// Paseo léxico de valores (19EY) con ligadura por función: al entrar a
+/// una función se suman sus ligados (`ts_bound`, el mismo criterio plano
+/// de `locales`) y su propio nombre, así un parámetro o local homónimo
+/// tapa al nombre exterior. Las posiciones de tipo se podan por campo
+/// `type` y por clase de nodo; sin campo no se baja a la derecha de un
+/// par ni a la propiedad de un miembro (salvo el acceso por namespace,
+/// que se anota con su especificador).
+#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
+fn paseo_valor(
+    n: Node,
+    src: &str,
+    bound: &BTreeSet<String>,
+    dyn_bound: &BTreeMap<String, (String, bool)>,
+    prof: u32,
+    ctx: &PaseoCtx,
+    members: &mut Vec<ConstMember>,
+    uses: &mut Vec<ConstUse>,
+) {
+    if prof > PROFUNDIDAD_MAX_PASEO {
+        return;
+    }
+    let kind = n.kind();
+    if es_solo_tipo(kind) || kind == "import_statement" {
+        // T-RUST-19FL: una posición de tipo cuenta como miembro en
+        // modo miembros; en modo usos solo emite si nombra a una
+        // constante candidata (ver `paseo_tipo`, retorno 1).
+        if kind != "import_statement" {
+            paseo_tipo(n, src, bound, dyn_bound, prof, ctx, members, uses);
+        }
+        return;
+    }
+    if !ctx.augmentacion.is_empty() && bajo_augmentacion(n, ctx.augmentacion) {
+        return;
+    }
+    if !ctx.miembros && ctx.saltar.contains(&n.id()) {
+        return;
+    }
+    let propios: Option<BTreeSet<String>> =
+        if es_funcion_paseo(kind) || matches!(kind, "class_declaration" | "abstract_class_declaration") {
+            let mut ligan: BTreeSet<String> = bound.iter().cloned().collect();
+            ligan.extend(ts_bound(n, src));
+            if let Some(nm) = declared_name(n, src) {
+                if !nm.is_empty() {
+                    ligan.insert(nm);
+                }
+            }
+            Some(ligan)
+        } else {
+            None
+        };
+    let eff: &BTreeSet<String> = propios.as_ref().unwrap_or(bound);
+    // T-RUST-19FL: al entrar a una función, los nombres que ella liga
+    // con su propio `import()` dinámico (desestructurado o entero) son
+    // dinámicos en su interior aunque `ts_bound` los tape como locales.
+    let dyn_propios: Option<BTreeMap<String, (String, bool)>> = if es_funcion_paseo(kind) {
+        let mut ligan: BTreeMap<String, (String, bool)> = dyn_bound.clone();
+        // Un parámetro homónimo tapa al enlace dinámico exterior; un
+        // desestructurado propio de esta función vuelve a ligarlo.
+        for nm in nombres_ligados_de_funcion(n, src) {
+            ligan.remove(&nm);
+        }
+        ligan.extend(dinamicos_declarados_en(n, src));
+        Some(ligan)
+    } else if kind == "catch_clause" {
+        let mut ligan: BTreeMap<String, (String, bool)> = dyn_bound.clone();
+        if let Some(p) = n.child_by_field_name("parameter") {
+            for nm in names_of_pattern(p, src) {
+                ligan.remove(&nm);
+            }
+        }
+        Some(ligan)
+    } else {
+        None
+    };
+    let eff_dyn: &BTreeMap<String, (String, bool)> = dyn_propios.as_ref().unwrap_or(dyn_bound);
+    let anota_ns = |nombre: String, linea: u32, spec: &str,
+                    members: &mut Vec<ConstMember>,
+                    uses: &mut Vec<ConstUse>| {
+        if ctx.miembros {
+            let m = ConstMember {
+                name: nombre,
+                line: linea,
+                spec: spec.to_owned(),
+            };
+            if !members.contains(&m) {
+                members.push(m);
+            }
+        } else {
+            let u = ConstUse {
+                line: linea,
+                name: nombre,
+                spec: spec.to_owned(),
+            };
+            if !uses.contains(&u) {
+                uses.push(u);
+            }
+        }
+    };
+    match kind {
+        "identifier" | "shorthand_property_identifier" => {
+            let nombre = text(n, src);
+            // T-RUST-19FL: un nombre ligado por un `import()` dinámico
+            // (desestructurado o entero) vale con su especificador aunque
+            // el ámbito lo tenga ligado como local; cualquier otro local
+            // lo tapa como siempre.
+            let dyn_spec: Option<String> = eff_dyn.get(nombre).map(|(spec, _)| spec.clone()).or_else(|| {
+                if eff.contains(nombre) {
+                    None
+                } else {
+                    ctx.dinamicos.get(nombre).cloned()
+                }
+            });
+            if eff.contains(nombre) && dyn_spec.is_none() {
+                return;
+            }
+            if ctx.miembros {
+                let m = ConstMember {
+                    name: nombre.to_owned(),
+                    line: linea_de(n),
+                    spec: dyn_spec.unwrap_or_default(),
+                };
+                if !members.contains(&m) {
+                    members.push(m);
+                }
+            } else if dyn_spec.is_some() || ctx.candidatos.contains(nombre) {
+                let u = ConstUse {
+                    line: linea_de(n),
+                    name: nombre.to_owned(),
+                    spec: dyn_spec.unwrap_or_default(),
+                };
+                if !uses.contains(&u) {
+                    uses.push(u);
+                }
+            }
+        }
+        "member_expression" => {
+            if let Some(o) = n.child_by_field_name("object") {
+                // T-RUST-19FL: `(await import("…")).X` pelado nombra el
+                // export `X` del literal, como el namespace estático.
+                let pelado = pelado_de_await(o);
+                if let Some(spec) = dynamic_import_literal(pelado, src) {
+                    if let Some(p) = n.child_by_field_name("property") {
+                        anota_ns(text(p, src).to_owned(), linea_de(p), &spec, members, uses);
+                    }
+                    return;
+                }
+                if o.kind() == "identifier" {
+                    let base = text(o, src);
+                    let spec_base: Option<String> = if eff.contains(base) {
+                        // Solo el módulo entero (`m.X`): un desestructurado
+                        // (`auth.x`) es él mismo el export y sigue abajo.
+                        eff_dyn.get(base).filter(|(_, entero)| *entero).map(|(spec, _)| spec.clone())
+                    } else {
+                        ctx.ns.get(base).cloned()
+                    };
+                    if let Some(spec) = spec_base {
+                        if let Some(p) = n.child_by_field_name("property") {
+                            anota_ns(
+                                text(p, src).to_owned(),
+                                linea_de(p),
+                                &spec,
+                                members,
+                                uses,
+                            );
+                        }
+                        return;
+                    }
+                }
+                paseo_valor(o, src, eff, eff_dyn, prof + 1, ctx, members, uses);
+            }
+        }
+        "subscript_expression" => {
+            let obj = n.child_by_field_name("object");
+            let indice = n.child_by_field_name("index");
+            if let (Some(o), Some(i)) = (obj, indice) {
+                // T-RUST-19FL: `(await import("…"))["X"]`, como `m.X`.
+                let pelado = pelado_de_await(o);
+                if let Some(spec) = dynamic_import_literal(pelado, src) {
+                    if let Some(v) = string_value(i, src) {
+                        if !v.is_empty() {
+                            anota_ns(v, linea_de(i), &spec, members, uses);
+                            return;
+                        }
+                    }
+                }
+                if o.kind() == "identifier" {
+                    let base = text(o, src);
+                    let spec_base: Option<String> = if eff.contains(base) {
+                        // Solo el módulo entero (`m.X`): un desestructurado
+                        // (`auth.x`) es él mismo el export y sigue abajo.
+                        eff_dyn.get(base).filter(|(_, entero)| *entero).map(|(spec, _)| spec.clone())
+                    } else {
+                        ctx.ns.get(base).cloned()
+                    };
+                    if let Some(spec) = spec_base {
+                        if let Some(v) = string_value(i, src) {
+                            if !v.is_empty() {
+                                anota_ns(v, linea_de(i), &spec, members, uses);
+                                return;
+                            }
+                        }
+                    }
+                }
+                paseo_valor(o, src, eff, eff_dyn, prof + 1, ctx, members, uses);
+                paseo_valor(i, src, eff, eff_dyn, prof + 1, ctx, members, uses);
+            }
+        }
+        "variable_declarator" => {
+            // T-RUST-19FL: la anotación de tipo del declarador cuenta en
+            // modo miembros (la constante que la contiene).
+            if let Some(t) = n.child_by_field_name("type") {
+                paseo_tipo(t, src, eff, eff_dyn, prof + 1, ctx, members, uses);
+            }
+            if let Some(v) = n.child_by_field_name("value") {
+                paseo_valor(v, src, eff, eff_dyn, prof + 1, ctx, members, uses);
+            }
+        }
+        "export_statement" => {
+            // La declaración exportada sí se pasea; la cláusula y el
+            // nombre pelado de un `export default X` no son usos.
+            for h in children_of(n) {
+                if !h.is_named() || h.kind() == "export_clause" || h.kind() == "identifier" {
+                    continue;
+                }
+                paseo_valor(h, src, eff, eff_dyn, prof + 1, ctx, members, uses);
+            }
+        }
+        "pair" => {
+            if let Some(v) = n.child_by_field_name("value") {
+                paseo_valor(v, src, eff, eff_dyn, prof + 1, ctx, members, uses);
+            }
+        }
+        "call_expression" => {
+            // T-RUST-19FL: `import("…").then((m) => m.X)` — los usos del
+            // callback que ya recoge 19EX nombran exportaciones del
+            // literal también como miembros/usos de constante, con la
+            // sombra que 19EX ya aplicó. Sin patrón reconocido se baja
+            // como cualquier llamada.
+            if let Some((lit, usos, _suprimir)) = usos_import_then(n, src) {
+                for (nombre, nodo, _es_llamada) in usos {
+                    if ctx.miembros {
+                        let m = ConstMember {
+                            name: nombre,
+                            line: linea_de(nodo),
+                            spec: lit.clone(),
+                        };
+                        if !members.contains(&m) {
+                            members.push(m);
+                        }
+                    } else {
+                        let u = ConstUse {
+                            line: linea_de(nodo),
+                            name: nombre,
+                            spec: lit.clone(),
+                        };
+                        if !uses.contains(&u) {
+                            uses.push(u);
+                        }
+                    }
+                }
+            } else {
+                let total = n.child_count();
+                for i in 0..total {
+                    let Some(h) = n.child(i) else { continue };
+                    if !h.is_named() || h.kind() == "comment" {
+                        continue;
+                    }
+                    let campo = n.field_name_for_child(i as u32);
+                    if campo == Some("type_arguments") {
+                        paseo_tipo(h, src, eff, eff_dyn, prof + 1, ctx, members, uses);
+                        continue;
+                    }
+                    if campo == Some("type") {
+                        continue;
+                    }
+                    paseo_valor(h, src, eff, eff_dyn, prof + 1, ctx, members, uses);
+                }
+            }
+        }
+        _ => {
+            let total = n.child_count();
+            for i in 0..total {
+                let Some(h) = n.child(i) else { continue };
+                if !h.is_named() || h.kind() == "comment" {
+                    continue;
+                }
+                let campo = n.field_name_for_child(i as u32);
+                // T-RUST-19FL: las posiciones de tipo y los argumentos
+                // de tipo se pasean como tipos en ambos modos (en usos,
+                // `paseo_tipo` solo emite para constantes candidatas).
+                if campo == Some("type") || campo == Some("type_arguments") {
+                    paseo_tipo(h, src, eff, eff_dyn, prof + 1, ctx, members, uses);
+                    continue;
+                }
+                if campo == Some("name")
+                    && matches!(
+                        kind,
+                        "function_declaration"
+                            | "generator_function_declaration"
+                            | "function_expression"
+                            | "generator_function"
+                            | "function_signature"
+                            | "method_definition"
+                            | "class_declaration"
+                            | "abstract_class_declaration"
+                    )
+                {
+                    continue;
+                }
+                paseo_valor(h, src, eff, eff_dyn, prof + 1, ctx, members, uses);
+            }
+        }
+    }
+}
+
+/// T-RUST-19EY: locales de namespace importado (`* as ns from "…"`) →
+/// especificador crudo. El `import type` de namespace no trae valores.
+fn espacios_de_import(
+    nodes: &[Node],
+    src: &str,
+    solo_tipo: bool,
+) -> BTreeMap<String, String> {
+    let mut out: BTreeMap<String, String> = BTreeMap::new();
+    for &n in nodes {
+        if n.kind() != "import_statement" || es_import_tipo(n) != solo_tipo {
+            continue;
+        }
+        let Some(spec) = n
+            .child_by_field_name("source")
+            .and_then(|s| string_value(s, src))
+        else {
+            continue;
+        };
+        let Some(clause) = clausula_import(n) else {
+            continue;
+        };
+        for h in children_of(clause) {
+            if h.kind() != "namespace_import" {
+                continue;
+            }
+            for h2 in children_of(h) {
+                if h2.kind() == "identifier" {
+                    out.entry(text(h2, src).to_owned())
+                        .or_insert_with(|| spec.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// T-RUST-19FA: el especificador de una llamada pelada `require("spec")`
+/// (función `require`, un solo argumento literal). Sin literal no hay
+/// especificador que valga.
+fn spec_de_require_llamada(node: Node, src: &str) -> Option<String> {
+    if node.kind() != "call_expression" {
+        return None;
+    }
+    let f = node.child_by_field_name("function")?;
+    if f.kind() != "identifier" || text(f, src) != "require" {
+        return None;
+    }
+    let args = node.child_by_field_name("arguments")?;
+    let mut paseo = args.walk();
+    let mut named = args.named_children(&mut paseo);
+    let unico = match (named.next(), named.next()) {
+        (Some(solo), None) => solo,
+        _ => return None,
+    };
+    if unico.kind() != "string" {
+        return None;
+    }
+    let lit = string_value(unico, src)?;
+    if lit.is_empty() {
+        None
+    } else {
+        Some(lit)
+    }
+}
+
+/// T-RUST-19FA: `true` cuando el especificador puede nombrar un paquete
+/// (pelado o con scope, `node:` incluido): los relativos, los `#…` de
+/// `package.json`, los absolutos y los alias de scope vacío (`@/…`)
+/// nunca son paquetes externos con certeza, así que sus sitios ni
+/// siquiera llevan la marca (quedan byte a byte como hoy).
+fn spec_marcable(spec: &str) -> bool {
+    if spec.is_empty()
+        || spec.starts_with('.')
+        || spec.starts_with('/')
+        || spec.starts_with('#')
+    {
+        return false;
+    }
+    if let Some(resto) = spec.strip_prefix('@') {
+        return match resto.split_once('/') {
+            Some((scope, pkg)) => {
+                !scope.is_empty() && !pkg.split('/').next().unwrap_or("").is_empty()
+            }
+            None => false,
+        };
+    }
+    true
+}
+
+/// T-RUST-19FA: nombres que este archivo liga con un `require("spec")` →
+/// especificador crudo. Vale el objeto entero (`const R = require(…)`) y
+/// el desestructurado (`const { a, b: c } = require(…)` → `a`, `c`). Solo
+/// `variable_declarator`: una asignación pelada o un patrón anidado no
+/// ligan nombres que el grafo pueda seguir sin inventar.
+fn enlaces_require(nodes: &[Node], src: &str) -> BTreeMap<String, String> {
+    let mut mapa: BTreeMap<String, String> = BTreeMap::new();
+    for &n in nodes {
+        if n.kind() != "variable_declarator" {
+            continue;
+        }
+        let Some(valor) = n.child_by_field_name("value") else {
+            continue;
+        };
+        let Some(spec) = spec_de_require_llamada(valor, src) else {
+            continue;
+        };
+        let Some(nombre) = n.child_by_field_name("name") else {
+            continue;
+        };
+        match nombre.kind() {
+            "identifier" => {
+                let local = text(nombre, src);
+                if !local.is_empty() {
+                    mapa.entry(local.to_owned()).or_insert_with(|| spec.clone());
+                }
+            }
+            "object_pattern" => {
+                for h in children_of(nombre) {
+                    let local = match h.kind() {
+                        "shorthand_property_identifier_pattern" => text(h, src).to_owned(),
+                        "pair_pattern" => h
+                            .child_by_field_name("value")
+                            .filter(|v| v.kind() == "identifier")
+                            .map(|v| text(v, src).to_owned())
+                            .unwrap_or_default(),
+                        _ => String::new(),
+                    };
+                    if !local.is_empty() {
+                        mapa.entry(local).or_insert_with(|| spec.clone());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    mapa
+}
+
+/// T-RUST-19FS (punto 2): los nombres que un `.js` liga desestructurando
+/// un `require("spec")` (`const { a, b: c } = require(…)` → `(a, a, spec)`,
+/// `(c, b, spec)`), para que el grafo los resuelva por módulo igual que un
+/// import. Solo desestructurados: el objeto entero (`const R = require(…)`)
+/// ya viaja en [`enlaces_require`] como receptor de sus miembros.
+fn enlaces_require_destructurado(
+    nodes: &[Node],
+    src: &str,
+) -> Vec<(String, String, String)> {
+    let mut out: Vec<(String, String, String)> = Vec::new();
+    for &n in nodes {
+        if n.kind() != "variable_declarator" {
+            continue;
+        }
+        let Some(valor) = n.child_by_field_name("value") else {
+            continue;
+        };
+        let Some(spec) = spec_de_require_llamada(valor, src) else {
+            continue;
+        };
+        let Some(nombre) = n.child_by_field_name("name") else {
+            continue;
+        };
+        if nombre.kind() != "object_pattern" {
+            continue;
+        }
+        for h in children_of(nombre) {
+            match h.kind() {
+                "shorthand_property_identifier_pattern" => {
+                    let local = text(h, src).to_owned();
+                    if !local.is_empty() {
+                        out.push((local.clone(), local, spec.clone()));
+                    }
+                }
+                "pair_pattern" => {
+                    let importado = h
+                        .child_by_field_name("key")
+                        .map(|k| text(k, src).to_owned())
+                        .unwrap_or_default();
+                    let local = h
+                        .child_by_field_name("value")
+                        .filter(|v| v.kind() == "identifier")
+                        .map(|v| text(v, src).to_owned())
+                        .unwrap_or_default();
+                    if !local.is_empty() && !importado.is_empty() {
+                        out.push((local, importado, spec.clone()));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// T-RUST-19FA: la raíz de la cadena receptora de un acceso (`a.b.c`,
+/// `a["b"].c` → el nodo `a`): sube por `object` mientras haya cadena.
+fn raiz_de_cadena(mut nodo: Node) -> Node {
+    loop {
+        match nodo.kind() {
+            "member_expression" | "subscript_expression" => {
+                match nodo.child_by_field_name("object") {
+                    Some(obj) => nodo = obj,
+                    None => return nodo,
+                }
+            }
+            _ => return nodo,
+        }
+    }
+}
+
+/// T-RUST-19FA: `true` cuando un ámbito que envuelve a `raiz` liga su
+/// mismo nombre (parámetro, declaración del cuerpo, `catch` o `for-in/of`):
+/// ese `path` es un valor local, no el paquete importado. Ante la duda
+/// tapa, y el sitio se resuelve como sin la marca. `memo` guarda la
+/// respuesta por ámbito y nombre: un cuerpo grande se recorre una vez.
+fn tapado_por_un_local(
+    raiz: Node,
+    src: &str,
+    memo: &mut BTreeMap<(usize, String), bool>,
+) -> bool {
+    let nombre = text(raiz, src);
+    let mut cur = raiz;
+    while let Some(p) = cur.parent() {
+        let liga = |campo: &str| {
+            p.child_by_field_name(campo)
+                .is_some_and(|pat| names_of_pattern(pat, src).contains(nombre))
+        };
+        let tapa = match p.kind() {
+            "catch_clause" => liga("parameter"),
+            "for_in_statement" => liga("left"),
+            k if opens_other_scope(k) => *memo
+                .entry((p.id(), nombre.to_owned()))
+                .or_insert_with(|| {
+                    nombres_ligados_de_funcion(p, src).contains(nombre)
+                        || declara_nombre_en_cuerpo(p, nombre, src)
+                }),
+            _ => false,
+        };
+        if tapa {
+            return true;
+        }
+        cur = p;
+    }
+    false
+}
+
+/// T-RUST-19FA: el especificador del módulo que nombra la raíz de una
+/// cadena: un nombre ligado a un import o a un `require` del archivo (sin
+/// un local que lo tape), o la propia llamada `require("spec")`.
+fn spec_de_raiz(
+    raiz: Node,
+    src: &str,
+    receptores: &BTreeMap<String, String>,
+    memo: &mut BTreeMap<(usize, String), bool>,
+) -> Option<String> {
+    if raiz.kind() != "identifier" {
+        return spec_de_require_llamada(raiz, src);
+    }
+    // T-RUST-19FG: la marca del receptor ligado vale para todo
+    // especificador, también el relativo: sin ella, `ns.f()` con un
+    // módulo propio y `valor.f()` con un valor desconocido viajaban
+    // indistinguibles y el grafo no podía dejar firme solo el primero.
+    // La certeza de externo sigue decidiéndola el grafo (19FA).
+    let spec = receptores.get(text(raiz, src))?;
+    (!tapado_por_un_local(raiz, src, memo)).then(|| spec.clone())
+}
+
+/// T-RUST-19FA: el especificador del que cuelga el acceso cuyo miembro es
+/// `propiedad` (un hijo de su `member_expression`): la raíz de la cadena
+/// es un nombre ligado a un import (valor, default, namespace o
+/// `require`) del archivo, o la propia llamada `require("spec")`. Sin
+/// raíz ligada no hay especificador: el sitio queda como hoy.
+fn spec_receptor_de_propiedad(
+    propiedad: Node,
+    src: &str,
+    receptores: &BTreeMap<String, String>,
+    memo: &mut BTreeMap<(usize, String), bool>,
+) -> Option<String> {
+    let padre = propiedad.parent()?;
+    if padre.kind() != "member_expression" {
+        return None;
+    }
+    let obj = padre.child_by_field_name("object")?;
+    spec_de_raiz(raiz_de_cadena(obj), src, receptores, memo)
+}
+
+/// The exported name behind `X` in `X.m`, when `X` is a named import and the
+/// member hangs directly from it.
+fn importado_receptor<'a>(
+    propiedad: Node,
+    src: &str,
+    importados: &'a BTreeMap<String, (String, String)>,
+) -> Option<&'a str> {
+    let obj = propiedad.parent()?.child_by_field_name("object")?;
+    if obj.kind() != "identifier" {
+        return None;
+    }
+    importados.get(text(obj, src)).map(|(x, _)| x.as_str())
+}
+
+/// T-RUST-19FG: el nombre de la tabla constante local de la que cuelga
+/// el acceso cuyo miembro es `propiedad`, cuando la raíz de la cadena
+/// es esa tabla (sin un local que la tape) y el miembro está entre los
+/// nombres que su valor nombra (`API.f` con `const API = { f }`). Sin
+/// tabla o sin miembro, `None`: el origen del receptor no se conoce.
+fn receptor_tabla_conocida(
+    propiedad: Node,
+    src: &str,
+    tablas: &[ConstTable],
+    memo: &mut BTreeMap<(usize, String), bool>,
+) -> Option<String> {
+    let padre = propiedad.parent()?;
+    if padre.kind() != "member_expression" {
+        return None;
+    }
+    let obj = padre.child_by_field_name("object")?;
+    let raiz = raiz_de_cadena(obj);
+    if raiz.kind() != "identifier" {
+        return None;
+    }
+    let nombre_raiz = text(raiz, src);
+    let miembro = text(propiedad, src);
+    let tabla = tablas.iter().find(|t| t.name == nombre_raiz)?;
+    if !tabla.members.iter().any(|m| m.name == miembro) {
+        return None;
+    }
+    (!tapado_por_un_local(raiz, src, memo)).then(|| nombre_raiz.to_owned())
+}
+
+/// T-RUST-19FK (punto 4): `true` cuando el `property_identifier` es
+/// el nombre que una declaración está creando —miembro de enum
+/// (con o sin valor), propiedad o método de una clase, propiedad o
+/// método de una interfaz o de un tipo, o la clave de una
+/// desestructuración— y no un acceso a una propiedad existente.
+fn es_declaracion_de_propiedad(padre: Option<Node>) -> bool {
+    padre.is_some_and(|p| {
+        matches!(
+            p.kind(),
+            "enum_assignment"
+                | "enum_body"
+                | "public_field_definition"
+                | "method_definition"
+                | "accessor_definition"
+                | "abstract_property_definition"
+                | "property_signature"
+                | "method_signature"
+                | "abstract_method_signature"
+                | "pair_pattern"
+        )
+    })
+}
+
+/// T-RUST-19FK retorno (casos 3 y 4): el especificador literal de un
+/// `import("spec")` pelado tras desenvolver paréntesis y `await`
+/// (`(await import("…")).K`, `const { K: Otra } = await import("…")`).
+/// Solo la llamada misma: un receptor ligado por variable no cuenta
+/// (eso lo fija el candado de `ts_dynamic_then_19ex.rs`).
+fn spec_import_pelado_de(nodo: Node, src: &str) -> Option<String> {
+    let mut cur = nodo;
+    loop {
+        match cur.kind() {
+            "parenthesized_expression" | "await_expression" => {
+                cur = cur.named_child(0)?;
+            }
+            _ => break,
+        }
+    }
+    dynamic_import_literal(cur, src)
+}
+
+/// T-RUST-19FK retorno (caso 3): si `clave` es la clave de un par del
+/// patrón de un `const { clave: local } = [await] import("spec")`, el
+/// literal del especificador: la clave nombra un miembro del módulo
+/// importado, como la de un `require` desestructurado.
+fn spec_clave_import_dinamico(clave: Node, src: &str) -> Option<String> {
+    let par = clave.parent()?;
+    if par.kind() != "pair_pattern" {
+        return None;
+    }
+    let patron = par.parent()?;
+    if patron.kind() != "object_pattern" {
+        return None;
+    }
+    let declarador = patron.parent()?;
+    if declarador.kind() != "variable_declarator" {
+        return None;
+    }
+    let valor = declarador.child_by_field_name("value")?;
+    spec_import_pelado_de(valor, src)
+}
+
+/// T-RUST-19FK retorno (caso 5): si `propiedad` cuelga de un
+/// `import("spec").T`, el literal del especificador del `import_type`.
+fn spec_tipo_import(propiedad: Node, src: &str) -> Option<String> {
+    let padre = propiedad.parent()?;
+    if padre.kind() != "import_type" {
+        return None;
+    }
+    let args = padre
+        .child_by_field_name("arguments")
+        .or_else(|| children_of(padre).into_iter().find(|h| h.kind() == "arguments"))?;
+    let arg = args.named_child(0)?;
+    string_value(arg, src).filter(|s| !s.is_empty())
+}
+
+/// T-RUST-19FA: si `clave` es la clave de un par del patrón de un
+/// `const { clave: local } = require("spec")`, su especificador. La
+/// clave no es un uso del homónimo: es el nombre de la propiedad pedida
+/// al módulo requerido.
+fn spec_clave_require(clave: Node, src: &str) -> Option<String> {
+    let par = clave.parent()?;
+    if par.kind() != "pair_pattern" {
+        return None;
+    }
+    let patron = par.parent()?;
+    if patron.kind() != "object_pattern" {
+        return None;
+    }
+    let declarador = patron.parent()?;
+    if declarador.kind() != "variable_declarator" {
+        return None;
+    }
+    let valor = declarador.child_by_field_name("value")?;
+    spec_de_require_llamada(valor, src)
+}
+
+/// T-RUST-19FA: el especificador de la reexportación de la que cuelga el
+/// identificador (`export { z } from "spec"`, `export * as ns from
+/// "spec"`). Solo se sube por la cláusula misma: un identificador del
+/// cuerpo exportado no hereda ningún especificador.
+fn spec_reexport_de(id: Node, src: &str) -> Option<String> {
+    let mut nodo = id.parent()?;
+    for _ in 0..4 {
+        match nodo.kind() {
+            "export_statement" => {
+                let fuente = nodo.child_by_field_name("source")?;
+                return string_value(fuente, src);
+            }
+            "export_specifier" | "export_clause" | "namespace_export" => {
+                nodo = nodo.parent()?;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn empuja_export(tablas: &mut [ConstTable], local: &str, exportado: &str) {
+    for t in tablas.iter_mut() {
+        if t.name == local && !t.exports.iter().any(|e| e == exportado) {
+            t.exports.push(exportado.to_owned());
+        }
+    }
+}
+
+/// T-RUST-19EY: las constantes de nivel de módulo que no son funciones
+/// (hijas directas del programa o de un `export`), con los nombres que
+/// su valor nombra. Devuelve también los ids de esos valores para que
+/// el paseo de usos no los cuente como usos de otra constante. Un
+/// `let`/`var` o una constante dentro de una función quedan fuera.
+fn tablas_constantes(
+    raiz: Node,
+    src: &str,
+    ns: &BTreeMap<String, String>,
+    dinamicos: &BTreeMap<String, String>,
+    tipos: &BTreeMap<String, (String, String)>,
+    tipos_ns: &BTreeMap<String, String>,
+    augmentacion: &[(usize, usize)],
+) -> (Vec<ConstTable>, BTreeSet<usize>) {
+    let mut tablas: Vec<ConstTable> = Vec::new();
+    let mut saltar: BTreeSet<usize> = BTreeSet::new();
+    for hijo in children_of(raiz) {
+        let decl = if hijo.kind() == "export_statement" {
+            children_of(hijo)
+                .into_iter()
+                .find(|h| h.is_named() && h.kind() == "lexical_declaration")
+        } else if hijo.kind() == "lexical_declaration" {
+            Some(hijo)
+        } else {
+            None
+        };
+        let Some(lex) = decl else { continue };
+        let es_const = children_of(lex)
+            .iter()
+            .any(|c| !c.is_named() && c.kind() == "const");
+        if !es_const {
+            continue;
+        }
+        for d in children_of(lex) {
+            if d.kind() != "variable_declarator" {
+                continue;
+            }
+            if !augmentacion.is_empty() && bajo_augmentacion(d, augmentacion) {
+                continue;
+            }
+            let Some(nombre_nodo) = d.child_by_field_name("name") else {
+                continue;
+            };
+            if nombre_nodo.kind() != "identifier" {
+                continue;
+            }
+            let nombre = text(nombre_nodo, src).to_owned();
+            if nombre.is_empty() || tablas.iter().any(|t| t.name == nombre) {
+                continue;
+            }
+            let Some(valor) = d.child_by_field_name("value") else {
+                continue;
+            };
+            if is_functional(d, src) {
+                continue;
+            }
+            let mut members: Vec<ConstMember> = Vec::new();
+            let mut usos_vacios: Vec<ConstUse> = Vec::new();
+            let ctx = PaseoCtx {
+                ns,
+                dinamicos,
+                tipos,
+                tipos_ns,
+                candidatos: &BTreeSet::new(),
+                saltar: &BTreeSet::new(),
+                augmentacion,
+                miembros: true,
+            };
+            let dyn_vacio: BTreeMap<String, (String, bool)> = BTreeMap::new();
+            paseo_valor(
+                valor,
+                src,
+                &BTreeSet::new(),
+                &dyn_vacio,
+                0,
+                &ctx,
+                &mut members,
+                &mut usos_vacios,
+            );
+            // T-RUST-19FL: la anotación de tipo del declarador también
+            // nombra miembros de la constante (`const t: Record<…,
+            // typeof Base> = …`).
+            if let Some(tipo) = d.child_by_field_name("type") {
+                paseo_tipo(
+                    tipo,
+                    src,
+                    &BTreeSet::new(),
+                    &dyn_vacio,
+                    0,
+                    &ctx,
+                    &mut members,
+                    &mut usos_vacios,
+                );
+            }
+            saltar.insert(valor.id());
+            tablas.push(ConstTable {
+                name: nombre,
+                line: linea_de(d),
+                members,
+                exports: Vec::new(),
+            });
+        }
+    }
+    // Nombres exportados locales de cada tabla (`export const T`,
+    // `export { T }`, `export { T as X }`): el grafo vuelve de ahí a la
+    // declaración. El alias `default` vive en `default_exports`.
+    for hijo in children_of(raiz) {
+        if hijo.kind() != "export_statement" || hijo.child_by_field_name("source").is_some() {
+            continue;
+        }
+        for h in children_of(hijo) {
+            if h.is_named() && h.kind() == "lexical_declaration" {
+                for d in children_of(h) {
+                    if d.kind() == "variable_declarator" {
+                        if let Some(nm) = declared_name(d, src) {
+                            empuja_export(&mut tablas, &nm, &nm);
+                        }
+                    }
+                }
+            } else if h.kind() == "export_clause" {
+                for esp in children_of(h) {
+                    if esp.kind() != "export_specifier" {
+                        continue;
+                    }
+                    let Some(local) = esp
+                        .child_by_field_name("name")
+                        .map(|x| text(x, src).to_owned())
+                    else {
+                        continue;
+                    };
+                    let exp = esp
+                        .child_by_field_name("alias")
+                        .map(|x| text(x, src).to_owned())
+                        .unwrap_or_else(|| local.clone());
+                    if exp != "default" {
+                        empuja_export(&mut tablas, &local, &exp);
+                    }
+                }
+            }
+        }
+    }
+    (tablas, saltar)
+}
+
+/// T-RUST-19EY: usos en ejecución de nombres plausibles de constante en
+/// el archivo (tablas propias e importados por nombre), con el alcance
+/// del paseo léxico. El grafo descarta los que no resuelven a una tabla.
+fn usos_constantes(
+    raiz: Node,
+    src: &str,
+    ns: &BTreeMap<String, String>,
+    dinamicos: &BTreeMap<String, String>,
+    tipos: &BTreeMap<String, (String, String)>,
+    tipos_ns: &BTreeMap<String, String>,
+    candidatos: &BTreeSet<String>,
+    saltar: &BTreeSet<usize>,
+    augmentacion: &[(usize, usize)],
+) -> Vec<ConstUse> {
+    let mut uses: Vec<ConstUse> = Vec::new();
+    let mut members: Vec<ConstMember> = Vec::new();
+    let ctx = PaseoCtx {
+        ns,
+        dinamicos,
+        tipos,
+        tipos_ns,
+        candidatos,
+        saltar,
+        augmentacion,
+        miembros: false,
+    };
+    // T-RUST-19FL: los enlaces dinámicos del nivel de programa valen
+    // como ámbito inicial del paseo.
+    let dyn_inicial = dinamicos_declarados_en(raiz, src);
+    paseo_valor(
+        raiz,
+        src,
+        &BTreeSet::new(),
+        &dyn_inicial,
+        0,
+        &ctx,
+        &mut members,
+        &mut uses,
+    );
+    uses
+}
+
 /// Extract one TypeScript/TSX source text into [`FileFacts`].
 ///
-/// The TSX grammar parses every extension, mirroring
-/// `ts.py:_Parser.create`, on purpose.
+/// The pathless entry keeps the TSX grammar, as before (T-RUST-19FO keeps
+/// it unchanged): callers without a path get exactly today's facts. The
+/// path-aware entry ([`extract_typescript_for_path`]) chooses the grammar
+/// by extension instead.
 pub fn extract_typescript(src: &str) -> Option<FileFacts> {
     extract_with_rel(src, None)
 }
 
 /// Path-aware TypeScript entry (T-RUST-18B): `extract_typescript` plus the
 /// Astro endpoint decorators when `rel` is one. Path-agnostic callers
-/// (`extract_typescript`, `extract_for_language`) are unchanged.
+/// (`extract_typescript`, `extract_for_language`) are unchanged. Since
+/// T-RUST-19FO the grammar is chosen by extension ([`parse_para_rel`]):
+/// `.ts`/`.mts`/`.cts` parse as TypeScript, everything else as TSX.
 pub fn extract_typescript_for_path(rel: &str, src: &str) -> Option<FileFacts> {
     extract_with_rel(src, Some(rel))
 }
 
-fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
-    let language: tree_sitter::Language = tree_sitter_typescript::LANGUAGE_TSX.into();
+/// Whether `rel` is a plain-TypeScript extension (T-RUST-19FO): `.ts`,
+/// `.mts` or `.cts` (a `.d.ts` ends in `.ts` and counts too). Everything
+/// else — `.tsx`, `.jsx`, `.js`, `.mjs`, `.cjs`, `.astro`, the rest —
+/// keeps the TSX grammar it had.
+fn es_extension_ts(rel: &str) -> bool {
+    rel.ends_with(".ts") || rel.ends_with(".mts") || rel.ends_with(".cts")
+}
+
+/// The TS grammar for `rel` (T-RUST-19FO, the one place both TypeScript
+/// readers pick it: [`extract_with_rel`] here and `seams::scan_typescript`).
+/// `.ts`/`.mts`/`.cts` read with `LANGUAGE_TYPESCRIPT`, where `<Tipo>valor`
+/// is a type assertion; every other path reads with `LANGUAGE_TSX`, where
+/// it would be a JSX tag. `None` (no path) is TSX, as the pathless entry
+/// always was.
+pub(crate) fn gramatica_para(rel: Option<&str>) -> tree_sitter::Language {
+    if rel.is_some_and(es_extension_ts) {
+        tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()
+    } else {
+        tree_sitter_typescript::LANGUAGE_TSX.into()
+    }
+}
+
+fn parse_con(language: tree_sitter::Language, src: &str) -> Option<tree_sitter::Tree> {
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&language).ok()?;
-    let tree = parser.parse(src, None)?;
+    parser.parse(src, None)
+}
+
+/// Parse `src` with the grammar for `rel` (T-RUST-19FO). Trap: a `.ts`
+/// carrying JSX by mistake does not compile under the TypeScript grammar
+/// but does under TSX — when the chosen grammar leaves syntax errors and
+/// TSX leaves none, the TSX tree wins, exactly as today, so the file is
+/// never lost over the switch. The normal case parses once; the second
+/// parse happens only in that trap.
+pub(crate) fn parse_para_rel(rel: &str, src: &str) -> Option<tree_sitter::Tree> {
+    let tree = parse_con(gramatica_para(Some(rel)), src)?;
+    if es_extension_ts(rel) && tree.root_node().has_error() {
+        if let Some(tsx) = parse_con(tree_sitter_typescript::LANGUAGE_TSX.into(), src) {
+            if !tsx.root_node().has_error() {
+                return Some(tsx);
+            }
+        }
+    }
+    Some(tree)
+}
+
+fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
+    let tree = match rel {
+        Some(rel) => parse_para_rel(rel, src)?,
+        None => parse_con(gramatica_para(None), src)?,
+    };
     let root = tree.root_node();
     let nodes = crate::walk_nodes(root);
     // T-OPT-01: una búsqueda de augmentación por archivo, no por nodo.
@@ -1544,13 +3557,19 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         }
     }
 
+    // T-RUST-19FF (punto 1): firmas de sobrecarga suprimidas antes del
+    // inventario (quedan el cuerpo, o la primera firma si no hay cuerpo).
+    let firmas_suprimidas = firmas_sobrecarga_suprimidas(root, src);
     // Inventory, walk order first (`ts.py:_build` step 1).
     let mut symbols_walk: Vec<SymbolFact> = Vec::new();
     let mut por_nodo: BTreeMap<(u32, String), Node> = BTreeMap::new();
+    let mut method_owners: Vec<MethodOwner> = Vec::new();
     for &n in &nodes {
         let kind = if let Some(k) = declares_kind(n.kind()) {
             k
         } else if n.kind() == "variable_declarator" && is_functional(n, src) {
+            "function"
+        } else if ts_receptores::es_metodo(n, src) {
             "function"
         } else {
             continue;
@@ -1562,11 +3581,26 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         if bajo_augmentacion(n, &augmentacion) {
             continue;
         }
-        let Some(name) = declared_name(n, src).filter(|s| !s.is_empty()) else {
+        let miembro = ts_receptores::nombre_miembro(n, src).map(str::to_owned);
+        let Some(name) = miembro.clone().or_else(|| declared_name(n, src)).filter(|s| !s.is_empty())
+        else {
             continue;
         };
-        let line = (n.start_position().row + 1) as u32;
+        if firmas_suprimidas.contains(&n.id()) {
+            continue;
+        }
+        let line = match miembro {
+            Some(_) => ts_receptores::linea_de_miembro(n),
+            None => (n.start_position().row + 1) as u32,
+        };
         let end = (n.end_position().row + 1) as u32;
+        if miembro.is_some() {
+            method_owners.push(MethodOwner {
+                line,
+                name: name.clone(),
+                owner: ts_receptores::clase_de(n, src).unwrap_or_default().to_owned(),
+            });
+        }
         por_nodo.insert((line, name.clone()), n);
         symbols_walk.push(SymbolFact {
             name,
@@ -1616,6 +3650,8 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     // T-RUST-18T (retorno M-474): what this file exports by name, in walk
     // order (the homonym view only counts exported, non-default functions).
     let mut named_exports: Vec<String> = Vec::new();
+    // T-RUST-19FF (punto 3): exportado → local (`export { a as b }`).
+    let mut export_aliases: BTreeMap<String, String> = BTreeMap::new();
     // T-RUST-18V: relative specs this file indexes with a non-literal key
     // (`controller[name]` where `controller` is an imported module). Only
     // then do same-file text literals count as uses of that module's
@@ -1670,6 +3706,28 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             alias.insert(local.clone(), importado.clone());
         }
     }
+    // T-RUST-19FA: receptores de módulo ligables en este archivo (nombre
+    // local → especificador crudo): todo import de valor (nombrado,
+    // default), los namespace (`* as ns`) y los ligados por `require`.
+    // Solo alimentan la marca de especificador de los sitios de miembro
+    // (`ns.x`, `R["x"]`): el grafo decide si el spec es con certeza un
+    // paquete externo; si no, esos sitios se resuelven como hoy.
+    let espacios_ns = espacios_de_import(&nodes, src, false);
+    // T-RUST-19FL (retorno 1): namespaces solo-tipo, para `typeof b.X`
+    // y `b.Tipo` en posición de tipo (nunca para valores).
+    let espacios_tipo_ns = espacios_de_import(&nodes, src, true);
+    let require_ligados = enlaces_require(&nodes, src);
+    let mut receptores: BTreeMap<String, String> = BTreeMap::new();
+    let mut tapados: BTreeMap<(usize, String), bool> = BTreeMap::new();
+    for (local, (_, spec)) in &valor_importado {
+        receptores.entry(local.clone()).or_insert_with(|| spec.clone());
+    }
+    for (local, spec) in &espacios_ns {
+        receptores.entry(local.clone()).or_insert_with(|| spec.clone());
+    }
+    for (local, spec) in &require_ligados {
+        receptores.entry(local.clone()).or_insert_with(|| spec.clone());
+    }
     let mut idx_dinamicos: BTreeSet<String> = BTreeSet::new();
     // T-RUST-19H: candidatos a borde `<Suspense>`, en orden de walk.
     let mut candidatos_suspense: Vec<Node> = Vec::new();
@@ -1689,14 +3747,60 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             }
         }
     }
+    // T-RUST-19EX: usos firmes de `import("<literal>").then(cb)` por nodo de
+    // la llamada `.then`, y los ids de objeto/propiedad cuyos sitios
+    // genéricos por nombre se suprimen (competerían con la constante
+    // homónima que recibe el componente y volverían la arista ambigua).
+    let mut then_usos: BTreeMap<usize, (String, Vec<(String, Node, bool)>)> = BTreeMap::new();
+    let mut genericos_suprimidos: BTreeSet<usize> = BTreeSet::new();
+    for &n in &nodes {
+        if n.kind() != "call_expression" {
+            continue;
+        }
+        if let Some((lit, usos, suprimir)) = usos_import_then(n, src) {
+            genericos_suprimidos.extend(suprimir);
+            if !usos.is_empty() {
+                then_usos.insert(n.id(), (lit, usos));
+            }
+        }
+    }
+    // T-RUST-19FG: las tablas constantes se calculan antes del paseo de
+    // sitios: un miembro de una tabla conocida (`API.f`) lleva la marca
+    // de receptor conocido y no se confunde con un acceso sobre un
+    // valor de origen desconocido.
+    // T-RUST-19FL: espacios de nombres y desestructurados de un
+    // `import("<literal>")` del propio archivo, para el paseo de
+    // constantes (los sitios firmes de 18M/19EX no alcanzan a una
+    // constante exportada). El namespace dinámico se suma al estático.
+    let (dinamicos_bare, dinamicos_esp) = enlaces_dinamicos_archivo(&nodes, src);
+    let mut ns_const = espacios_ns.clone();
+    for (k, v) in &dinamicos_esp {
+        ns_const.entry(k.clone()).or_insert_with(|| v.clone());
+    }
+    let (const_tables, valores_tabla) =
+        tablas_constantes(
+            root,
+            src,
+            &ns_const,
+            &dinamicos_bare,
+            &tipos,
+            &espacios_tipo_ns,
+            &augmentacion,
+        );
     // T-RUST-19BE (rework): a site is a call only when the node is the
     // callee of a call/new expression (bare identifier or the member
     // expression carrying a property); type and field reads are not.
+    // `<Comp/>` calls the component too; `<div>` names no function.
     let en_funcion = |node: Node| -> bool {
         node.parent().is_some_and(|p| {
-            matches!(p.kind(), "call_expression" | "new_expression")
-                && p.child_by_field_name("function")
-                    .is_some_and(|f| f.id() == node.id())
+            let campo = match p.kind() {
+                "call_expression" => "function",
+                "new_expression" => "constructor",
+                "jsx_opening_element" | "jsx_self_closing_element" => "name",
+                _ => return false,
+            };
+            p.child_by_field_name(campo).is_some_and(|f| f.id() == node.id())
+                && (campo != "name" || !text(node, src).starts_with(|c: char| c.is_lowercase()))
         })
     };
     let propiedad_llamada = |node: Node| -> bool {
@@ -1729,6 +3833,16 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             let path = estaticos
                 .get(&nombre)
                 .map(|(_, spec)| spec.clone())
+                // T-RUST-19FA: un nombre ligado por `require` no viaja
+                // por el enlace de imports; su sitio lleva el
+                // especificador marcado (el grafo no lo resuelve por
+                // módulo: solo suprime homónimos si el paquete es con
+                // certeza externo).
+                .or_else(|| {
+                    require_ligados.get(&nombre).filter(|spec| spec_marcable(spec)).map(|spec| {
+                        format!("{}{spec}", mcview_facts::TS_SPEC_PATH_PREFIX)
+                    })
+                })
                 .or_else(|| especs_sombra.get(&nombre).cloned())
                 .unwrap_or_default();
             sites.push(RefSite {
@@ -1741,6 +3855,28 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 origin: String::new(),
             });
         };
+    // T-RUST-19FA: como `add`, pero el sitio lleva el especificador
+    // marcado (`TS_SPEC_PATH_PREFIX` + spec): nombra algo que cuelga de
+    // un módulo ajeno (miembro de namespace/`require`, subíndice o
+    // cláusula de reexportación) sin que el grafo lo resuelva por
+    // módulo. Solo afirma el origen; la certeza de externo la decide el
+    // grafo contra los `package.json`.
+    let add_marcado = |node: Node,
+                       fuerza: f64,
+                       lexico: bool,
+                       es_llamada: bool,
+                       spec: &str,
+                       sites: &mut Vec<RefSite>| {
+        sites.push(RefSite {
+            is_call: es_llamada,
+            line: (node.start_position().row + 1) as u32,
+            name: text(node, src).to_owned(),
+            fuerza,
+            lexico,
+            path: format!("{}{spec}", mcview_facts::TS_SPEC_PATH_PREFIX),
+            origin: String::new(),
+        });
+    };
     // T-RUST-19AG: como `add_estatico`, pero por el espacio de tipos: el
     // sitio en posición de tipo lleva el spec del enlace solo-tipo y, si
     // no lo hay, el del estático de valor (un `import { X }` también trae
@@ -1774,11 +3910,75 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     for &n in &nodes {
         match n.kind() {
             "identifier" => {
+                // T-RUST-19EX: el `m` de un `m.X` ya cubierto por el sitio
+                // firme con ruta no deja además el sitio genérico por nombre.
+                if genericos_suprimidos.contains(&n.id()) {
+                    continue;
+                }
                 let own_declaration = n
                     .parent()
                     .is_some_and(|p| declares_kind(p.kind()).is_some());
                 if !own_declaration {
-                    add_estatico(n, 1.0, true, en_funcion(n), &mut ref_sites);
+                    // T-RUST-19FK (punto 4): un identificador que liga
+                    // (parámetro, `catch`, valor de una
+                    // desestructuración, nombre de un declarador, lado
+                    // izquierdo de un `for-in/of`) no es un uso del
+                    // homónimo: viaja con la marca de declaración y el
+                    // grafo omite el sitio entero. Los usos posteriores
+                    // del nombre ligado siguen su sitio normal (y el
+                    // recorte por locales del grafo).
+                    let es_ligadura = match n.parent().map(|p| p.kind()) {
+                        Some("catch_clause" | "pair_pattern" | "array_pattern" | "rest_pattern") => {
+                            true
+                        }
+                        // T-RUST-19FK retorno (caso 1): en un
+                        // `for_in_statement` solo liga el lado izquierdo
+                        // (`left`); el del lado derecho (`for (const x
+                        // of lista)`) es un uso del nombre que itera.
+                        Some("for_in_statement") => n
+                            .parent()
+                            .and_then(|p| p.child_by_field_name("left"))
+                            .is_some_and(|l| l.id() == n.id()),
+                        // En un parámetro o patrón con defecto
+                        // (`w = z`) solo el primer hijo nombrado
+                        // liga; el valor por defecto es un uso.
+                        Some(
+                            "required_parameter"
+                            | "optional_parameter"
+                            | "assignment_pattern",
+                        ) => n
+                            .parent()
+                            .and_then(|p| p.named_child(0))
+                            .is_some_and(|l| l.id() == n.id()),
+                        Some("variable_declarator") => n
+                            .parent()
+                            .and_then(|p| p.child_by_field_name("name"))
+                            .is_some_and(|nm| nm.id() == n.id()),
+                        _ => false,
+                    };
+                    if es_ligadura {
+                        ref_sites.push(RefSite {
+                            is_call: false,
+                            line: (n.start_position().row + 1) as u32,
+                            name: text(n, src).to_owned(),
+                            fuerza: 1.0,
+                            lexico: true,
+                            path: String::new(),
+                            origin: "decl-name".to_owned(),
+                        });
+                    } else if let Some(spec) =
+                        spec_reexport_de(n, src).filter(|s| spec_marcable(s))
+                    {
+                        // T-RUST-19FA: un identificador de cláusula de
+                        // reexportación (`export { z } from "…"`) lleva el
+                        // especificador marcado; el grafo suprime el
+                        // homónimo solo si el paquete es con certeza externo.
+                        add_marcado(n, 1.0, true, en_funcion(n), &spec, &mut ref_sites);
+                    } else if es_blanco_de_typeof(n) && !tapado_por_un_local(n, src, &mut tapados) {
+                        add_tipo(n, 1.0, true, &mut ref_sites);
+                    } else {
+                        add_estatico(n, 1.0, true, en_funcion(n), &mut ref_sites);
+                    }
                 }
             }
             "type_identifier" => {
@@ -1797,13 +3997,163 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     add_tipo(n, 1.0, true, &mut ref_sites); // tipo: nunca llamada (19BE rework)
                 }
             }
-            "property_identifier" => add(
-                n,
-                ATTRIBUTE_WEIGHT,
-                false,
-                propiedad_llamada(n),
-                &mut ref_sites,
-            ),
+            "property_identifier" => {
+                // T-RUST-19EX: la propiedad de un `m.X` cubierto por el sitio
+                // firme con ruta no deja el sitio de atributo genérico.
+                if genericos_suprimidos.contains(&n.id()) {
+                    continue;
+                }
+                // T-RUST-19FG: la clave de un par de un objeto literal
+                // (`{ ok: true }`) no es un uso de nada: nombra la
+                // propiedad que se está creando. El sitio viaja con la
+                // marca de clave y el grafo lo omite entero. La forma
+                // abreviada (`{ ok }`) sí lo es y viaja como
+                // `shorthand_property_identifier`, no por aquí.
+                // Asked once: `parent()` walks down from the root every time.
+                let padre = n.parent();
+                let de = |tipo: &str| padre.is_some_and(|p| p.kind() == tipo);
+                if de("pair") {
+                    ref_sites.push(RefSite {
+                        is_call: false,
+                        line: (n.start_position().row + 1) as u32,
+                        name: text(n, src).to_owned(),
+                        fuerza: ATTRIBUTE_WEIGHT,
+                        lexico: false,
+                        path: String::new(),
+                        origin: "object-key".to_owned(),
+                    });
+                    continue;
+                }
+                // T-RUST-19FK (punto 4): la clave pedida a un
+                // `require` desestructurado sí nombra un miembro del
+                // módulo requerido y conserva su marca de 19FA; el
+                // nombre de una declaración (miembro de enum,
+                // propiedad de clase/interfaz/tipo, clave de otra
+                // desestructuración) no es uso de ningún homónimo:
+                // viaja con la marca de declaración y el grafo omite
+                // el sitio entero.
+                let en_patron = de("pair_pattern");
+                if let Some(spec) = en_patron
+                    .then(|| spec_clave_require(n, src))
+                    .flatten()
+                    .filter(|s| spec_marcable(s))
+                {
+                    add_marcado(
+                        n,
+                        ATTRIBUTE_WEIGHT,
+                        false,
+                        propiedad_llamada(n),
+                        &spec,
+                        &mut ref_sites,
+                    );
+                    continue;
+                }
+                // T-RUST-19FK retorno (caso 3): la clave de un
+                // desestructurado de `[await] import(…)` nombra un
+                // miembro del módulo, no una declaración: sitio con la
+                // ruta pelada, como el desestructurado abreviado de
+                // 18M, antes del corte de declaración de abajo.
+                if let Some(spec) =
+                    en_patron.then(|| spec_clave_import_dinamico(n, src)).flatten()
+                {
+                    ref_sites.push(RefSite {
+                        is_call: false,
+                        line: (n.start_position().row + 1) as u32,
+                        name: text(n, src).to_owned(),
+                        fuerza: 1.0,
+                        lexico: false,
+                        path: spec,
+                        origin: String::new(),
+                    });
+                    continue;
+                }
+                if es_declaracion_de_propiedad(padre) {
+                    ref_sites.push(RefSite {
+                        is_call: false,
+                        line: (n.start_position().row + 1) as u32,
+                        name: text(n, src).to_owned(),
+                        fuerza: ATTRIBUTE_WEIGHT,
+                        lexico: false,
+                        path: String::new(),
+                        origin: "decl-name".to_owned(),
+                    });
+                    continue;
+                }
+                // T-RUST-19FA: el miembro de un receptor ligado a un
+                // módulo (`ns.x`, `R.x` de un import o un `require`) y la
+                // clave de un desestructurado de `require` llevan el
+                // especificador marcado.
+                // T-RUST-19FG: el receptor de módulo lleva la marca para
+                // todo especificador (también el relativo), y el miembro
+                // de una tabla constante local lleva la de receptor
+                // conocido: en ambos casos el origen se conoce.
+                let es_miembro = de("member_expression");
+                let spec_marcado = es_miembro
+                    .then(|| spec_receptor_de_propiedad(n, src, &receptores, &mut tapados))
+                    .flatten();
+                // T-RUST-19FK retorno (casos 4 y 5): el miembro de
+                // un `await import` pelado y el tipo de un
+                // `import("…").T` nombran miembros del módulo del
+                // especificador: sitio con la ruta pelada, como el
+                // desestructurado abreviado de 18M, para que el grafo
+                // resuelva por módulo y nunca por nombre único.
+                let spec_pelado = if es_miembro {
+                    padre
+                        .and_then(|p| p.child_by_field_name("object"))
+                        .and_then(|obj| spec_import_pelado_de(obj, src))
+                } else {
+                    spec_tipo_import(n, src)
+                };
+                if let Some(spec) = spec_pelado {
+                    ref_sites.push(RefSite {
+                        is_call: propiedad_llamada(n),
+                        line: (n.start_position().row + 1) as u32,
+                        name: text(n, src).to_owned(),
+                        fuerza: 1.0,
+                        lexico: false,
+                        path: spec,
+                        origin: String::new(),
+                    });
+                } else if let Some(spec) = spec_marcado {
+                    add_marcado(
+                        n,
+                        ATTRIBUTE_WEIGHT,
+                        false,
+                        propiedad_llamada(n),
+                        &spec,
+                        &mut ref_sites,
+                    );
+                    // `X.m` with a named `X`: the graph needs to know which
+                    // export `X` is, since it may be `export * as X`.
+                    if let (Some(x), Some(sitio)) = (
+                        importado_receptor(n, src, &valor_importado),
+                        ref_sites.last_mut(),
+                    ) {
+                        sitio.origin = format!("{}{x}", mcview_facts::MEMBER_OF_ORIGIN_PREFIX);
+                    }
+                } else if let Some(raiz_tabla) = es_miembro
+                    .then(|| receptor_tabla_conocida(n, src, &const_tables, &mut tapados))
+                    .flatten()
+                {
+                    ref_sites.push(RefSite {
+                        is_call: propiedad_llamada(n),
+                        line: (n.start_position().row + 1) as u32,
+                        name: text(n, src).to_owned(),
+                        fuerza: ATTRIBUTE_WEIGHT,
+                        lexico: false,
+                        path: format!("{}{raiz_tabla}", mcview_facts::KNOWN_RECEIVER_PATH_PREFIX),
+                        origin: String::new(),
+                    });
+                } else {
+                    add(
+                        n,
+                        ATTRIBUTE_WEIGHT,
+                        false,
+                        propiedad_llamada(n),
+                        &mut ref_sites,
+                    )
+                }
+            }
             // T-RUST-18V: `m["x"]` is `m.x` spelled with a literal: the same
             // attribute-weight, non-lexical site, resolved by the same
             // by-name pass. Only plain `string` indexes count; anything
@@ -1812,13 +4162,27 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 if let Some(indice) = n.child_by_field_name("index") {
                     if let Some(v) = string_value(indice, src) {
                         if !v.is_empty() {
+                            // T-RUST-19FA: `R["x"]` con la raíz ligada a
+                            // un módulo lleva el especificador marcado,
+                            // igual que `R.x`.
+                            let path = n
+                                .child_by_field_name("object")
+                                .map(raiz_de_cadena)
+                                .and_then(|raiz| {
+                                    spec_de_raiz(raiz, src, &receptores, &mut tapados)
+                                })
+                                .filter(|spec| spec_marcable(spec))
+                                .map(|spec| {
+                                    format!("{}{spec}", mcview_facts::TS_SPEC_PATH_PREFIX)
+                                })
+                                .unwrap_or_default();
                             ref_sites.push(RefSite {
                                 is_call: false,
                                 line: (indice.start_position().row + 1) as u32,
                                 name: v,
                                 fuerza: ATTRIBUTE_WEIGHT,
                                 lexico: false,
-                                path: String::new(),
+                                path,
                                 origin: String::new(),
                             });
                         }
@@ -1859,6 +4223,14 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     }
                 }
             }
+            // `this.#x`: solo se nombra dentro de su clase.
+            "private_property_identifier" if !es_declaracion_de_propiedad(n.parent()) => add(
+                n,
+                ATTRIBUTE_WEIGHT,
+                false,
+                propiedad_llamada(n),
+                &mut ref_sites,
+            ),
             "shorthand_property_identifier" => {
                 add_estatico(n, 1.0, true, false, &mut ref_sites)
             }
@@ -1905,8 +4277,8 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     // await import("spec")` es arista a `f` del módulo que
                     // `spec` nombra (relativo léxico o por tsconfig, como el
                     // estático). El `import()` con plantilla o sin literal
-                    // sigue sin sitio, y el `.then(m => m.f())` queda fuera
-                    // (ligar el parámetro del `then` no es barato).
+                    // sigue sin sitio. El `.then(m => m.f())` directo sobre
+                    // el `import()` lo cubre T-RUST-19EX (abajo).
                     if let Some(pat) = import_result_pattern(n) {
                         for h in children_of(pat) {
                             if h.kind() == "shorthand_property_identifier_pattern" {
@@ -1923,6 +4295,25 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                         }
                     }
                 }
+                // T-RUST-19EX: `import("<literal>").then(cb)` — cada uso del
+                // callback deja un sitio no léxico con el export nombrado y
+                // el literal en `path` (relativo o alias: el grafo resuelve
+                // el módulo y busca solo ese export, fail-closed si no
+                // existe). Es un uso firme de la constante que contiene el
+                // patrón, se llame como se llame.
+                if let Some((lit, usos)) = then_usos.get(&n.id()) {
+                    for (nombre, nodo, es_llamada) in usos {
+                        ref_sites.push(RefSite {
+                            is_call: *es_llamada,
+                            line: (nodo.start_position().row + 1) as u32,
+                            name: nombre.clone(),
+                            fuerza: 1.0,
+                            lexico: false,
+                            path: lit.clone(),
+                            origin: String::new(),
+                        });
+                    }
+                }
             }
             "export_statement" => {
                 // T-RUST-19AG: el `export` bajo `declare module "pkg"` es
@@ -1937,6 +4328,9 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     if !named_exports.contains(&nm) {
                         named_exports.push(nm);
                     }
+                }
+                for (exp, local) in export_aliases_de(n, src) {
+                    export_aliases.entry(exp).or_insert(local);
                 }
             }
             _ => {}
@@ -1963,7 +4357,11 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         .collect();
 
     // T-RUST-19C: módulo ES, enlaces de valor y nombres ambientales.
-    let modulo = es_modulo(&nodes);
+    // T-RUST-19FS (punto 2): un `.js` CommonJS (`require(…`, `module.exports`
+    // o `exports.…`) también es un módulo a efectos del grafo.
+    let modulo = es_modulo(&nodes)
+        || (rel.is_some_and(|r| crate::is_javascript_path(r))
+            && es_js_commonjs(&nodes, src));
     let mut importes: BTreeMap<String, ImportBinding> = BTreeMap::new();
     for (local, (importado, spec)) in &valor_importado {
         importes.insert(
@@ -1974,12 +4372,52 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             },
         );
     }
+    // T-RUST-19FS (punto 2): en un `.js`, lo desestructurado de un
+    // `require("spec")` enlaza como un import (local → importado, spec),
+    // para que el grafo lo siga por módulo hasta el archivo destino.
+    if rel.is_some_and(|r| crate::is_javascript_path(r)) {
+        for (local, importado, spec) in enlaces_require_destructurado(&nodes, src) {
+            importes.entry(local).or_insert(ImportBinding {
+                imported: importado,
+                spec,
+            });
+        }
+    }
     let ambiente = ambientales(&nodes, src);
     let reexps = reexportaciones(&nodes, src);
     // T-RUST-19H: esperas por función, límites Suspense y directiva.
     let esperas = esperas_por_funcion(&symbols, &por_nodo, src);
     let bordes = limites_suspense(&candidatos_suspense, src);
     let directriz = directiva(root, src);
+    // T-RUST-19EY: tablas de constantes de nivel de módulo y sus usos en
+    // ejecución. Los candidatos a uso son las tablas propias y los
+    // nombres importados (el grafo confirma cuál resuelve a una tabla).
+    // (`espacios_ns` ya se calculó arriba para los sitios de miembro.)
+    let candidatos: BTreeSet<String> = const_tables
+        .iter()
+        .map(|t| t.name.clone())
+        .chain(valor_importado.keys().cloned())
+        .chain(dinamicos_bare.keys().cloned())
+        .collect();
+    let const_uses = usos_constantes(
+        root,
+        src,
+        &ns_const,
+        &dinamicos_bare,
+        &tipos,
+        &espacios_tipo_ns,
+        &candidatos,
+        &valores_tabla,
+        &augmentacion,
+    );
+    // Qué tipo tiene cada receptor (`x` en `x.m()`).
+    let mut nombres: ts_receptores::Importados = BTreeMap::new();
+    for (local, (importado, spec)) in valor_importado.iter().chain(&tipos) {
+        nombres.entry(local).or_insert((importado, spec));
+    }
+    let mut espacios = espacios_ns.clone();
+    espacios.extend(espacios_tipo_ns.clone());
+    let tipado = ts_receptores::tipos_ts(root, src, &nombres, &espacios);
     Some(FileFacts {
         symbols,
         locales,
@@ -1991,13 +4429,14 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         blocks: Vec::new(),
         default_exports,
         named_exports,
+        export_aliases,
         strings: Vec::new(),
         is_module: modulo,
         imports: importes,
         ambient: ambiente,
         reexports: reexps,
         impl_methods: Vec::new(),
-        method_owners: Vec::new(),
+        method_owners,
         cfg_conds: Vec::new(),
         // T-RUST-19AE retorno M-722: solo la fila Rust registra usos de
         // macro de otro archivo.
@@ -2005,10 +4444,15 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         waits: esperas,
         suspense: bordes,
         directive: directriz,
-        decl_fields: Vec::new(),
+        decl_fields: tipado.decl_fields,
         pattern_receivers: Vec::new(),
-        deferred_receivers: Vec::new(),
-        fn_returns: Vec::new(),
+        deferred_receivers: tipado.deferred_receivers,
+        fn_returns: tipado.fn_returns,
+        type_aliases: Vec::new(),
+        const_tables,
+        const_uses,
+        py_imports: Vec::new(),
+        types: Default::default(),
     })
 }
 
@@ -2033,8 +4477,14 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
     let mut importes: BTreeMap<String, ImportBinding> = BTreeMap::new();
     let mut ambiente: BTreeSet<String> = BTreeSet::new();
     let mut reexps: Vec<Reexport> = Vec::new();
+    // T-RUST-19FF (punto 3): los alias de export de las islas, como el resto.
+    let mut export_aliases: BTreeMap<String, String> = BTreeMap::new();
     let mut esperas: Vec<FunctionWaits> = Vec::new();
     let mut bordes: Vec<SuspenseBoundary> = Vec::new();
+    let mut const_tables: Vec<ConstTable> = Vec::new();
+    let mut const_uses: Vec<ConstUse> = Vec::new();
+    // Dueños de métodos y tipos de receptor de las islas.
+    let mut tipado: (Vec<MethodOwner>, Vec<_>, Vec<_>, Vec<_>) = Default::default();
     for (code, base) in astro_chunks(src) {
         if code.trim().is_empty() {
             continue;
@@ -2043,6 +4493,19 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
             continue;
         };
         modulo = modulo || facts.is_module;
+        tipado.0.extend(facts.method_owners.drain(..).map(|mut m| {
+            m.line += base;
+            m
+        }));
+        tipado.1.append(&mut facts.decl_fields);
+        tipado.2.extend(facts.deferred_receivers.drain(..).map(|mut d| {
+            d.line += base;
+            d
+        }));
+        tipado.3.extend(facts.fn_returns.drain(..).map(|mut r| {
+            r.line += base;
+            r
+        }));
         for (local, importado) in std::mem::take(&mut facts.alias) {
             alias.entry(local).or_insert(importado);
         }
@@ -2051,6 +4514,9 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         }
         ambiente.extend(std::mem::take(&mut facts.ambient));
         reexps.extend(std::mem::take(&mut facts.reexports));
+        for (exp, local) in std::mem::take(&mut facts.export_aliases) {
+            export_aliases.entry(exp).or_insert(local);
+        }
         // T-RUST-19H: las esperas y los bordes se heredan de las islas con
         // sus líneas corridas a coordenadas del archivo (los pasos van
         // adentro). Sin directiva: las islas no traen prólogo de archivo.
@@ -2082,6 +4548,21 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
             r.line += base;
             r
         }));
+        // T-RUST-19EY: las tablas y usos de las islas, con sus líneas
+        // corridas a coordenadas del archivo, como el resto de hechos.
+        const_tables.extend(std::mem::take(&mut facts.const_tables).into_iter().map(
+            |mut t| {
+                t.line += base;
+                for m in &mut t.members {
+                    m.line += base;
+                }
+                t
+            },
+        ));
+        const_uses.extend(std::mem::take(&mut facts.const_uses).into_iter().map(|mut u| {
+            u.line += base;
+            u
+        }));
     }
     // Same invariants as one TypeScript extraction: symbols tightest-first
     // (stable), locales by `(line, name)`, ref sites in file order (chunks
@@ -2104,13 +4585,14 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         blocks: Vec::new(),
         default_exports: Vec::new(),
         named_exports: Vec::new(),
+        export_aliases,
         strings: Vec::new(),
         is_module: modulo,
         imports: importes,
         ambient: ambiente.into_iter().collect(),
         reexports: reexps,
         impl_methods: Vec::new(),
-        method_owners: Vec::new(),
+        method_owners: tipado.0,
         cfg_conds: Vec::new(),
         // T-RUST-19AE retorno M-722: solo la fila Rust registra usos de
         // macro de otro archivo.
@@ -2118,10 +4600,15 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         waits: esperas,
         suspense: bordes,
         directive: String::new(),
-        decl_fields: Vec::new(),
+        decl_fields: tipado.1,
         pattern_receivers: Vec::new(),
-        deferred_receivers: Vec::new(),
-        fn_returns: Vec::new(),
+        deferred_receivers: tipado.2,
+        fn_returns: tipado.3,
+        type_aliases: Vec::new(),
+        const_tables,
+        const_uses,
+        py_imports: Vec::new(),
+        types: Default::default(),
     })
 }
 

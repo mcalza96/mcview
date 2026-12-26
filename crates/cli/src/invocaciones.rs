@@ -347,7 +347,10 @@ pub(crate) fn podado(excludes: &mut DirExcludes, file: &str) -> bool {
         }
         dir = parent;
     }
-    false
+    // T-RUST-19FP: con la carpeta rescatada, el archivo manda: solo lo
+    // seguido por git entra (esta lista trae justo archivos cambiados
+    // y sin seguir; los de `build` sin seguir quedan fuera).
+    !excludes.allows_file(file)
 }
 
 /// Nombre del binario que un literal nombra: último componente, sin `.exe`
@@ -443,6 +446,48 @@ mod tests {
         e.builtin("target");
         assert!(podado(&mut e, "target/debug/x.rs"));
         assert!(!podado(&mut e, "crates/target.rs"));
+    }
+
+    /// T-RUST-19FP: en una carpeta rescatada, `podado` deja pasar solo
+    /// lo seguido por git; `dist` poda igual aunque esté en git.
+    #[test]
+    fn podado_respeta_build_seguida_19fp() {
+        fn git_inv(dir: &Path, args: &[&str]) {
+            let st = std::process::Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .current_dir(dir)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .expect("git");
+            assert!(st.success(), "git {args:?}");
+        }
+        let root = crate::tmp_test::fixture("invocaciones-build-19fp");
+        std::fs::create_dir_all(root.join("src/build")).expect("carpetas");
+        std::fs::create_dir_all(root.join("src/dist")).expect("carpetas");
+        std::fs::write(root.join("src/build/a.py"), "x = 1\n").expect("a.py");
+        std::fs::write(root.join("src/build/gen.py"), "y = 2\n").expect("gen.py");
+        std::fs::write(root.join("src/dist/a.py"), "z = 3\n").expect("dist/a.py");
+        git_inv(&root, &["init", "-q", "."]);
+        git_inv(&root, &["add", "src/build/a.py", "src/dist/a.py"]);
+
+        let mut e = DirExcludes::new();
+        e.set_root(&root);
+        e.builtin("build");
+        e.builtin("dist");
+        assert!(!podado(&mut e, "src/build/a.py"), "seguido en build rescatada entra");
+        assert!(podado(&mut e, "src/build/gen.py"), "no seguido en build rescatada queda fuera");
+        assert!(podado(&mut e, "src/dist/a.py"), "`dist` poda igual");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

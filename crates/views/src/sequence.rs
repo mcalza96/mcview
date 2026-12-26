@@ -308,6 +308,10 @@ fn step(
         if target == sid || !vistos_destino.insert(target.clone()) {
             continue; // the same function called thrice is ONE narrative step
         }
+        // A type never runs: it is not a step (`types_left_out` counts them).
+        if inside.is_none() && idx.get(&target).is_some_and(|t| t.kind == "type") {
+            continue;
+        }
         ordered.push((line, target));
     }
 
@@ -330,7 +334,11 @@ fn step(
                 .partial_cmp(&rank.get(a.1.as_str()).copied().unwrap_or(0.0))
                 .unwrap_or(Ordering::Equal)
         });
-        by_mass.truncate(top);
+        // What the entry itself calls is the question: at the default cap that
+        // level is whole. A caller asking for fewer gets fewer everywhere.
+        if !(seen.is_empty() && top == TOPE_POR_NIVEL) {
+            by_mass.truncate(top);
+        }
         node.pruned = ordered.len() - by_mass.len();
         chosen = by_mass;
     }
@@ -553,6 +561,30 @@ fn trace_core(
     }))
 }
 
+/// Distinct types named by the expanded steps of a walk without
+/// destination: they are not steps, and the answer says how many there were.
+pub fn types_left_out(graph: &Graph, r: &TraceResult) -> usize {
+    fn descend(graph: &Graph, idx: &SymbolIndex, n: &StepNode, out: &mut BTreeSet<String>) {
+        if n.steps.is_empty() && n.repeats.is_some() {
+            return; // cut by depth or by a cycle: not expanded
+        }
+        for (_, t) in graph.call_order.get(&n.id).into_iter().flatten() {
+            if t != &n.id && idx.get(t).is_some_and(|s| s.kind == "type") {
+                out.insert(t.clone());
+            }
+        }
+        for s in &n.steps {
+            descend(graph, idx, s, out);
+        }
+    }
+    if r.dst.is_some() {
+        return 0;
+    }
+    let mut out = BTreeSet::new();
+    descend(graph, &graph.index(), &r.tree, &mut out);
+    out.len()
+}
+
 // ------------------------------------------------------------------- reach
 
 fn transitions(graph: &Graph, inside: &BTreeSet<String>) -> BTreeMap<String, Vec<(String, f64)>> {
@@ -683,6 +715,66 @@ pub struct ReachSymbol {
     pub line: String,
     pub visits: f64,
     pub unambiguous: bool,
+    /// Reached only by going on past a type (`ReachResult::through_types`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub through_type: bool,
+}
+
+/// File -> `line:name` of each symbol reached in it, with a final `~` when
+/// only a type leads to it (`ReachResult::through_types`). Without the mark
+/// and joined to the file with `:`, an entry is the symbol's id again.
+pub type SymbolsByFile = BTreeMap<String, Vec<String>>;
+
+/// The whole reach by file, each file in one part only.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ReachByFile {
+    /// Some of its code is reached by calls.
+    pub code: SymbolsByFile,
+    /// Only a type leads to it, or only its types are reached, and it does
+    /// have code: a method call that did not resolve leaves just the type.
+    pub to_check: SymbolsByFile,
+    /// The graph has no function or class in it, only types (and, in Rust,
+    /// constants). What the extractor does not see as code lands here too.
+    pub only_types: SymbolsByFile,
+}
+
+impl ReachByFile {
+    /// `reach` must come from this same `graph`.
+    pub fn new(graph: &Graph, reach: &ReachResult) -> Self {
+        let idx = graph.index();
+        let through_types: BTreeSet<&str> =
+            reach.through_types_ids.iter().map(String::as_str).collect();
+        let mut all = SymbolsByFile::new();
+        let mut by_calls: BTreeSet<&str> = BTreeSet::new();
+        for s in reach.reachable_ids.iter().filter_map(|sid| idx.get(sid)) {
+            let past = through_types.contains(s.id.as_str());
+            if !past && s.kind != "type" {
+                by_calls.insert(&s.file);
+            }
+            let mark = if past { "~" } else { "" };
+            all.entry(s.file.clone())
+                .or_default()
+                .push(format!("{}:{}{mark}", s.line, s.name));
+        }
+        let with_code: BTreeSet<&str> = graph
+            .symbols
+            .iter()
+            .filter(|s| s.kind != "type")
+            .map(|s| s.file.as_str())
+            .collect();
+        let mut out = Self::default();
+        for (file, symbols) in all {
+            let part = if by_calls.contains(file.as_str()) {
+                &mut out.code
+            } else if with_code.contains(file.as_str()) {
+                &mut out.to_check
+            } else {
+                &mut out.only_types
+            };
+            part.insert(file, symbols);
+        }
+        out
+    }
 }
 
 /// A successful `reach_all` (Python's dict without the `error` key).
@@ -706,6 +798,18 @@ pub struct ReachResult {
     /// `None` when the weak edges were followed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weak_only: Option<usize>,
+    /// Of `reachable`, how many are reached only by going on past a type
+    /// (what a struct, interface or trait names or implements), with no path
+    /// of uses that avoids it; types themselves are not counted. In Rust
+    /// a constant has the kind of a type and counts as one here. Naming a type does not run what hangs from it,
+    /// so this part is far less certain than the rest. Firm reach only, and
+    /// `None` when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through_types: Option<usize>,
+    /// Those ids, sorted. Never serialized: the text of `--full` marks each
+    /// one, and repeating them in the JSON would add up to a fifth to it.
+    #[serde(skip)]
+    pub through_types_ids: Vec<String>,
     /// T-RUST-19CH: every reached id, sorted, under the same edge rule as
     /// `reachable`. Never serialized here: the CLI and MCP add it to the
     /// JSON only when `--full` / `full: true` asks for it.
@@ -778,12 +882,18 @@ fn reach_all_core(
     let ids = ids.clone();
     let sym_idx = graph.index();
 
-    let closure = |edges: &BTreeMap<String, Vec<String>>| -> BTreeSet<String> {
+    let closure = |edges: &BTreeMap<String, Vec<String>>, past_types: bool| -> BTreeSet<String> {
         let mut seen: BTreeSet<String> = ids.clone();
         let mut frontier: BTreeSet<String> = ids.clone();
         while !frontier.is_empty() {
             let mut next: BTreeSet<String> = BTreeSet::new();
             for sid in &frontier {
+                if !past_types
+                    && !ids.contains(sid)
+                    && sym_idx.get(sid).is_some_and(|s| s.kind == "type")
+                {
+                    continue;
+                }
                 if let Some(ds) = edges.get(sid) {
                     for d in ds {
                         if !seen.contains(d) && sym_idx.get(d).is_some() {
@@ -797,15 +907,25 @@ fn reach_all_core(
         }
         seen
     };
-    let unambiguous = closure(&graph.strong_edges);
+    let unambiguous = closure(&graph.strong_edges, true);
     // Firm-only: the reach stands on unambiguous names; the weak edges are
     // only counted, since a name like `new` reaches half a project.
     let (reachable, weak_only) = if firm_only {
-        let all = closure(&graph.edges);
+        let all = closure(&graph.edges, true);
         let extra = all.len().saturating_sub(unambiguous.len());
         (unambiguous.clone(), Some(extra))
     } else {
-        (closure(&graph.edges), None)
+        (closure(&graph.edges, true), None)
+    };
+    let through_types: BTreeSet<String> = if firm_only {
+        let direct = closure(&graph.strong_edges, false);
+        reachable
+            .difference(&direct)
+            .filter(|sid| sym_idx.get(sid).is_some_and(|s| s.kind != "type"))
+            .cloned()
+            .collect()
+    } else {
+        BTreeSet::new()
     };
     let edge_map = if firm_only { &graph.strong_edges } else { &graph.edges };
 
@@ -876,6 +996,7 @@ fn reach_all_core(
                 line: lane(&sym_idx, cfg, sid),
                 visits: (v * 10000.0).round_ties_even() / 10000.0,
                 unambiguous: unambiguous.contains(sid),
+                through_type: through_types.contains(sid),
             }
         })
         .collect();
@@ -901,6 +1022,8 @@ fn reach_all_core(
         executed: obs.map(|o| reachable.iter().filter(|s| o.contains(s.as_str())).count()),
         narrated: narrated.map(|n| n.intersection(&reachable).count()),
         weak_only,
+        through_types: (!through_types.is_empty()).then_some(through_types.len()),
+        through_types_ids: through_types.into_iter().collect(),
         reachable_ids: reachable.iter().cloned().collect(),
         candidates: Vec::new(),
         excluded: Vec::new(),
@@ -1104,6 +1227,12 @@ pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> Str
         f.push(String::new());
     }
     report_descend(&idx, cfg, &r.tree, 0, &mut f);
+    let types = types_left_out(graph, r);
+    if types != 0 {
+        f.push(format!(
+            "\n  {types} types are named along the way; they do not run, so they are not steps"
+        ));
+    }
     f.join("\n") + "\n"
 }
 
@@ -1192,7 +1321,7 @@ pub fn report_reach(outcome: &ReachOutcome) -> String {
         ),
         match r.weak_only {
             Some(extra) => format!(
-                "  only through UNAMBIGUOUS names; {extra} more arrive only through a name several\n  symbols share (`--weak` to include them, as reach you cannot stand on)\n"
+                "  only through UNAMBIGUOUS names; {extra} more arrive only through a name several\n  symbols share (`--weak` adds them: no proof)\n"
             ),
             None => format!(
                 "  {} of them through UNAMBIGUOUS names ({:.0}%) — the rest arrive only through a name\n  several symbols share, which is reach you cannot stand on\n",
@@ -1200,6 +1329,11 @@ pub fn report_reach(outcome: &ReachOutcome) -> String {
             ),
         },
     ];
+    if let Some(n) = r.through_types {
+        f.push(format!(
+            "  {n} only past a type or constant (`~type`)\n"
+        ));
+    }
     if let Some(narrated) = r.narrated {
         let pct_n = 100.0 * narrated as f64 / r.reachable.max(1) as f64;
         f.push(format!(
@@ -1288,10 +1422,10 @@ pub fn report_reach(outcome: &ReachOutcome) -> String {
             r.not_listed
         ));
         for x in r.symbols.iter().take(20) {
-            let weak = if x.unambiguous {
-                ""
-            } else {
-                "  ~only through a shared name"
+            let weak = match (x.unambiguous, x.through_type) {
+                (false, _) => "  ~only through a shared name",
+                (true, true) => "  ~type",
+                (true, false) => "",
             };
             f.push(format!(
                 "  {} {:7.4}  {}{}",

@@ -19,7 +19,7 @@ fn funcion(nombre: &str, n: usize) -> String {
 
 /// Gemelas de 3, 4 y 7 sentencias, cada copia en su archivo.
 fn proyecto(nombre: &str) -> Dir {
-    let d = Dir(fixture(nombre));
+    let d = fixture(nombre);
     for lado in ["a", "b"] {
         let texto: Vec<String> = [("tres", 3), ("cuatro", 4), ("siete", 7)]
             .iter()

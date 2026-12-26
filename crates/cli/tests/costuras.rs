@@ -17,7 +17,7 @@ const FRONT: &str = "[project]\nname = \"front\"\nroot = \"front\"\nlanguage = \
 /// Un backend en Python y un frontend en TypeScript que se tocan solo por
 /// literales, con casos dudosos que no deben unir nada.
 fn workspace(name: &str) -> Dir {
-    let d = Dir(fixture(name));
+    let d = fixture(name);
     write(&d.0, "mcview.toml", &format!("{BACK}{BACK_SEAMS}"));
     write(&d.0, "mcview.front.toml", FRONT);
     write(&d.0, "back/app/main.py", "from fastapi import FastAPI\nfrom app import ops\n\napp = FastAPI()\napp.include_router(ops.router, prefix=\"/api/v1\")\n\n\ndef main():\n    return ops.status()\n");
@@ -203,7 +203,7 @@ fn no_bridges_says_why_and_blames_only_a_missing_declaration() {
 
 #[test]
 fn a_language_without_detection_says_so() {
-    let d = Dir(fixture("costuras-rust"));
+    let d = fixture("costuras-rust");
     write(&d.0, "mcview.toml", "[project]\nname = \"r\"\nlanguage = \"rust\"\n[seams]\ntouches_table = [\"table\"]\n");
     write(&d.0, "src/lib.rs", "pub fn a(db: Db) {\n    db.table(\"users\");\n}\n");
     for modo in ["--seams", "--reach", "--bridges"] {

@@ -214,43 +214,104 @@ fn by_module(graph: &Graph, cfg: &ProjectConfig, name: &str) -> ResolvedTarget {
     }
 }
 
-/// El selector de un target calificado: `ruta::símbolo` o `ruta:línea`.
+/// El selector de un target calificado (T-RUST-19EW): `ruta::símbolo`,
+/// `ruta:símbolo`, `ruta:línea`, `ruta:línea:símbolo` (el id exacto) o
+/// `ruta#símbolo`. Las variantes que comparten selección se distinguen
+/// solo donde la salida histórica las distinguía (paso 0.5).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QualifiedTarget<'a> {
     Symbol { path: &'a str, symbol: &'a str },
+    SingleSymbol { path: &'a str, symbol: &'a str },
+    HashSymbol { path: &'a str, symbol: &'a str },
     Line { path: &'a str, line: u32 },
+    Id {
+        path: &'a str,
+        line: u32,
+        symbol: &'a str,
+    },
 }
 
-/// Parsea `ruta::símbolo` (doble dos puntos) o `ruta:línea` (un entero).
-/// `Tipo::método` sin archivo no resuelve en el paso calificado: la ruta no
-/// existe y el target sigue su curso como nombre. `file:símbolo` de un solo
-/// dos puntos no entra aquí (paso 0.5).
+/// Parsea las formas calificadas de T-RUST-19EW, de la más específica a
+/// la más general: primero el id `ruta:línea:símbolo` (un entero entre
+/// dos puntos simples), después `ruta::símbolo`, `ruta#símbolo`,
+/// `ruta:línea` y por último `ruta:símbolo` de un solo dos puntos. El
+/// parseo es desde la derecha: en `C:\repo\a.rs:10:f` la unidad no es un
+/// selector y la ruta conserva su dos puntos. `Tipo::método` sin archivo
+/// parsea como `ruta::símbolo`, no matchea ningún archivo y el target
+/// sigue su curso como nombre.
 pub fn parse_qualified_target(target: &str) -> Option<QualifiedTarget<'_>> {
     let t = target.trim().trim_end_matches('/');
+    let es_selector = |s: &str| {
+        !s.is_empty()
+            && !s.bytes().all(|b| b.is_ascii_digit())
+            && !s.contains('/')
+            && !s.contains('\\')
+            && !s.contains('#')
+    };
+    if let Some((head, symbol)) = t.rsplit_once(':') {
+        if es_selector(symbol) {
+            if let Some((path, linea)) = head.rsplit_once(':') {
+                if !path.is_empty()
+                    && !path.ends_with(':')
+                    && !linea.is_empty()
+                    && linea.bytes().all(|b| b.is_ascii_digit())
+                {
+                    if let Ok(line) = linea.parse() {
+                        return Some(QualifiedTarget::Id { path, line, symbol });
+                    }
+                }
+            }
+        }
+    }
     if let Some((path, symbol)) = t.rsplit_once("::") {
         if !path.is_empty() && !symbol.is_empty() {
             return Some(QualifiedTarget::Symbol { path, symbol });
         }
     }
+    if let Some((path, symbol)) = t.rsplit_once('#') {
+        if !path.is_empty()
+            && !symbol.is_empty()
+            && !symbol.contains('/')
+            && !symbol.contains('\\')
+            && !symbol.contains(':')
+        {
+            return Some(QualifiedTarget::HashSymbol { path, symbol });
+        }
+    }
     let (path, selector) = t.rsplit_once(':')?;
-    if path.is_empty() || selector.is_empty() || !selector.bytes().all(|b| b.is_ascii_digit()) {
+    if path.is_empty() || selector.is_empty() || path.ends_with(':') {
         return None;
     }
-    Some(QualifiedTarget::Line {
+    if selector.bytes().all(|b| b.is_ascii_digit()) {
+        return Some(QualifiedTarget::Line {
+            path,
+            line: selector.parse().ok()?,
+        });
+    }
+    if !es_selector(selector) {
+        return None;
+    }
+    Some(QualifiedTarget::SingleSymbol {
         path,
-        line: selector.parse().ok()?,
+        symbol: selector,
     })
 }
 
 /// Los símbolos de la ruta que el selector elige: por nombre, o por línea
-/// (el span que la contiene, el más ajustado). Orden de grafo.
+/// (el span que la contiene, el más ajustado). Orden de grafo. Para el id
+/// `ruta:línea:símbolo` manda el id exacto; si la línea ya no calza vale
+/// el único `símbolo` de la ruta, y con varios el que contiene la línea
+/// (el más ajustado si hay más de uno conteniéndola); si ninguno, vacío
+/// y el llamador sigue hasta el error, nunca adivina (T-RUST-19EW).
 fn select_qualified<'g>(
     graph: &'g Graph,
     q: &QualifiedTarget<'_>,
 ) -> Vec<&'g crate::graph::Symbol> {
-    let norm = |p: &str| p.strip_prefix("./").unwrap_or(p).to_owned();
+    let norm = |p: &str| p.strip_prefix("./").unwrap_or(p).replace('\\', "/");
     match q {
-        QualifiedTarget::Symbol { path, symbol } => {
+        QualifiedTarget::Symbol { path, symbol }
+        | QualifiedTarget::SingleSymbol { path, symbol }
+        | QualifiedTarget::HashSymbol { path, symbol } => {
             let path = norm(path);
             graph
                 .symbols
@@ -264,6 +325,30 @@ fn select_qualified<'g>(
                 .symbols
                 .iter()
                 .filter(|s| s.file == path && s.line <= *line && *line <= s.end)
+                .collect();
+            if let Some(min) = inside.iter().map(|s| s.end.saturating_sub(s.line)).min() {
+                inside.retain(|s| s.end.saturating_sub(s.line) == min);
+            }
+            inside
+        }
+        QualifiedTarget::Id { path, line, symbol } => {
+            let path = norm(path);
+            let named: Vec<&crate::graph::Symbol> = graph
+                .symbols
+                .iter()
+                .filter(|s| s.file == path && s.name == *symbol)
+                .collect();
+            let exact: Vec<&crate::graph::Symbol> =
+                named.iter().filter(|s| s.line == *line).copied().collect();
+            if !exact.is_empty() {
+                return exact;
+            }
+            if named.len() == 1 {
+                return named;
+            }
+            let mut inside: Vec<&crate::graph::Symbol> = named
+                .into_iter()
+                .filter(|s| s.line <= *line && *line <= s.end)
                 .collect();
             if let Some(min) = inside.iter().map(|s| s.end.saturating_sub(s.line)).min() {
                 inside.retain(|s| s.end.saturating_sub(s.line) == min);
@@ -323,6 +408,62 @@ fn similar_names(graph: &Graph, cfg: &ProjectConfig, obj: &str) -> Vec<String> {
     scored.into_iter().map(|(_, c)| c).collect()
 }
 
+/// La línea de ejemplo válido del error de T-RUST-19EW, en inglés como
+/// toda la salida visible.
+pub(crate) const VALID_FORMS_LINE: &str = "  valid forms (since 0.7.0): name, path::symbol, \
+     path:symbol, path:line, path:line:symbol, path#symbol";
+
+/// `(ruta, símbolo)` de un target calificado, con la ruta normalizada
+/// a la forma del grafo; el símbolo es `""` en la forma `ruta:línea`.
+fn qualified_parts(obj: &str) -> Option<(String, String)> {
+    let norm = |p: &str| p.strip_prefix("./").unwrap_or(p).replace('\\', "/");
+    match parse_qualified_target(obj)? {
+        QualifiedTarget::Symbol { path, symbol }
+        | QualifiedTarget::SingleSymbol { path, symbol }
+        | QualifiedTarget::HashSymbol { path, symbol } => {
+            Some((norm(path), symbol.to_owned()))
+        }
+        QualifiedTarget::Line { path, .. } => Some((norm(path), String::new())),
+        QualifiedTarget::Id { path, symbol, .. } => Some((norm(path), symbol.to_owned())),
+    }
+}
+
+/// Los nombres parecidos a `symbol` entre los definidos en `file`
+/// (T-RUST-19EW); sin símbolo tipeado, o sin parecidos, los nombres del
+/// archivo en orden, hasta ocho.
+fn names_in_file(graph: &Graph, file: &str, symbol: &str) -> Vec<String> {
+    let pool: BTreeSet<String> = graph
+        .symbols
+        .iter()
+        .filter(|s| s.file == file)
+        .map(|s| s.name.clone())
+        .collect();
+    if symbol.is_empty() || symbol.bytes().all(|b| b.is_ascii_digit()) {
+        return pool.into_iter().take(8).collect();
+    }
+    let typed = fold(symbol);
+    let typed_len = typed.chars().count();
+    let mut scored: Vec<(usize, String)> = pool
+        .iter()
+        .filter_map(|cand| {
+            let folded = fold(cand);
+            let len = folded.chars().count();
+            if len.abs_diff(typed_len) > 6 {
+                return None;
+            }
+            let d = mcview_facts::edit_distance(&typed, &folded);
+            let close = (d <= 2 && d * 3 <= typed_len.max(len)) || (d <= 6 && d * 4 < typed_len);
+            close.then_some((d, cand.clone()))
+        })
+        .collect();
+    if scored.is_empty() {
+        return pool.into_iter().take(8).collect();
+    }
+    scored.sort();
+    scored.truncate(3);
+    scored.into_iter().map(|(_, c)| c).collect()
+}
+
 /// `path` without a leading `\\?\` verbatim prefix, when what follows is
 /// a drive path (`C:/...`): the `\\?\` form and the plain form name the
 /// same file on Windows and must compare equal here.
@@ -360,24 +501,24 @@ fn rel_index_path(candidate: &Path, index_root: &Path) -> Option<String> {
     real_c.strip_prefix(&real_r).ok().map(join)
 }
 
-/// Last-attempt path translation (T-ONB-04): `obj` as typed from the
-/// project root, the cwd or absolute (both separators accepted) that
-/// names an existing file under the indexed root becomes the index
-/// path, keeping any `::symbol` / `:line` / `:symbol` selector. Needs
-/// `cfg.index_root`; without it there is nothing to translate against.
-fn translate_target_path(
-    cfg: &ProjectConfig,
-    files_all: &BTreeSet<&str>,
-    obj: &str,
-) -> Option<String> {
-    if cfg.index_root.as_os_str().is_empty() {
-        return None;
-    }
-    let (raw_path, suffix): (String, String) = match parse_qualified_target(obj) {
+/// The file part of a typed target and the selector suffix that
+/// follows it (`::symbol`, `:line`, ...), shared by the translation
+/// below and by the outside/excluded explanation (T-RUST-19FD).
+fn target_path_parts(obj: &str) -> (String, String) {
+    match parse_qualified_target(obj) {
         Some(QualifiedTarget::Symbol { path, symbol }) => {
             (path.to_owned(), format!("::{symbol}"))
         }
+        Some(QualifiedTarget::SingleSymbol { path, symbol }) => {
+            (path.to_owned(), format!(":{symbol}"))
+        }
+        Some(QualifiedTarget::HashSymbol { path, symbol }) => {
+            (path.to_owned(), format!("#{symbol}"))
+        }
         Some(QualifiedTarget::Line { path, line }) => (path.to_owned(), format!(":{line}")),
+        Some(QualifiedTarget::Id { path, line, symbol }) => {
+            (path.to_owned(), format!(":{line}:{symbol}"))
+        }
         None => {
             let (arch, simbolo) = split_surface_target(obj);
             let es_file_symbol = !arch.is_empty()
@@ -392,7 +533,23 @@ fn translate_target_path(
                 (obj.to_owned(), String::new())
             }
         }
-    };
+    }
+}
+
+/// Last-attempt path translation (T-ONB-04): `obj` as typed from the
+/// project root, the cwd or absolute (both separators accepted) that
+/// names an existing file under the indexed root becomes the index
+/// path, keeping any `::symbol` / `:line` / `:symbol` selector. Needs
+/// `cfg.index_root`; without it there is nothing to translate against.
+fn translate_target_path(
+    cfg: &ProjectConfig,
+    files_all: &BTreeSet<&str>,
+    obj: &str,
+) -> Option<String> {
+    if cfg.index_root.as_os_str().is_empty() {
+        return None;
+    }
+    let (raw_path, suffix) = target_path_parts(obj);
     let path_norm = raw_path.replace('\\', "/");
     let p = Path::new(&path_norm);
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -428,6 +585,190 @@ fn translate_target_path(
     None
 }
 
+/// `/`-joined relative path of `path` under `base`, if it lives there.
+fn slash_rel(path: &Path, base: &Path) -> Option<String> {
+    let rel = path.strip_prefix(base).ok()?;
+    if rel.as_os_str().is_empty() {
+        return None;
+    }
+    Some(
+        rel.components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/"),
+    )
+}
+
+/// The project base an outside-root explanation is bounded by
+/// (T-RUST-19FD): the folder holding `mcview.toml` when the config
+/// carries it, else the cwd when the walked root lives under it (an
+/// index opened without a config path, as the MCP server does, still
+/// runs from the project folder). Canonical, so symlink escapes are
+/// seen for what they leave.
+fn base_proyecto(cfg: &ProjectConfig, index_real: &Path) -> Option<PathBuf> {
+    if !cfg.project_root.as_os_str().is_empty() {
+        return mcview_facts::absolute(&cfg.project_root)
+            .canonicalize()
+            .ok();
+    }
+    let cwd = std::env::current_dir().ok()?.canonicalize().ok()?;
+    index_real.starts_with(&cwd).then_some(cwd)
+}
+
+/// The configured root as the user wrote it (T-RUST-19FD): the walked
+/// root relative to the project base, or `.` when they coincide.
+/// `None` without a base to compare.
+fn configured_root_rel(index_real: &Path, project_real: &Path) -> String {
+    if index_real == project_real {
+        return ".".to_owned();
+    }
+    slash_rel(index_real, project_real).unwrap_or_else(|| {
+        index_real
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| ".".to_owned())
+    })
+}
+
+/// Why an existing file under the configured root was not measured
+/// (T-RUST-19FD): the `[exclude]` entry that keeps it out, by the same
+/// rules the walk prunes with — a declared directory rule (name or
+/// path, [`mcview_facts::DirRule`]) over any ancestor folder, or an
+/// exclude pattern over the root-relative path. `None` when no rule
+/// matches (the file is simply not in the graph for another reason)
+/// and the error keeps its current shape.
+fn causa_exclusion(cfg: &ProjectConfig, rel: &str) -> Option<String> {
+    let mut ancestros: Vec<String> = Vec::new();
+    let mut prefijo = String::new();
+    for seg in rel.split('/').take(rel.split('/').count().saturating_sub(1)) {
+        if !prefijo.is_empty() {
+            prefijo.push('/');
+        }
+        prefijo.push_str(seg);
+        ancestros.push(prefijo.clone());
+    }
+    let declaradas: Vec<mcview_facts::DirRule> = cfg
+        .declared_exclude_dirs
+        .iter()
+        .map(|d| mcview_facts::DirRule::parse(d))
+        .collect();
+    let mut seguidos: Option<std::collections::BTreeSet<String>> = None;
+    for entry in &cfg.ignored_dirs {
+        let regla = mcview_facts::DirRule::parse(entry);
+        if !ancestros.iter().any(|a| regla.matches(a)) {
+            continue;
+        }
+        // T-RUST-19FP: una fija condicional no explica a un archivo que
+        // git sigue (la carpeta no se poda y el archivo entra); una
+        // entrada declarada sí, aunque git lo siga.
+        let es_declarada = declaradas.contains(&regla)
+            || !mcview_facts::DEFAULT_IGNORED.contains(&entry.as_str());
+        let condicional = matches!(&regla, mcview_facts::DirRule::Name(n)
+            if mcview_facts::CONDITIONAL_IGNORED.contains(&n.as_str()));
+        if condicional && !es_declarada {
+            let seg = seguidos
+                .get_or_insert_with(|| mcview_facts::tracked_files(&cfg.index_root));
+            if seg.contains(rel) {
+                continue;
+            }
+        }
+        return Some(format!("excluded by the ignore rules (`{entry}`)"));
+    }
+    for patron in &cfg.excluded_patterns {
+        if regex::Regex::new(patron).is_ok_and(|rx| rx.is_match(rel)) {
+            return Some(format!("excluded by an [exclude] pattern (`{patron}`)"));
+        }
+    }
+    None
+}
+
+/// One extra error line for a target that names an existing file the
+/// measured tree does not hold (T-RUST-19FD, since 0.7.0): outside the
+/// configured root, or under it but excluded. The file is never
+/// resolved — only explained — and its text is never read beyond
+/// existence. The path is tried exactly as in
+/// [`translate_target_path`] (project root, cwd, absolute) and then
+/// checked against the *real* roots: a candidate whose canonical
+/// path escapes the project (a link pointing out, `..` leaving it, a
+/// path from another folder) keeps the plain error, as before.
+fn explicar_fuera_o_excluido(
+    cfg: &ProjectConfig,
+    files_all: &BTreeSet<&str>,
+    obj: &str,
+) -> Option<String> {
+    if cfg.index_root.as_os_str().is_empty() {
+        return None;
+    }
+    let (raw_path, _suffix) = target_path_parts(obj);
+    // A bare name is a symbol target, not a file: only a path (with a
+    // separator or an extension) can name the file this explains.
+    if raw_path.is_empty()
+        || !(raw_path.contains('/')
+            || raw_path.contains('\\')
+            || raw_path.contains('.'))
+    {
+        return None;
+    }
+    let path_norm = raw_path.replace('\\', "/");
+    let p = Path::new(&path_norm);
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if p.is_absolute() {
+        candidates.push(mcview_facts::absolute(p));
+    } else {
+        let mut bases: Vec<PathBuf> = Vec::new();
+        if !cfg.project_root.as_os_str().is_empty() {
+            bases.push(cfg.project_root.clone());
+        }
+        if let Ok(cwd) = std::env::current_dir() {
+            bases.push(cwd);
+        }
+        bases.push(cfg.index_root.clone());
+        bases.dedup();
+        for b in &bases {
+            candidates.push(mcview_facts::absolute(&b.join(p)));
+        }
+    }
+    let index_root = mcview_facts::absolute(&cfg.index_root);
+    let index_real = index_root.canonicalize().ok()?;
+    let project_real = base_proyecto(cfg, &index_real);
+    let root_rel = project_real.as_ref().map(|p| configured_root_rel(&index_real, p));
+    for cand in &candidates {
+        if !cand.is_file() {
+            continue;
+        }
+        let Ok(real) = cand.canonicalize() else {
+            continue;
+        };
+        if let Some(rel) = slash_rel(&real, &index_real) {
+            if files_all.contains(rel.as_str()) {
+                continue;
+            }
+            if let Some(causa) = causa_exclusion(cfg, &rel) {
+                let raiz = root_rel.as_deref().unwrap_or(".");
+                return Some(format!(
+                    "{} exists under the configured root (`{}`) but is {} and was not measured",
+                    display(&rel),
+                    display(raiz),
+                    causa
+                ));
+            }
+            continue;
+        }
+        if let (Some(project), Some(raiz)) = (&project_real, &root_rel) {
+            if *project != index_real {
+                if let Some(rel) = slash_rel(&real, project) {
+                    return Some(format!(
+                        "{} exists in the project but outside the configured root ({}), so it was not measured",
+                        display(&rel),
+                        display(raiz)
+                    ));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// `views/orient.py:resolve` against an empty seam catalog (see the
 /// module note): the calls `orient` itself makes.
 pub fn resolve(graph: &Graph, cfg: &ProjectConfig, target: &str) -> ResolveOutcome {
@@ -435,8 +776,10 @@ pub fn resolve(graph: &Graph, cfg: &ProjectConfig, target: &str) -> ResolveOutco
 }
 
 /// `views/orient.py:resolve`: a declared module, a path, or a symbol name,
-/// tried in that order — surfaces first, then `ruta::símbolo`/`ruta:línea`,
-/// `file:symbol`, module (exact, then prefix), path, symbol name, seam
+/// tried in that order — surfaces first, then the qualified forms of
+/// T-RUST-19EW (`ruta::símbolo`, `ruta:símbolo`, `ruta:línea`,
+/// `ruta:línea:símbolo`, `ruta#símbolo`), `file:symbol`, module (exact,
+/// then prefix), path, symbol name, seam
 /// literal. Nothing is guessed: if nothing resolves, the candidates come
 /// back in the error. As a last attempt (T-ONB-04), an existing file
 /// path under the indexed root typed from the project root, the cwd or
@@ -448,7 +791,7 @@ pub fn resolve_with_seams(
     target: &str,
     catalog: &SeamCatalog,
 ) -> ResolveOutcome {
-    resolve_inner(graph, cfg, target, catalog, true)
+    resolve_inner(graph, cfg, target, catalog, true, false)
 }
 
 fn resolve_inner(
@@ -457,6 +800,7 @@ fn resolve_inner(
     target: &str,
     catalog: &SeamCatalog,
     allow_translation: bool,
+    explicar_fuera: bool,
 ) -> ResolveOutcome {
     let obj = target.trim().trim_end_matches('/');
     let plegado = fold(obj);
@@ -523,38 +867,50 @@ fn resolve_inner(
         // Declared but nothing under it resolved: fall through, as Python.
     }
 
-    // 0.4 — `ruta::símbolo` / `ruta:línea`: la ruta elige la definición,
-    // sea producto o externa (T-RUST-19DL). Un `Tipo::método` sin archivo
-    // no matchea y sigue su curso como nombre.
-    if let Some(q) = parse_qualified_target(obj) {
-        let selected = select_qualified(graph, &q);
-        if !selected.is_empty() {
-            let ids: BTreeSet<String> = selected.iter().map(|s| s.id.clone()).collect();
-            let files: BTreeSet<String> = selected.iter().map(|s| s.file.clone()).collect();
-            let choices: Vec<SymbolChoice> = selected
-                .iter()
-                .map(|s| SymbolChoice {
-                    file: s.file.clone(),
-                    name: s.name.clone(),
-                    line: s.line,
-                    product: !cfg.is_external(&s.file),
-                })
-                .collect();
-            return ResolveOutcome::Target(ResolvedTarget {
-                kind: "symbol".to_owned(),
-                name: obj.to_owned(),
-                files: files.into_iter().collect(),
-                symbol_ids: Some(ids.into_iter().collect()),
-                seam: None,
-                choices,
-                excluded: Vec::new(),
-            });
+    // 0.4 — las formas calificadas de T-RUST-19EW: la ruta elige la
+    // definición, sea producto o externa (T-RUST-19DL). Un `Tipo::método`
+    // sin archivo no matchea y sigue su curso como nombre. La ruta exacta
+    // gana (T-RUST-19EW): un archivo cuyo nombre trae `#` o `:` no se
+    // parte como selector. `ruta:símbolo` conserva la salida del paso
+    // 0.5 (sin `choices`), que es la que `--sequence` siempre listó.
+    let obj_slash = obj.replace('\\', "/");
+    let exact_file = files_all.contains(obj) || files_all.contains(obj_slash.as_str());
+    if !exact_file {
+        if let Some(q) = parse_qualified_target(obj) {
+            let selected = select_qualified(graph, &q);
+            if !selected.is_empty() {
+                let ids: BTreeSet<String> = selected.iter().map(|s| s.id.clone()).collect();
+                let files: BTreeSet<String> = selected.iter().map(|s| s.file.clone()).collect();
+                let choices: Vec<SymbolChoice> =
+                    if matches!(q, QualifiedTarget::SingleSymbol { .. }) {
+                        Vec::new()
+                    } else {
+                        selected
+                            .iter()
+                            .map(|s| SymbolChoice {
+                                file: s.file.clone(),
+                                name: s.name.clone(),
+                                line: s.line,
+                                product: !cfg.is_external(&s.file),
+                            })
+                            .collect()
+                    };
+                return ResolveOutcome::Target(ResolvedTarget {
+                    kind: "symbol".to_owned(),
+                    name: obj.to_owned(),
+                    files: files.into_iter().collect(),
+                    symbol_ids: Some(ids.into_iter().collect()),
+                    seam: None,
+                    choices,
+                    excluded: Vec::new(),
+                });
+            }
         }
     }
 
     // 0.5 — `file.py:symbol`, a first-class target form.
     let (arch_obj, simbolo_obj) = split_surface_target(obj);
-    if !arch_obj.is_empty() {
+    if !arch_obj.is_empty() && !exact_file {
         let ids: BTreeSet<String> = graph
             .symbols
             .iter()
@@ -696,7 +1052,7 @@ fn resolve_inner(
         if let Some(translated) = translate_target_path(cfg, &files_all, obj) {
             if translated != obj {
                 if let ResolveOutcome::Target(d) =
-                    resolve_inner(graph, cfg, &translated, catalog, false)
+                    resolve_inner(graph, cfg, &translated, catalog, false, explicar_fuera)
                 {
                     return ResolveOutcome::Target(d);
                 }
@@ -709,6 +1065,32 @@ fn resolve_inner(
     if !similares.is_empty() {
         let nombres: Vec<String> = similares.iter().map(|s| display(s)).collect();
         error.push_str(&format!("\n  did you mean: {}", nombres.join(", ")));
+    }
+    // T-RUST-19EW: un intento calificado que no resuelve muestra un
+    // ejemplo de forma válida y, si el archivo existe, los nombres
+    // parecidos de ese archivo. Un nombre pelado conserva su error
+    // exacto histórico.
+    if parse_qualified_target(obj).is_some() || obj.contains("::") || obj.contains('#') {
+        error.push_str(&format!("\n{VALID_FORMS_LINE}"));
+        if let Some((file, symbol)) = qualified_parts(obj) {
+            if files_all.contains(file.as_str()) {
+                let nombres = names_in_file(graph, &file, &symbol);
+                if !nombres.is_empty() {
+                    let listados: Vec<String> =
+                        nombres.iter().map(|s| display(s)).collect();
+                    error.push_str(&format!("\n  in {}: {}", display(&file), listados.join(", ")));
+                }
+            }
+        }
+    }
+    // T-RUST-19FD (since 0.7.0): a target naming an existing file the
+    // measured tree does not hold says why — outside the configured
+    // root, or under it but excluded. Only `orient` asks for this line:
+    // `--impact` keeps its own error shape (T-RUST-19FB territory).
+    if explicar_fuera {
+        if let Some(linea) = explicar_fuera_o_excluido(cfg, &files_all, obj) {
+            error.push_str(&format!("\n  {linea}"));
+        }
     }
     ResolveOutcome::Error(ResolveError {
         error,
@@ -1050,6 +1432,14 @@ fn es_falso(b: &bool) -> bool {
     !b
 }
 
+fn es_cero_usize(n: &usize) -> bool {
+    *n == 0
+}
+
+fn es_cero_u32(n: &u32) -> bool {
+    *n == 0
+}
+
 /// Places shown per row (M-360): at most this many inside the target
 /// and this many outside, inside first. Without the cap a single
 /// trivial group listed a thousand places (measured: 1,122 on
@@ -1270,6 +1660,269 @@ pub fn public_functions(graph: &Graph, files: &BTreeSet<String>) -> Vec<PublicFu
     out
 }
 
+/// One use of a symbol target (T-RUST-19EV): who references it. `line` is
+/// the call site when the graph kept one inside the caller, else the
+/// caller's definition line; a module-level reference (`module_ref`) has
+/// no calling symbol, carries `line: 0` unless a constant table of that
+/// file names the target (T-RUST-19EY: then the real naming line), and
+/// is listed only when no symbol of that file is. `product` is the same cut
+/// [`es_producto`] applies to firm users (a module reference asks
+/// [`origen_es_producto`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SymbolUse {
+    /// Calling symbol's name; empty for a module-level reference.
+    pub symbol: String,
+    pub file: String,
+    pub line: u32,
+    pub product: bool,
+    /// The caller lives in the target symbol's own file. Shown apart in
+    /// text; it still counts in `firm_users` (see `firm_users_of_symbols`).
+    pub same_file: bool,
+    /// Omitted from JSON when false: an ordinary symbol-to-symbol use.
+    #[serde(default, skip_serializing_if = "es_falso")]
+    pub module_ref: bool,
+    /// T-RUST-19EY (since 0.7.0): the module-level constant this use
+    /// reaches the target through, as written by the user (`"TABLE"`),
+    /// for an indirect use of a function named in that constant's
+    /// value. Empty (and omitted from JSON) for a direct use. A `via`
+    /// use is brief information only: it is listed in `uses` but never
+    /// counts in `firm_users`/`firm_users_production`, and it does not
+    /// change liveness, mass or any edge.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub via: String,
+}
+
+/// The brief of ONE symbol target (T-RUST-19EV): the symbol itself, its
+/// liveness state and who uses it — firm uses first and complete here,
+/// ambiguous ones apart. One entry per symbol when the name matches
+/// several definitions, each with only its own uses.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SymbolTarget {
+    pub symbol: String,
+    pub file: String,
+    pub line: u32,
+    pub end_line: u32,
+    /// Liveness level (`levels`): the first of DEAD_CANDIDATE,
+    /// ALIVE_PRODUCT_WEAK, ALIVE_NOT_PRODUCT, ALIVE_BY_NESTING,
+    /// ALIVE_PRODUCT that lists the symbol; `unknown` when none does
+    /// (external code the levels never grade).
+    pub state: String,
+    /// Distinct files with a firm use here; for a single-symbol target
+    /// this is the brief's `firm_users` by construction.
+    pub firm_users: usize,
+    pub firm_users_production: usize,
+    /// Firm uses, complete: external files first, then same-file ones.
+    pub uses: Vec<SymbolUse>,
+    /// Ambiguous uses (weak edges only), apart and not counted above.
+    pub ambiguous_uses: Vec<SymbolUse>,
+}
+
+/// One file reached by the impact chain of a symbol (T-RUST-19EZ,
+/// since 0.7.0): the file, the line and symbol it arrives through,
+/// the symbol it uses next on the way to the target (`uses`, in
+/// `uses_file`), an optional `via`, and the distance. One row per
+/// file, on its shortest path from product code when there is one.
+/// `same_file` marks the target's own file (never hidden);
+/// `module_ref` marks a module-level arrival, where the branch ends.
+/// Both flags are omitted from JSON when false.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImpactRow {
+    pub file: String,
+    pub line: u32,
+    /// Arriving symbol; empty for a module-level use.
+    pub symbol: String,
+    /// Next step toward the target: the symbol this row uses.
+    pub uses: String,
+    pub uses_file: String,
+    /// T-RUST-19FC (since 0.7.0): the line in `file` where `symbol`
+    /// (or the module-level use) actually uses `uses`, when the graph
+    /// kept a real site for the step; `0` (omitted) when it did not —
+    /// `line` then still carries its previous value, uninterpreted.
+    /// For a `via` step this is the line where the constant is used,
+    /// and for a module-level step the line where a table of `file`
+    /// names `uses`, when the graph recorded one.
+    #[serde(default, skip_serializing_if = "es_cero_u32")]
+    pub uses_line: u32,
+    /// T-RUST-19FC (since 0.7.0): the text of `uses_line`, cut to
+    /// [`MAX_USES_TEXT`] characters, on product rows. Empty (omitted)
+    /// when there is no real site or the line could not be read.
+    /// Presentation layers escape it like any other repo text.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub uses_text: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub via: String,
+    pub distance: usize,
+    #[serde(default, skip_serializing_if = "es_falso")]
+    pub same_file: bool,
+    #[serde(default, skip_serializing_if = "es_falso")]
+    pub module_ref: bool,
+}
+
+/// The files the chain reaches only by crossing a link that keeps a
+/// method alive while its type or trait is (since 0.7.3): the type is
+/// used there, but no use of the function itself was seen. Same rows
+/// as the main lists, never repeated in them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImpactTypeOnly {
+    pub product_total: usize,
+    pub other_total: usize,
+    pub product_files: Vec<String>,
+    pub other_files: Vec<String>,
+    pub product: Vec<ImpactRow>,
+    pub other: Vec<ImpactRow>,
+}
+
+/// A branch that ended at a module-level use while other files
+/// import that file (T-RUST-19EZ, since 0.7.0): its users cannot be
+/// followed from here, and they are named instead of guessed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImpactModuleEnd {
+    pub file: String,
+    pub line: u32,
+    /// The symbol the module-level use reaches.
+    pub uses: String,
+    pub uses_file: String,
+    /// How many other files import `file` (strong module references
+    /// to a symbol defined there) and are not listed as reached.
+    pub importers_total: usize,
+    /// The first [`MAX_IMPACT_IMPORTERS`] of them, in order.
+    pub importers: Vec<String>,
+}
+
+/// Importers named per module-terminated branch (since 0.7.0).
+pub const MAX_IMPACT_IMPORTERS: usize = 5;
+
+/// Files named for ambiguous uses per chain (since 0.7.0).
+pub const MAX_IMPACT_AMBIGUOUS: usize = 10;
+
+/// Characters kept of a proof line's text (T-RUST-19FC, since 0.7.0).
+pub const MAX_USES_TEXT: usize = 120;
+
+/// One proof line cut to [`MAX_USES_TEXT`] characters (T-RUST-19FC):
+/// a longer line keeps its first 119 characters and ends in `…`, so
+/// the kept text never exceeds the bound it announces.
+fn recortar_texto_de_linea(texto: &str) -> String {
+    let texto = texto.trim_end_matches('\r');
+    if texto.chars().count() <= MAX_USES_TEXT {
+        return texto.to_owned();
+    }
+    let mut corte: String = texto.chars().take(MAX_USES_TEXT - 1).collect();
+    corte.push('…');
+    corte
+}
+
+/// A file NOT listed as reached that holds ambiguous uses of
+/// something on the chain (T-RUST-19EZ, since 0.7.0): its first line
+/// to look at, and how many uses it has.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImpactDoubt {
+    pub file: String,
+    pub line: u32,
+    /// Symbol holding that first use; empty at module level.
+    pub symbol: String,
+    pub uses: usize,
+}
+
+/// Ambiguous uses the chain did not follow (T-RUST-19EZ, since
+/// 0.7.0), only in files the chain does not already list: a file that
+/// is listed is known to be reached, so a doubt there adds nothing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImpactDoubts {
+    pub uses_total: usize,
+    pub files_total: usize,
+    /// The first [`MAX_IMPACT_AMBIGUOUS`] files, product first.
+    pub files: Vec<ImpactDoubt>,
+}
+
+/// What the impact answer was measured over (T-RUST-19FB, since
+/// 0.7.0): the indexed root, how many files were indexed per
+/// language, and whether the project declares which files are its
+/// tests (`[areas] test`). Without that declaration, `note` says
+/// tests may appear as product. One block per answer, never per
+/// symbol.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImpactScope {
+    pub root: String,
+    pub files_by_language: BTreeMap<String, usize>,
+    /// T-RUST-19FS: JavaScript files left unread for exceeding 256 KB
+    /// (bundled code); counted next to `files_by_language`. Omitted when
+    /// zero, like the other optional counts.
+    #[serde(default, skip_serializing_if = "es_cero_usize")]
+    pub js_omitted: usize,
+    pub tests_declared: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+/// What the walk of one chain actually followed and what it could
+/// not assure (T-RUST-19FC, since 0.7.0): the firm steps followed,
+/// split by the classes the graph itself distinguishes — a direct
+/// symbol-to-symbol use, a use through a module-level constant
+/// (`via`), and a module-level use (the branch ends there) — plus
+/// the ambiguous uses of EVERY symbol on the chain (not only the
+/// target), split into the ones that fall in files already listed
+/// and the rest, which are exactly the `ambiguous` block's total.
+/// The graph does not split a direct use into a call and a value
+/// reference (a function passed as an argument rides as a direct
+/// use; its proof line shows it), so no such count is claimed.
+/// `via_steps`/`module_steps` are omitted when zero: a language
+/// that never delivers that class (only TypeScript records `via`
+/// uses today) omits the datum instead of stating a zero.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ImpactEvidence {
+    pub direct_steps: usize,
+    #[serde(default, skip_serializing_if = "es_cero_usize")]
+    pub via_steps: usize,
+    #[serde(default, skip_serializing_if = "es_cero_usize")]
+    pub module_steps: usize,
+    pub ambiguous_uses: usize,
+    pub ambiguous_in_listed_files: usize,
+}
+
+/// The impact chain of ONE symbol (T-RUST-19EZ, since 0.7.0): every
+/// file that reaches it directly or indirectly, product first and
+/// the rest apart with its own total, plus what the chain could not
+/// assure (ambiguous uses on the way and module-terminated branches
+/// that other files import). The reached files are complete; the
+/// warnings are capped and carry their totals. Both are omitted from
+/// JSON when empty: nothing to warn about, nothing printed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SymbolImpact {
+    pub symbol: String,
+    pub file: String,
+    pub line: u32,
+    pub end_line: u32,
+    pub state: String,
+    pub product_total: usize,
+    pub other_total: usize,
+    /// Reached product files, sorted, no repeats (T-RUST-19FB,
+    /// since 0.7.0): the `product` rows' files, up front.
+    #[serde(default)]
+    pub product_files: Vec<String>,
+    /// Reached non-product files, sorted, no repeats (T-RUST-19FB,
+    /// since 0.7.0): the `other` rows' files. The MCP answer carries
+    /// only this list for the non-product side; text and CLI JSON
+    /// keep the full `other` rows.
+    #[serde(default)]
+    pub other_files: Vec<String>,
+    pub product: Vec<ImpactRow>,
+    pub other: Vec<ImpactRow>,
+    /// T-RUST-19FC (since 0.7.0): steps followed by class and the
+    /// ambiguous uses of the whole chain, with the split the
+    /// `ambiguous` block does not state. Where to look for the
+    /// doubts themselves stays in `ambiguous`/`module_terminated`.
+    #[serde(default)]
+    pub evidence: ImpactEvidence,
+    /// Files reached only because a type or trait is used (since
+    /// 0.7.3), apart from the lists above; omitted without any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_only: Option<ImpactTypeOnly>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ambiguous: Option<ImpactDoubts>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub module_terminated: Vec<ImpactModuleEnd>,
+}
+
 /// The complete brief for a target (`views/orient.py:orient`'s dict).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OrientBrief {
@@ -1329,6 +1982,1116 @@ pub struct OrientBrief {
     /// fuera porque el nombre también existe en producto.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub excluded: Vec<String>,
+    /// T-RUST-19EV (since 0.7.0): for a symbol target, one entry per
+    /// symbol with its state and its own firm and ambiguous uses. Empty
+    /// (and omitted from JSON) for a file, module or seam target, whose
+    /// sections below keep describing the file or module as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub symbol_targets: Vec<SymbolTarget>,
+}
+
+/// Liveness state of one symbol id: the first level in the priority
+/// below that lists it (dead and weak win over the stronger grades, as in
+/// `diff::levels`), `unknown` when no level lists it.
+fn symbol_state(levels: &BTreeMap<String, Vec<String>>, id: &str) -> String {
+    for level in [
+        "DEAD_CANDIDATE",
+        "ALIVE_PRODUCT_WEAK",
+        "ALIVE_NOT_PRODUCT",
+        "ALIVE_BY_NESTING",
+        "ALIVE_PRODUCT",
+    ] {
+        if levels.get(level).is_some_and(|ids| ids.iter().any(|i| i == id)) {
+            return level.to_owned();
+        }
+    }
+    for (level, ids) in levels {
+        if ids.iter().any(|i| i == id) {
+            return level.clone();
+        }
+    }
+    "unknown".to_owned()
+}
+
+/// One firm use in reverse-index form (T-RUST-19EZ): the display row
+/// [`SymbolUse`] plus the using symbol's id. `None` is a module-level
+/// use, where a reverse chain ends: there is no symbol to follow.
+struct FirmUse {
+    u: SymbolUse,
+    origin: Option<String>,
+    /// The use kept a real site (a call/reference line inside the
+    /// origin, a const-use line, or a table line naming the target),
+    /// as opposed to `line` being the origin's definition fallback
+    /// (T-RUST-19FC): only then does the step carry a proof line.
+    real_site: bool,
+    /// A liveness link (type to method, trait to `impl`, embedded
+    /// type) and nothing else: no use of the destination was seen.
+    link: bool,
+}
+
+fn ordena_uses(uses: &mut [SymbolUse]) {
+    uses.sort_by(|a, b| {
+        a.same_file
+            .cmp(&b.same_file)
+            .then_with(|| a.file.cmp(&b.file))
+            .then_with(|| a.line.cmp(&b.line))
+            .then_with(|| a.symbol.cmp(&b.symbol))
+            .then_with(|| a.via.cmp(&b.via))
+    });
+}
+
+/// A file's module-level reference is usually the import of a use the
+/// list already names: it stays only when it adds a file or a product
+/// cut, so the counts by file do not move.
+fn sin_imports_uses(uses: &mut Vec<SymbolUse>) {
+    let named: BTreeSet<(String, bool)> = uses
+        .iter()
+        .filter(|u| !u.module_ref)
+        .map(|u| (u.file.clone(), u.product))
+        .collect();
+    uses.retain(|u| !u.module_ref || !named.contains(&(u.file.clone(), u.product)));
+}
+
+fn sin_imports_firm(uses: &mut Vec<FirmUse>) {
+    let named: BTreeSet<(String, bool)> = uses
+        .iter()
+        .filter(|x| !x.u.module_ref)
+        .map(|x| (x.u.file.clone(), x.u.product))
+        .collect();
+    uses.retain(|x| !x.u.module_ref || !named.contains(&(x.u.file.clone(), x.u.product)));
+}
+
+/// The firm uses of every symbol, indexed once by destination
+/// (T-RUST-19EZ): the single rule `symbol_targets` lists and
+/// `--impact` walks, built in one pass over the edges instead of
+/// rescanning them per symbol. Each bucket is exactly the `uses` of
+/// that destination in `symbol_targets`: strong edges from another
+/// symbol, strong module references (trimmed by `sin_imports_firm`),
+/// then indirect uses through a module-level constant flagged `via`.
+/// `wanted` restricts the buckets built (the brief asks for one or
+/// two destinations; `--impact` walks unknown ground and wants all).
+fn reverse_firm_uses<F>(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    test_sym: &F,
+    wanted: Option<&BTreeSet<String>>,
+) -> BTreeMap<String, Vec<FirmUse>>
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
+    let idx = graph.index();
+    let index: BTreeMap<&str, &crate::graph::Symbol> =
+        graph.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+    // Indexed form of `origen_es_producto` for one destination: whether
+    // the file has a strong use of it from a non-test symbol, or from
+    // any symbol at all. Precomputing both sets keeps the module
+    // product cut identical without rescanning the edges per file.
+    let mut file_uses_any: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut file_uses_nontest: BTreeSet<(String, String)> = BTreeSet::new();
+    for (origin, destinations) in &graph.strong_edges {
+        let Some(o) = idx.get(origin.as_str()) else {
+            continue;
+        };
+        for d in destinations {
+            if wanted.is_some_and(|w| !w.contains(d.as_str())) {
+                continue;
+            }
+            file_uses_any.insert((o.file.clone(), d.clone()));
+            if !test_sym(&o.file, o.line, &o.name) {
+                file_uses_nontest.insert((o.file.clone(), d.clone()));
+            }
+        }
+    }
+    let module_product = |origin: &str, dest: &str| -> bool {
+        if let Some(s) = index.get(origin) {
+            return es_producto(cfg, s, test_sym);
+        }
+        if !cfg.is_product(origin) {
+            return false;
+        }
+        if file_uses_nontest.contains(&(origin.to_owned(), dest.to_owned())) {
+            return true;
+        }
+        !file_uses_any.contains(&(origin.to_owned(), dest.to_owned()))
+    };
+    let mut out: BTreeMap<String, Vec<FirmUse>> = BTreeMap::new();
+    for (origin, destinations) in &graph.strong_edges {
+        let Some(o) = idx.get(origin.as_str()) else {
+            continue;
+        };
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        for dest in destinations {
+            if dest == origin || !seen.insert(dest.as_str()) {
+                continue;
+            }
+            if wanted.is_some_and(|w| !w.contains(dest.as_str())) {
+                continue;
+            }
+            let Some(s) = idx.get(dest.as_str()) else {
+                continue;
+            };
+            let sitio = call_site_with(graph, &idx, origin, dest);
+            out.entry(dest.clone()).or_default().push(FirmUse {
+                u: SymbolUse {
+                    symbol: o.name.clone(),
+                    file: o.file.clone(),
+                    line: sitio.unwrap_or(o.line),
+                    product: es_producto(cfg, o, test_sym),
+                    same_file: o.file == s.file,
+                    module_ref: false,
+                    via: String::new(),
+                },
+                origin: Some(origin.clone()),
+                real_site: sitio.is_some(),
+                link: sitio.is_none()
+                    && graph
+                        .synthetic_call_order
+                        .get(origin)
+                        .is_some_and(|ss| ss.iter().any(|(_, t)| t == dest)),
+            });
+        }
+    }
+    for (origin, destinations) in &graph.strong_module_refs {
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        for dest in destinations {
+            if !seen.insert(dest.as_str()) {
+                continue;
+            }
+            if wanted.is_some_and(|w| !w.contains(dest.as_str())) {
+                continue;
+            }
+            let Some(s) = idx.get(dest.as_str()) else {
+                continue;
+            };
+            // T-RUST-19EY: la línea real donde una tabla del
+            // archivo nombra al símbolo, si la hay (antes 0).
+            let linea_tabla = graph
+                .const_member_lines
+                .get(origin)
+                .and_then(|m| m.get(dest))
+                .copied()
+                .unwrap_or(0);
+            out.entry(dest.clone()).or_default().push(FirmUse {
+                u: SymbolUse {
+                    symbol: String::new(),
+                    file: origin.clone(),
+                    line: linea_tabla,
+                    product: module_product(origin, dest),
+                    same_file: *origin == s.file,
+                    module_ref: true,
+                    via: String::new(),
+                },
+                origin: None,
+                real_site: linea_tabla > 0,
+                link: false,
+            });
+        }
+    }
+    for uses in out.values_mut() {
+        sin_imports_firm(uses);
+    }
+    // T-RUST-19EY: usos indirectos por constante de nivel de
+    // módulo, en la lista firme con su `via`. No pasan por
+    // `sin_imports` (no son la referencia de módulo que una
+    // llamada ya nombra) ni cuentan en `firm_users`: quien ya usa
+    // al símbolo directo en la misma línea no se repite.
+    for (dest, filas) in &graph.via_uses {
+        if wanted.is_some_and(|w| !w.contains(dest.as_str())) {
+            continue;
+        }
+        let Some(s) = idx.get(dest.as_str()) else {
+            continue;
+        };
+        let uses = out.entry(dest.clone()).or_default();
+        let directos: BTreeSet<(String, String, u32)> = uses
+            .iter()
+            .filter(|x| x.u.via.is_empty())
+            .map(|x| (x.u.symbol.clone(), x.u.file.clone(), x.u.line))
+            .collect();
+        let mut vistos_via: BTreeSet<(String, String, u32, String)> = BTreeSet::new();
+        for vu in filas {
+            if !vu.origin.is_empty() && vu.origin == *dest {
+                continue;
+            }
+            let clave_directa = (vu.symbol.clone(), vu.file.clone(), vu.line);
+            if directos.contains(&clave_directa) {
+                continue;
+            }
+            if !vistos_via.insert((
+                vu.symbol.clone(),
+                vu.file.clone(),
+                vu.line,
+                vu.via.clone(),
+            )) {
+                continue;
+            }
+            let product = if !vu.origin.is_empty() {
+                idx.get(vu.origin.as_str())
+                    .map(|o| es_producto(cfg, o, test_sym))
+                    .unwrap_or(false)
+            } else {
+                cfg.is_product(&vu.file)
+            };
+            uses.push(FirmUse {
+                u: SymbolUse {
+                    symbol: vu.symbol.clone(),
+                    file: vu.file.clone(),
+                    line: vu.line,
+                    product,
+                    same_file: vu.file == s.file,
+                    module_ref: vu.origin.is_empty(),
+                    via: vu.via.clone(),
+                },
+                origin: if vu.origin.is_empty() {
+                    None
+                } else {
+                    Some(vu.origin.clone())
+                },
+                real_site: vu.line > 0,
+                link: false,
+            });
+        }
+    }
+    for uses in out.values_mut() {
+        uses.sort_by(|a, b| {
+            a.u.same_file
+                .cmp(&b.u.same_file)
+                .then_with(|| a.u.file.cmp(&b.u.file))
+                .then_with(|| a.u.line.cmp(&b.u.line))
+                .then_with(|| a.u.symbol.cmp(&b.u.symbol))
+                .then_with(|| a.u.via.cmp(&b.u.via))
+        });
+    }
+    out
+}
+
+/// The ambiguous uses of every symbol, indexed by destination: the
+/// weak leftovers `symbol_targets` lists apart (edges and module
+/// references with no firm counterpart), with the same trimming and
+/// ordering. `--impact` counts them on the way; it never follows them.
+fn reverse_ambiguous_uses<F>(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    test_sym: &F,
+    wanted: Option<&BTreeSet<String>>,
+) -> BTreeMap<String, Vec<SymbolUse>>
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
+    let idx = graph.index();
+    let mut out: BTreeMap<String, Vec<SymbolUse>> = BTreeMap::new();
+    for (origin, destinations) in &graph.edges {
+        let Some(o) = idx.get(origin.as_str()) else {
+            continue;
+        };
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        for dest in destinations {
+            if dest == origin || !seen.insert(dest.as_str()) {
+                continue;
+            }
+            if wanted.is_some_and(|w| !w.contains(dest.as_str())) {
+                continue;
+            }
+            let Some(s) = idx.get(dest.as_str()) else {
+                continue;
+            };
+            if graph
+                .strong_edges
+                .get(origin)
+                .is_some_and(|ds| ds.iter().any(|d| d == dest))
+            {
+                continue;
+            }
+            out.entry(dest.clone()).or_default().push(SymbolUse {
+                symbol: o.name.clone(),
+                file: o.file.clone(),
+                line: call_site_with(graph, &idx, origin, dest).unwrap_or(o.line),
+                product: es_producto(cfg, o, test_sym),
+                same_file: o.file == s.file,
+                module_ref: false,
+                via: String::new(),
+            });
+        }
+    }
+    for (origin, destinations) in &graph.module_refs {
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        for dest in destinations {
+            if !seen.insert(dest.as_str()) {
+                continue;
+            }
+            if wanted.is_some_and(|w| !w.contains(dest.as_str())) {
+                continue;
+            }
+            let Some(s) = idx.get(dest.as_str()) else {
+                continue;
+            };
+            if graph
+                .strong_module_refs
+                .get(origin)
+                .is_some_and(|ds| ds.iter().any(|d| d == dest))
+            {
+                continue;
+            }
+            out.entry(dest.clone()).or_default().push(SymbolUse {
+                symbol: String::new(),
+                file: origin.clone(),
+                line: graph
+                    .const_member_lines
+                    .get(origin)
+                    .and_then(|m| m.get(dest))
+                    .copied()
+                    .unwrap_or(0),
+                product: cfg.is_product(origin),
+                same_file: *origin == s.file,
+                module_ref: true,
+                via: String::new(),
+            });
+        }
+    }
+    for uses in out.values_mut() {
+        sin_imports_uses(uses);
+        ordena_uses(uses);
+    }
+    out
+}
+
+/// One [`SymbolTarget`] per id in `ids` (T-RUST-19EV): state plus its own
+/// uses, from the reverse index [`reverse_firm_uses`] /
+/// [`reverse_ambiguous_uses`] — so the distinct files here count the
+/// brief's `firm_users`, with the same product cut; same-file uses
+/// ride along flagged `same_file`. T-RUST-19EY: indirect uses through
+/// a module-level constant ride along in `uses` flagged with `via`;
+/// they are exempt from the count (distinct files are tallied over
+/// direct uses only) and a strong module reference carries the real
+/// line where a constant of that file names the target, when the
+/// graph recorded one. Ordering is external files first, then
+/// same-file, each by file, line and symbol.
+fn symbol_targets<F>(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    levels: &BTreeMap<String, Vec<String>>,
+    test_sym: &F,
+    ids: &BTreeSet<String>,
+) -> Vec<SymbolTarget>
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
+    let idx = graph.index();
+    let firm = reverse_firm_uses(graph, cfg, test_sym, Some(ids));
+    let ambiguous = reverse_ambiguous_uses(graph, cfg, test_sym, Some(ids));
+    ids.iter()
+        .filter_map(|id| {
+            let s = idx.get(id)?;
+            let uses: Vec<SymbolUse> = firm
+                .get(id)
+                .map(|v| v.iter().map(|x| x.u.clone()).collect())
+                .unwrap_or_default();
+            let ambiguous_uses: Vec<SymbolUse> =
+                ambiguous.get(id).cloned().unwrap_or_default();
+            // T-RUST-19EY: los usos con `via` se listan pero no suman:
+            // `firm_users` sigue contando solo la evidencia firme
+            // directa (aristas y referencias de módulo), como siempre.
+            let firm_files: BTreeSet<&str> = uses
+                .iter()
+                .filter(|u| u.via.is_empty())
+                .map(|u| u.file.as_str())
+                .collect();
+            let firm_prod: BTreeSet<&str> = uses
+                .iter()
+                .filter(|u| u.product && u.via.is_empty())
+                .map(|u| u.file.as_str())
+                .collect();
+            Some(SymbolTarget {
+                symbol: s.name.clone(),
+                file: s.file.clone(),
+                line: s.line,
+                end_line: s.end,
+                state: symbol_state(levels, id),
+                firm_users: firm_files.len(),
+                firm_users_production: firm_prod.len(),
+                uses,
+                ambiguous_uses,
+            })
+        })
+        .collect()
+}
+
+/// Direct-use tally of one symbol (T-RUST-19FI, since 0.7.0): the firm
+/// evidence [`reverse_firm_uses`] lists, cut to direct symbol-to-symbol
+/// uses — a module reference (an import or a re-export) and an indirect
+/// `via` use never count as direct — plus the ambiguous uses
+/// [`reverse_ambiguous_uses`] keeps apart. A use from the symbol itself
+/// (recursion) is already gone from both reverse indexes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UseTally {
+    /// Firm direct uses from product code.
+    pub direct_product: usize,
+    /// Firm direct uses whose origin is a test (decorator scope, a test
+    /// name or file, or the `test` area).
+    pub direct_test: usize,
+    /// Ambiguous uses (weak edges and weak module references alike).
+    pub ambiguous: usize,
+    /// First firm indirect (`via`) use from product code, as
+    /// `(file, line)`: proof the name is written somewhere, never a
+    /// direct use.
+    pub via_first: Option<(String, u32)>,
+}
+
+/// Tallies the direct uses of every id in `ids` in one pass over the
+/// graph (T-RUST-19FI, since 0.7.0), counting over the same edges
+/// `--orient` lists its firm and ambiguous uses from — no second
+/// resolver, and no per-use listing built just to count it: the
+/// module-reference trim (`sin_imports_uses`) is applied to the
+/// ambiguous count, and a use from the symbol itself (recursion)
+/// never counts. `test_sym` answers the decorator scope (`#[test]` /
+/// `#[cfg(test)]`), as everywhere else; a test origin also matches by
+/// name, file or area here, so a test living in a product file counts
+/// as a test even when the caller only passes the decorator scope.
+pub fn use_tally<F>(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    test_sym: &F,
+    ids: &BTreeSet<String>,
+) -> BTreeMap<String, UseTally>
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Clase {
+        Producto,
+        Test,
+        Otro,
+    }
+    let idx = graph.index();
+    let mut clases: BTreeMap<&str, Clase> = BTreeMap::new();
+    for s in &graph.symbols {
+        let clase = if test_sym(&s.file, s.line, &s.name)
+            || crate::signals::es_test(&s.name, &s.file)
+            || cfg.area_of(&s.file) == "test"
+        {
+            Clase::Test
+        } else if es_producto(cfg, s, test_sym) {
+            Clase::Producto
+        } else {
+            Clase::Otro
+        };
+        clases.entry(s.id.as_str()).or_insert(clase);
+    }
+    let mut out: BTreeMap<String, UseTally> = BTreeMap::new();
+    for id in ids {
+        out.insert(id.clone(), UseTally::default());
+    }
+    let buscados: &BTreeSet<String> = ids;
+    // Firm direct uses: strong symbol-to-symbol edges (a module
+    // reference is an import/re-export, never a direct use).
+    for (origin, destinations) in &graph.strong_edges {
+        let Some(clase) = clases.get(origin.as_str()).copied() else {
+            continue;
+        };
+        if clase == Clase::Otro {
+            continue;
+        }
+        let mut vistos: Vec<&str> = Vec::new();
+        for dest in destinations {
+            if dest == origin
+                || !buscados.contains(dest.as_str())
+                || vistos.contains(&dest.as_str())
+            {
+                continue;
+            }
+            vistos.push(dest.as_str());
+            let tally = out.get_mut(dest).expect("dest sondeado en ids");
+            match clase {
+                Clase::Producto => tally.direct_product += 1,
+                Clase::Test => tally.direct_test += 1,
+                Clase::Otro => {}
+            }
+        }
+    }
+    // Indirect firm uses through a module-level constant: proof the
+    // name is written somewhere, never a direct use.
+    for (dest, filas) in &graph.via_uses {
+        let Some(tally) = out.get_mut(dest) else {
+            continue;
+        };
+        for vu in filas {
+            if !vu.origin.is_empty() && vu.origin == *dest {
+                continue;
+            }
+            let producto = if !vu.origin.is_empty() {
+                idx.get(vu.origin.as_str())
+                    .map(|o| es_producto(cfg, o, test_sym))
+                    .unwrap_or(false)
+            } else {
+                cfg.is_product(&vu.file)
+            };
+            if producto {
+                let sitio = (vu.file.clone(), vu.line);
+                if tally
+                    .via_first
+                    .as_ref()
+                    .is_none_or(|previo| sitio < *previo)
+                {
+                    tally.via_first = Some(sitio);
+                }
+            }
+        }
+    }
+    // Ambiguous uses: weak edges with no firm counterpart, trimmed of
+    // the module references a named use already covers — the same
+    // count `symbol_targets` lists apart.
+    let mut nombrados: BTreeMap<&str, BTreeSet<(String, bool)>> = BTreeMap::new();
+    for (origin, destinations) in &graph.edges {
+        let Some(o) = idx.get(origin.as_str()) else {
+            continue;
+        };
+        let producto = es_producto(cfg, o, test_sym);
+        let mut vistos: Vec<&str> = Vec::new();
+        for dest in destinations {
+            if dest == origin
+                || !buscados.contains(dest.as_str())
+                || vistos.contains(&dest.as_str())
+            {
+                continue;
+            }
+            vistos.push(dest.as_str());
+            if graph
+                .strong_edges
+                .get(origin)
+                .is_some_and(|ds| ds.iter().any(|d| d == dest))
+            {
+                continue;
+            }
+            out.get_mut(dest).expect("dest sondeado en ids").ambiguous += 1;
+            nombrados
+                .entry(dest.as_str())
+                .or_default()
+                .insert((o.file.clone(), producto));
+        }
+    }
+    for (origin, destinations) in &graph.module_refs {
+        let producto = cfg.is_product(origin);
+        let mut vistos: Vec<&str> = Vec::new();
+        for dest in destinations {
+            if !buscados.contains(dest.as_str()) || vistos.contains(&dest.as_str()) {
+                continue;
+            }
+            vistos.push(dest.as_str());
+            if graph
+                .strong_module_refs
+                .get(origin)
+                .is_some_and(|ds| ds.iter().any(|d| d == dest))
+            {
+                continue;
+            }
+            if nombrados
+                .get(dest.as_str())
+                .is_some_and(|set| set.contains(&(origin.clone(), producto)))
+            {
+                continue;
+            }
+            out.get_mut(dest).expect("dest sondeado en ids").ambiguous += 1;
+        }
+    }
+    out
+}
+
+/// A [`SymbolImpact`] candidate row before the one-row-per-file cut:
+/// a reached symbol, a module-level use, or a use whose origin id the
+/// graph does not carry as a symbol.
+struct ImpactCand {
+    file: String,
+    line: u32,
+    /// Real use site of the step, or 0 when the graph kept none
+    /// (T-RUST-19FC); `line` above keeps its previous meaning.
+    uses_line: u32,
+    symbol: String,
+    uses: String,
+    uses_file: String,
+    via: String,
+    distance: usize,
+    product: bool,
+    module_ref: bool,
+    module_end: bool,
+}
+
+impl ImpactCand {
+    fn nuevo(fu: &FirmUse, usado: &crate::graph::Symbol, distance: usize) -> Self {
+        let module_end = fu.origin.is_none();
+        ImpactCand {
+            file: fu.u.file.clone(),
+            line: fu.u.line,
+            uses_line: if fu.real_site { fu.u.line } else { 0 },
+            symbol: if module_end { String::new() } else { fu.u.symbol.clone() },
+            uses: usado.name.clone(),
+            uses_file: usado.file.clone(),
+            via: fu.u.via.clone(),
+            distance,
+            product: fu.u.product,
+            module_ref: module_end || fu.u.module_ref,
+            module_end,
+        }
+    }
+
+    /// The best arrival first: product code, then the shortest path,
+    /// then line and names in a fixed order.
+    fn orden(&self, b: &Self) -> std::cmp::Ordering {
+        b.product
+            .cmp(&self.product)
+            .then_with(|| self.distance.cmp(&b.distance))
+            .then_with(|| self.line.cmp(&b.line))
+            .then_with(|| self.symbol.cmp(&b.symbol))
+            .then_with(|| self.uses_file.cmp(&b.uses_file))
+            .then_with(|| self.uses.cmp(&b.uses))
+            .then_with(|| self.via.cmp(&b.via))
+            .then_with(|| self.module_ref.cmp(&b.module_ref))
+    }
+}
+
+/// The candidate rows of every file reached from `tid` without crossing
+/// a liveness link: the same walk as the full chain, minus those steps.
+fn sin_enlaces_de_vida<F>(
+    cfg: &ProjectConfig,
+    test_sym: &F,
+    idx: &crate::graph::SymbolIndex,
+    firm: &BTreeMap<String, Vec<FirmUse>>,
+    tid: &str,
+) -> BTreeMap<String, Vec<ImpactCand>>
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
+    let mut out: BTreeMap<String, Vec<ImpactCand>> = BTreeMap::new();
+    let mut vistos: BTreeSet<&str> = BTreeSet::from([tid]);
+    let mut cola = std::collections::VecDeque::from([(tid, 0)]);
+    while let Some((cur, d)) = cola.pop_front() {
+        let Some(sym) = idx.get(cur) else { continue };
+        if cur != tid && es_prueba(cfg, test_sym, sym) {
+            continue;
+        }
+        for fu in firm.get(cur).into_iter().flatten().filter(|fu| !fu.link) {
+            if let Some(oid) = fu.origin.as_deref().filter(|o| idx.get(o).is_some()) {
+                if !vistos.insert(oid) {
+                    continue;
+                }
+                cola.push_back((oid, d + 1));
+            }
+            out.entry(fu.u.file.clone())
+                .or_default()
+                .push(ImpactCand::nuevo(fu, sym, d + 1));
+        }
+    }
+    out
+}
+
+/// Files that import each file through a strong module reference to
+/// some symbol defined in it (T-RUST-19EZ): who could reach a
+/// module-terminated branch from the other side.
+fn importadores_de_archivo(
+    graph: &Graph,
+    idx: &crate::graph::SymbolIndex,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (origin, destinations) in &graph.strong_module_refs {
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        for dest in destinations {
+            if !seen.insert(dest.as_str()) {
+                continue;
+            }
+            if let Some(s) = idx.get(dest.as_str()) {
+                out.entry(s.file.clone())
+                    .or_default()
+                    .insert(origin.clone());
+            }
+        }
+    }
+    out
+}
+
+/// `true` for a symbol the chain must not continue through: one under
+/// `#[test]`/`#[cfg(test)]`, or in a declared test area. Other
+/// non-product symbols are listed apart but still traversed.
+fn es_prueba<F>(cfg: &ProjectConfig, test_sym: &F, s: &crate::graph::Symbol) -> bool
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
+    test_sym(&s.file, s.line, &s.name) || cfg.area_of(&s.file) == "test"
+}
+
+/// Counts one followed step in [`ImpactEvidence`] by the class the
+/// graph distinguishes (T-RUST-19FC): `via` first, then a
+/// module-level step, then a direct symbol-to-symbol use.
+fn cuenta_paso(evidence: &mut ImpactEvidence, via: &str, module_level: bool) {
+    if !via.is_empty() {
+        evidence.via_steps += 1;
+    } else if module_level {
+        evidence.module_steps += 1;
+    } else {
+        evidence.direct_steps += 1;
+    }
+}
+
+/// The ambiguous uses in files the chain does not list, one entry per
+/// file, product files first ([`ImpactDoubts`]); `None` without any.
+fn dudas_fuera_de_la_lista(
+    mut usos: Vec<SymbolUse>,
+    ya_listado: &dyn Fn(&str, bool) -> bool,
+) -> Option<ImpactDoubts> {
+    usos.retain(|u| !ya_listado(&u.file, u.product));
+    let uses_total = usos.len();
+    let mut por_archivo: BTreeMap<String, Vec<SymbolUse>> = BTreeMap::new();
+    for u in usos {
+        por_archivo.entry(u.file.clone()).or_default().push(u);
+    }
+    let mut files: Vec<(bool, ImpactDoubt)> = por_archivo
+        .into_iter()
+        .filter_map(|(file, us)| {
+            let uses = us.len();
+            // The use to look at first: product code before the rest.
+            let u = us.into_iter().min_by(|a, b| {
+                b.product
+                    .cmp(&a.product)
+                    .then_with(|| a.line.cmp(&b.line))
+                    .then_with(|| a.symbol.cmp(&b.symbol))
+            })?;
+            let duda = ImpactDoubt { file, line: u.line, symbol: u.symbol, uses };
+            Some((u.product, duda))
+        })
+        .collect();
+    // Stable: files keep their order inside each group.
+    files.sort_by_key(|(de_producto, _)| !de_producto);
+    let files_total = files.len();
+    let files: Vec<ImpactDoubt> =
+        files.into_iter().take(MAX_IMPACT_AMBIGUOUS).map(|(_, d)| d).collect();
+    (files_total > 0).then_some(ImpactDoubts { uses_total, files_total, files })
+}
+
+/// The impact chain of every symbol `target` resolves to
+/// (T-RUST-19EZ, since 0.7.0): who reaches each symbol, directly or
+/// indirectly, following exactly the firm uses of [`symbol_targets`]
+/// (module-level constants included, flagged `via`). The reverse
+/// index is built once and walked breadth-first per symbol, so the
+/// row shown for a file is its shortest path to the target — from
+/// product code when any reaches it, so an inline test never hides
+/// the product code of its file — ties broken by the index order. A module-level use adds its file and
+/// ends that branch; a test symbol is listed and not traversed;
+/// ambiguous uses are named, never followed. A file or module
+/// target is an error: the chain is per symbol.
+pub fn impact<F>(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    levels: &BTreeMap<String, Vec<String>>,
+    test_sym: &F,
+    target: &str,
+) -> Result<Vec<SymbolImpact>, OrientError>
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
+    impact_with_lines(graph, cfg, levels, test_sym, &|_, _| String::new(), target)
+}
+
+/// [`impact`] with a proof-line reader (T-RUST-19FC, since 0.7.0):
+/// `line_text(file, line)` returns the raw text of that line in
+/// `file` (empty when unreadable or out of range); the view cuts it
+/// to [`MAX_USES_TEXT`] characters. The caller owns the disk — and
+/// reads each file once, however many rows it carries.
+#[allow(clippy::too_many_arguments)]
+pub fn impact_with_lines<F, G>(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    levels: &BTreeMap<String, Vec<String>>,
+    test_sym: &F,
+    line_text: &G,
+    target: &str,
+) -> Result<Vec<SymbolImpact>, OrientError>
+where
+    F: Fn(&str, u32, &str) -> bool,
+    G: Fn(&str, u32) -> String,
+{
+    let target_node = match resolve(graph, cfg, target) {
+        ResolveOutcome::Error(e) => {
+            return Err(OrientError::Resolve {
+                error: e.error,
+                modules: e.modules,
+                coincidencias: e.coincidencias,
+            });
+        }
+        ResolveOutcome::Target(t) => t,
+    };
+    let ids: BTreeSet<String> = if target_node.kind == "symbol" {
+        target_node
+            .symbol_ids
+            .as_ref()
+            .map(|ids| ids.iter().cloned().collect())
+            .unwrap_or_else(|| {
+                graph
+                    .symbols
+                    .iter()
+                    .filter(|s| s.name == target_node.name)
+                    .map(|s| s.id.clone())
+                    .collect()
+            })
+    } else if target_node
+        .symbol_ids
+        .as_ref()
+        .is_some_and(|ids| !ids.is_empty())
+    {
+        target_node.symbol_ids.unwrap().into_iter().collect()
+    } else {
+        return Err(OrientError::Message {
+            error: format!(
+                "--impact needs a symbol target, not a {} ('{}'): ask with --orient <file>::<symbol> --impact (since 0.7.0)",
+                target_node.kind,
+                display(&target_node.name)
+            ),
+        });
+    };
+    if ids.is_empty() {
+        return Err(OrientError::Message {
+            error: format!(
+                "{} has no analyzable symbols",
+                display(&target_node.name)
+            ),
+        });
+    }
+    let idx = graph.index();
+    let firm = reverse_firm_uses(graph, cfg, test_sym, None);
+    let ambiguous = reverse_ambiguous_uses(graph, cfg, test_sym, None);
+    let importers = importadores_de_archivo(graph, &idx);
+    let mut out: Vec<SymbolImpact> = Vec::new();
+    for tid in &ids {
+        let Some(tsym) = idx.get(tid.as_str()) else {
+            continue;
+        };
+        let mut dist: BTreeMap<String, usize> = BTreeMap::new();
+        dist.insert(tid.clone(), 0);
+        let mut cola: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+        cola.push_back(tid.clone());
+        let mut cands: Vec<ImpactCand> = Vec::new();
+        let mut expanded_files: BTreeSet<String> = BTreeSet::new();
+        let mut ambiguous_seen: Vec<SymbolUse> = Vec::new();
+        let mut evidence = ImpactEvidence::default();
+        let mut cruza_enlace = false;
+        while let Some(cur) = cola.pop_front() {
+            let Some(cur_sym) = idx.get(cur.as_str()) else {
+                continue;
+            };
+            // T-RUST-19FC: the ambiguous uses of EVERY symbol the
+            // chain reached — a test leaf included, though the chain
+            // does not continue through it — so a zero in `evidence`
+            // is a counted zero, not an unasked one.
+            if let Some(rows) = ambiguous.get(cur.as_str()) {
+                ambiguous_seen.extend(rows.iter().cloned());
+            }
+            if cur != *tid && es_prueba(cfg, test_sym, cur_sym) {
+                continue;
+            }
+            if cur != *tid {
+                expanded_files.insert(cur_sym.file.clone());
+            }
+            let d = dist[cur.as_str()];
+            let Some(bucket) = firm.get(cur.as_str()) else {
+                continue;
+            };
+            for fu in bucket {
+                let next = d + 1;
+                match &fu.origin {
+                    None => {
+                        cuenta_paso(&mut evidence, &fu.u.via, true);
+                        cands.push(ImpactCand::nuevo(fu, cur_sym, next));
+                    }
+                    Some(oid) => {
+                        let conocido = idx.get(oid.as_str()).is_some();
+                        if conocido && dist.contains_key(oid.as_str()) {
+                            continue;
+                        }
+                        cuenta_paso(&mut evidence, &fu.u.via, false);
+                        cands.push(ImpactCand::nuevo(fu, cur_sym, next));
+                        if conocido {
+                            cruza_enlace |= fu.link;
+                            dist.insert(oid.clone(), next);
+                            cola.push_back(oid.clone());
+                        }
+                    }
+                }
+            }
+        }
+        // Module-terminated warnings: a branch that ended at a
+        // module-level use in a file no expanded symbol covers,
+        // while other files import that file.
+        let mut module_terminated: Vec<ImpactModuleEnd> = Vec::new();
+        {
+            let mut ends: Vec<&ImpactCand> = cands
+                .iter()
+                .filter(|c| c.module_end && !expanded_files.contains(&c.file))
+                .collect();
+            ends.sort_by(|a, b| {
+                a.file
+                    .cmp(&b.file)
+                    .then_with(|| a.line.cmp(&b.line))
+                    .then_with(|| a.uses_file.cmp(&b.uses_file))
+                    .then_with(|| a.uses.cmp(&b.uses))
+            });
+            let mut seen: BTreeSet<(String, String, String)> = BTreeSet::new();
+            for c in ends {
+                if !seen.insert((c.file.clone(), c.uses_file.clone(), c.uses.clone())) {
+                    continue;
+                }
+                let imps: Vec<String> = importers
+                    .get(c.file.as_str())
+                    .map(|s| {
+                        s.iter()
+                            .filter(|f| *f != &c.file)
+                            .cloned()
+                            .collect::<Vec<String>>()
+                    })
+                    .unwrap_or_default();
+                if imps.is_empty() {
+                    continue;
+                }
+                module_terminated.push(ImpactModuleEnd {
+                    file: c.file.clone(),
+                    line: c.line,
+                    uses: c.uses.clone(),
+                    uses_file: c.uses_file.clone(),
+                    importers_total: imps.len(),
+                    importers: imps,
+                });
+            }
+        }
+        // One row per reached file: product code wins over any other
+        // arrival whatever its distance (an inline test that calls the
+        // target directly must not hide the product code of its file),
+        // then the shortest path, then line and names in a fixed order.
+        let mut por_archivo: BTreeMap<String, Vec<ImpactCand>> = BTreeMap::new();
+        for c in cands {
+            por_archivo.entry(c.file.clone()).or_default().push(c);
+        }
+        // Second walk, only when the chain crossed a liveness link:
+        // a file it also reaches keeps the path that proves it, and
+        // one it does not goes apart (`type_only`).
+        let mut confirmados = cruza_enlace
+            .then(|| sin_enlaces_de_vida(cfg, test_sym, &idx, &firm, tid));
+        let mut solo_por_tipo: BTreeSet<String> = BTreeSet::new();
+        let mut product: Vec<ImpactRow> = Vec::new();
+        let mut other: Vec<ImpactRow> = Vec::new();
+        for (file, mut cs) in por_archivo {
+            cs.sort_by(ImpactCand::orden);
+            let mut c = cs.into_iter().next().expect("non-empty bucket");
+            if let Some(conf) = &mut confirmados {
+                let mejor = conf
+                    .remove(&file)
+                    .and_then(|v| v.into_iter().min_by(ImpactCand::orden))
+                    .filter(|m| m.product == c.product);
+                match mejor {
+                    Some(m) => c = m,
+                    None => {
+                        solo_por_tipo.insert(file.clone());
+                    }
+                }
+            }
+            // T-RUST-19FC: the proof text rides on product rows,
+            // read through the caller's one-read-per-file closure.
+            let uses_text = if c.product && c.uses_line > 0 {
+                recortar_texto_de_linea(&line_text(&file, c.uses_line))
+            } else {
+                String::new()
+            };
+            let lista = if c.product { &mut product } else { &mut other };
+            lista.push(ImpactRow {
+                file: file.clone(),
+                line: c.line,
+                symbol: c.symbol,
+                uses: c.uses,
+                uses_file: c.uses_file,
+                uses_line: c.uses_line,
+                uses_text,
+                via: c.via,
+                distance: c.distance,
+                same_file: file == tsym.file,
+                module_ref: c.module_ref,
+            });
+        }
+        for lista in [&mut product, &mut other] {
+            lista.sort_by(|a, b| a.distance.cmp(&b.distance).then_with(|| a.file.cmp(&b.file)));
+        }
+        // A listed file is already known to be reached. The exception is
+        // a product file listed only through a test: its product code
+        // may still be behind the doubt, so the doubt is kept.
+        let en_producto: BTreeSet<&str> = product.iter().map(|r| r.file.as_str()).collect();
+        let en_otros: BTreeSet<&str> = other.iter().map(|r| r.file.as_str()).collect();
+        let ya_listado = |file: &str, de_producto: bool| {
+            en_producto.contains(file) || (!de_producto && en_otros.contains(file))
+        };
+        for end in &mut module_terminated {
+            end.importers.retain(|f| !ya_listado(f, cfg.is_product(f)));
+            end.importers_total = end.importers.len();
+            end.importers.truncate(MAX_IMPACT_IMPORTERS);
+        }
+        module_terminated.retain(|end| end.importers_total > 0);
+        let mut seen_amb: BTreeSet<(String, String, u32, String, bool)> = BTreeSet::new();
+        ambiguous_seen.retain(|u| {
+            seen_amb.insert((
+                u.symbol.clone(),
+                u.file.clone(),
+                u.line,
+                u.via.clone(),
+                u.module_ref,
+            ))
+        });
+        // T-RUST-19FC: the evidence split is taken with the same
+        // listed predicate `dudas_fuera_de_la_lista` applies, so
+        // `ambiguous_uses - ambiguous_in_listed_files` is exactly
+        // the `uses_total` of the `ambiguous` block (0 when none).
+        evidence.ambiguous_uses = ambiguous_seen.len();
+        evidence.ambiguous_in_listed_files = ambiguous_seen
+            .iter()
+            .filter(|u| ya_listado(&u.file, u.product))
+            .count();
+        let ambiguous = dudas_fuera_de_la_lista(ambiguous_seen, &ya_listado);
+        let rutas = |filas: &[ImpactRow]| -> Vec<String> {
+            let unicas: BTreeSet<&String> = filas.iter().map(|r| &r.file).collect();
+            unicas.into_iter().cloned().collect()
+        };
+        let type_only = (!solo_por_tipo.is_empty()).then(|| {
+            let aparta = |filas: &mut Vec<ImpactRow>| {
+                let (aparte, quedan) = std::mem::take(filas)
+                    .into_iter()
+                    .partition(|r| solo_por_tipo.contains(&r.file));
+                *filas = quedan;
+                aparte
+            };
+            let product: Vec<ImpactRow> = aparta(&mut product);
+            let other: Vec<ImpactRow> = aparta(&mut other);
+            ImpactTypeOnly {
+                product_total: product.len(),
+                other_total: other.len(),
+                product_files: rutas(&product),
+                other_files: rutas(&other),
+                product,
+                other,
+            }
+        });
+        let product_files = rutas(&product);
+        let other_files = rutas(&other);
+        out.push(SymbolImpact {
+            symbol: tsym.name.clone(),
+            file: tsym.file.clone(),
+            line: tsym.line,
+            end_line: tsym.end,
+            state: symbol_state(levels, tid),
+            product_total: product.len(),
+            other_total: other.len(),
+            product_files,
+            other_files,
+            product,
+            other,
+            evidence,
+            type_only,
+            ambiguous,
+            module_terminated,
+        });
+    }
+    Ok(out)
 }
 
 /// The complete brief for a target. Everything expensive (rank, levels,
@@ -1379,7 +3142,8 @@ pub fn orient_with_seams<F>(
 where
     F: Fn(&str, u32, &str) -> bool,
 {
-    let target_node = match resolve_with_seams(graph, cfg, target, seams) {
+    // T-RUST-19FD: only this path explains an outside/excluded file.
+    let target_node = match resolve_inner(graph, cfg, target, seams, true, true) {
         ResolveOutcome::Error(e) => {
             return Err(OrientError::Resolve {
                 error: e.error,
@@ -1522,5 +3286,165 @@ where
             Vec::new()
         },
         excluded: qualified_choices(graph, &target_node.excluded),
+        // T-RUST-19EV: la ficha de un símbolo empieza por el símbolo; un
+        // archivo o módulo no lleva esta sección (vacía y omitida).
+        symbol_targets: match &target_symbols {
+            Some(ids) => symbol_targets(graph, cfg, levels, test_sym, ids),
+            None => Vec::new(),
+        },
     })
+}
+
+#[cfg(test)]
+mod tests_19ew {
+    use super::*;
+    use crate::graph::Symbol;
+
+    fn sym19(id: &str, name: &str, file: &str, line: u32, end: u32) -> Symbol {
+        Symbol {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            kind: "function".to_owned(),
+            file: file.to_owned(),
+            line,
+            end,
+        }
+    }
+
+    fn grafo19() -> Graph {
+        Graph {
+            symbols: vec![
+                sym19("src/a.rs:1:objetivo", "objetivo", "src/a.rs", 1, 5),
+                sym19("src/c.rs:5:handle", "handle", "src/c.rs", 5, 7),
+                sym19("src/c.rs:11:handle", "handle", "src/c.rs", 11, 13),
+                sym19("src/x:1:y", "y", "src/x", 1, 2),
+                sym19("src/x#y:1:z", "z", "src/x#y", 1, 2),
+                sym19("a.rs:1:Tipo::metodo", "Tipo::metodo", "a.rs", 1, 3),
+                sym19("C:/repo/a.rs:10:f", "f", "C:/repo/a.rs", 10, 12),
+            ],
+            ..Graph::default()
+        }
+    }
+
+    fn ids19(graph: &Graph, target: &str) -> Option<Vec<String>> {
+        match resolve(graph, &ProjectConfig::default(), target) {
+            ResolveOutcome::Target(d) => Some(
+                d.symbol_ids
+                    .unwrap_or_else(|| ids_of_choices(graph, &d.choices).into_iter().collect()),
+            ),
+            ResolveOutcome::Error(_) => None,
+        }
+    }
+
+    #[test]
+    fn parseo_de_las_seis_formas_y_la_unidad_windows() {
+        assert_eq!(parse_qualified_target("objetivo"), None);
+        assert_eq!(
+            parse_qualified_target("src/a.rs::objetivo"),
+            Some(QualifiedTarget::Symbol { path: "src/a.rs", symbol: "objetivo" })
+        );
+        assert_eq!(
+            parse_qualified_target("src/a.rs:objetivo"),
+            Some(QualifiedTarget::SingleSymbol { path: "src/a.rs", symbol: "objetivo" })
+        );
+        assert_eq!(
+            parse_qualified_target("src/a.rs:1"),
+            Some(QualifiedTarget::Line { path: "src/a.rs", line: 1 })
+        );
+        assert_eq!(
+            parse_qualified_target("src/a.rs:1:objetivo"),
+            Some(QualifiedTarget::Id { path: "src/a.rs", line: 1, symbol: "objetivo" })
+        );
+        assert_eq!(
+            parse_qualified_target("src/a.rs#objetivo"),
+            Some(QualifiedTarget::HashSymbol { path: "src/a.rs", symbol: "objetivo" })
+        );
+        assert_eq!(
+            parse_qualified_target(r"C:\repo\a.rs:10:f"),
+            Some(QualifiedTarget::Id { path: r"C:\repo\a.rs", line: 10, symbol: "f" })
+        );
+        assert_eq!(
+            parse_qualified_target("C:/repo/a.rs#f"),
+            Some(QualifiedTarget::HashSymbol { path: "C:/repo/a.rs", symbol: "f" })
+        );
+        assert_eq!(parse_qualified_target("C:/repo/a.rs"), None);
+    }
+
+    #[test]
+    fn la_unidad_no_es_un_selector_y_resuelve_por_las_seis() {
+        let g = grafo19();
+        let esperado = Some(vec!["C:/repo/a.rs:10:f".to_owned()]);
+        for forma in [
+            "f",
+            "C:/repo/a.rs::f",
+            "C:/repo/a.rs:f",
+            "C:/repo/a.rs:10",
+            "C:/repo/a.rs:10:f",
+            r"C:\repo\a.rs:10:f",
+            "C:/repo/a.rs#f",
+        ] {
+            // El nombre pelado `f` también vive en `C:/repo/a.rs` en este
+            // grafo mínimo: todas las formas fijan el mismo id.
+            assert_eq!(ids19(&g, forma), esperado, "{forma}");
+        }
+    }
+
+    #[test]
+    fn tipo_metodo_sin_ruta_sigue_resolviendo_como_nombre() {
+        let g = grafo19();
+        assert_eq!(
+            ids19(&g, "Tipo::metodo"),
+            Some(vec!["a.rs:1:Tipo::metodo".to_owned()])
+        );
+    }
+
+    #[test]
+    fn el_archivo_exacto_con_numeral_gana_como_ruta() {
+        let g = grafo19();
+        match resolve(&g, &ProjectConfig::default(), "src/x#y") {
+            ResolveOutcome::Target(d) => {
+                assert_eq!(d.kind, "path");
+                assert_eq!(d.files, vec!["src/x#y".to_owned()]);
+            }
+            ResolveOutcome::Error(e) => panic!("debió resolver como archivo: {e:?}"),
+        }
+    }
+
+    #[test]
+    fn linea_vieja_uno_vale_varios_el_que_contiene_ninguno_error() {
+        let g = grafo19();
+        assert_eq!(
+            ids19(&g, "src/a.rs:999:objetivo"),
+            Some(vec!["src/a.rs:1:objetivo".to_owned()])
+        );
+        assert_eq!(
+            ids19(&g, "src/c.rs:6:handle"),
+            Some(vec!["src/c.rs:5:handle".to_owned()])
+        );
+        assert_eq!(
+            ids19(&g, "src/c.rs:11:handle"),
+            Some(vec!["src/c.rs:11:handle".to_owned()])
+        );
+        assert_eq!(ids19(&g, "src/c.rs:999:handle"), None);
+        match resolve(&g, &ProjectConfig::default(), "src/c.rs:999:handle") {
+            ResolveOutcome::Error(e) => {
+                assert!(e.error.starts_with("did not resolve: src/c.rs:999:handle"), "{}", e.error);
+                assert!(e.error.contains("path::symbol"), "{}", e.error);
+                assert!(e.error.contains("in src/c.rs:"), "{}", e.error);
+                assert!(e.error.contains("handle"), "{}", e.error);
+            }
+            ResolveOutcome::Target(d) => panic!("debió dar error: {d:?}"),
+        }
+    }
+
+    #[test]
+    fn error_de_nombre_pelado_conserva_su_primera_linea_exacta() {
+        let g = grafo19();
+        match resolve(&g, &ProjectConfig::default(), "nada") {
+            ResolveOutcome::Error(e) => {
+                assert_eq!(e.error.lines().next().unwrap(), "did not resolve: nada");
+            }
+            ResolveOutcome::Target(d) => panic!("debió dar error: {d:?}"),
+        }
+    }
 }

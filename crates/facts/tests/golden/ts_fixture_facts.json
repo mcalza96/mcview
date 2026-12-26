@@ -69,6 +69,7 @@
         "fuerza": 1.0,
         "lexico": true,
         "line": 4,
+        "is_call": true,
         "name": "Greeter",
         "path": ""
       },
@@ -186,6 +187,20 @@
         "line": 3,
         "module": "",
         "name": "run"
+      }
+    ],
+    "const_uses": [
+      {
+        "line": 4,
+        "name": "Greeter"
+      },
+      {
+        "line": 6,
+        "name": "helper"
+      },
+      {
+        "line": 9,
+        "name": "helper"
       }
     ]
   },

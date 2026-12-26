@@ -20,7 +20,10 @@ falla() { echo "FALLA - $*"; fallos=$((fallos + 1)); }
 case $(uname -s)/$(uname -m) in
   Darwin/arm64|Darwin/aarch64) TRIPLE=aarch64-apple-darwin ;;
   Darwin/x86_64) TRIPLE=x86_64-apple-darwin ;;
-  Linux/x86_64|Linux/amd64) TRIPLE=x86_64-unknown-linux-gnu ;;
+  Linux/x86_64|Linux/amd64)
+    # La elección según la libc se prueba en el caso 6c con raíces falsas.
+    if [ -e /lib64/ld-linux-x86-64.so.2 ]; then TRIPLE=x86_64-unknown-linux-gnu; else TRIPLE=x86_64-unknown-linux-musl; fi ;;
+  Linux/arm64|Linux/aarch64) TRIPLE=aarch64-unknown-linux-musl ;;
   *) echo "install_test: sin release falsa para $(uname -s)/$(uname -m)"; exit 0 ;;
 esac
 
@@ -70,6 +73,8 @@ EOF
 
 make_release 0.3.0
 make_release 0.2.0
+make_release 0.3.0 aarch64-unknown-linux-musl
+for t in gnu musl; do [ "$TRIPLE" = x86_64-unknown-linux-$t ] || make_release 0.3.0 x86_64-unknown-linux-$t; done
 
 OUT=$TMP/out.txt
 
@@ -90,9 +95,9 @@ sed 's/^/  /' "$OUT"
 [ -x "$P1/bin/mcview" ] && ok "deja $P1/bin/mcview ejecutable" || falla "no quedó mcview en $P1/bin"
 v=$("$P1/bin/mcview" --version 2>&1)
 [ "$v" = "0.3.0" ] && ok "mcview --version = 0.3.0" || falla "mcview --version dio '$v'"
-grep -q 'no está en tu PATH' "$OUT" && ok "avisa que la carpeta no está en el PATH" || falla "no avisó del PATH"
-grep -q "export PATH=\"$P1/bin:" "$OUT" && ok "imprime la línea exacta del PATH" || falla "no imprimió la línea del PATH"
-grep -q 'mcview --init' "$OUT" && ok "sugiere mcview --init" || falla "no sugiere mcview --init"
+grep -q 'is not in your PATH' "$OUT" && ok "warns that the folder is not in PATH" || falla "did not warn about PATH"
+grep -q "export PATH=\"$P1/bin:" "$OUT" && ok "prints the exact PATH line" || falla "did not print the PATH line"
+grep -q "$P1/bin/mcview setup" "$OUT" && ok "ends with the full-path setup command" || falla "does not end with the full-path setup command"
 
 # --- 2. La carpeta ya está en el PATH.
 HOME=$HOME_DIR MCVIEW_INSTALL_PREFIX='' MCVIEW_VERSION='' MCVIEW_TARGET='' \
@@ -187,9 +192,9 @@ sed 's/^/  /' "$OUT"
 [ "$code" -eq 0 ] && ok "instala con wget solo" || falla "con wget solo salió $code"
 v=$("$P8W/bin/mcview" --version 2>&1)
 [ "$v" = "0.3.0" ] && ok "con wget instala la última versión" || falla "con wget quedó '$v'"
-grep -q 'no se pudo averiguar' "$OUT" \
-  && falla "con wget no pudo averiguar la versión" \
-  || ok "con wget no dice que no pudo averiguar la versión"
+grep -q 'could not find the latest version' "$OUT" \
+  && falla "with wget it could not find the version" \
+  || ok "with wget it does not say it could not find the version"
 
 # --- 3c. Sin curl ni wget: el mensaje lo dice.
 path_sin "$TMP/sin-curl-ni-wget" curl wget
@@ -200,7 +205,7 @@ TEST_PATH=
 echo "## sin curl ni wget (exit=$code)"
 sed 's/^/  /' "$OUT"
 [ "$code" -ne 0 ] && ok "falla sin curl ni wget" || falla "no falló sin curl ni wget"
-grep -q 'no hay curl ni wget' "$OUT" && ok "dice que no hay curl ni wget" || falla "no dijo que faltan curl y wget"
+grep -q 'no curl or wget' "$OUT" && ok "says there is no curl or wget" || falla "did not say curl and wget are missing"
 
 # --- 4. sha256 que no coincide: falla y el binario anterior queda intacto.
 P2=$TMP/p2
@@ -212,7 +217,7 @@ code=$?
 echo "## sha256 malo (exit=$code)"
 sed 's/^/  /' "$OUT"
 [ "$code" -ne 0 ] && ok "falla con exit != 0" || falla "no falló con sha256 malo"
-grep -q 'sha256 no coincide' "$OUT" && ok "dice que el sha256 no coincide" || falla "no dijo qué pasó con el sha256"
+grep -q 'sha256 mismatch' "$OUT" && ok "says the sha256 does not match" || falla "did not say what happened with the sha256"
 despues=$(sha256_of "$P2/bin/mcview")
 [ "$antes" = "$despues" ] && ok "el binario anterior queda intacto" || falla "el binario anterior cambió"
 make_release 0.3.0
@@ -232,7 +237,7 @@ code=$?
 echo "## descarga cortada (exit=$code)"
 sed 's/^/  /' "$OUT"
 [ "$code" -ne 0 ] && ok "falla con exit != 0" || falla "no falló con la descarga cortada"
-grep -qi 'cortada\|descomprimir' "$OUT" && ok "dice que llegó cortada" || falla "no dijo que llegó cortada"
+grep -qi 'truncated\|unpack' "$OUT" && ok "says it arrived truncated" || falla "did not say it arrived truncated"
 despues=$(sha256_of "$P3/bin/mcview")
 [ "$antes" = "$despues" ] && ok "el binario anterior queda intacto" || falla "el binario anterior cambió"
 make_release 0.3.0
@@ -254,9 +259,52 @@ TEST_PATH=
 echo "## sistema sin binario publicado (exit=$code)"
 sed 's/^/  /' "$OUT"
 [ "$code" -ne 0 ] && ok "falla con exit != 0" || falla "no falló en un sistema sin binario"
-grep -q 'no hay binario publicado' "$OUT" && ok "dice que no hay binario publicado" || falla "no dijo que no hay binario"
+grep -q 'no published binary' "$OUT" && ok "says there is no published binary" || falla "did not say there is no binary"
 grep -q 'x86_64-unknown-linux-gnu' "$OUT" && ok "lista los objetivos publicados" || falla "no listó los objetivos"
+grep -q 'x86_64-unknown-linux-musl' "$OUT" && ok "lista el x86_64 musl entre los publicados" || falla "no listó el x86_64 musl"
+grep -q 'aarch64-unknown-linux-musl' "$OUT" && ok "lista el ARM64 musl entre los publicados" || falla "no listó el ARM64 musl"
 [ ! -e "$TMP/p6/bin/mcview" ] && ok "no dejó nada instalado" || falla "dejó algo instalado"
+
+# --- 6b. Linux ARM64: baja el asset aarch64 musl (uname falso).
+mkdir -p "$TMP/fakeuname-arm"
+cat > "$TMP/fakeuname-arm/uname" <<'EOF'
+#!/bin/sh
+case $1 in
+  -m) echo aarch64 ;;
+  *) echo Linux ;;
+esac
+EOF
+chmod 755 "$TMP/fakeuname-arm/uname"
+TEST_PATH=$TMP/fakeuname-arm:$PATH_BASE
+instala --prefix "$TMP/p6arm" > "$OUT" 2>&1
+code=$?
+TEST_PATH=
+echo "## Linux ARM64 (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -eq 0 ] && ok "instala en ARM64" || falla "instalar en ARM64 salió $code"
+grep -q 'for aarch64-unknown-linux-musl' "$OUT" && ok "en ARM64 baja el asset aarch64 musl" || falla "en ARM64 no bajó el asset aarch64 musl"
+v=$("$TMP/p6arm/bin/mcview" --version 2>&1)
+[ "$v" = "0.3.0" ] && ok "en ARM64 instala la última versión" || falla "en ARM64 quedó '$v'"
+
+# --- 6c. Linux x86_64: gnu o musl según los archivos del sistema (raíces falsas).
+mkdir -p "$TMP/fakeuname-x64"
+sed 's/aarch64/x86_64/' "$TMP/fakeuname-arm/uname" > "$TMP/fakeuname-x64/uname"
+chmod 755 "$TMP/fakeuname-x64/uname"
+elige() { # <nombre> <gnu|musl> <archivos...>
+  _n=$1; _libc=$2; shift 2
+  for _a in "$@"; do mkdir -p "$TMP/raiz-$_n/${_a%/*}"; : > "$TMP/raiz-$_n/$_a"; done
+  MCVIEW_TEST_ROOT=$TMP/raiz-$_n; export MCVIEW_TEST_ROOT
+  TEST_PATH=$TMP/fakeuname-x64:$PATH_BASE
+  instala --prefix "$TMP/p6-$_n" > "$OUT" 2>&1
+  TEST_PATH=; unset MCVIEW_TEST_ROOT
+  grep -q "for x86_64-unknown-linux-$_libc" "$OUT" && ok "$_n baja el $_libc" || falla "$_n no bajó el $_libc: $(cat "$OUT")"
+}
+GLIBC=lib64/ld-linux-x86-64.so.2
+elige alpine musl lib/ld-musl-x86_64.so.1 lib/libc.musl-x86_64.so.1
+elige alpine-gcompat musl lib/libc.musl-x86_64.so.1 "$GLIBC"
+elige void-musl musl usr/lib/ld-musl-x86_64.so.1
+elige debian gnu "$GLIBC"
+elige debian-con-musl gnu lib/ld-musl-x86_64.so.1 "$GLIBC"
 
 # --- 7. Reinstalar sobre una versión anterior.
 P4=$TMP/p4
@@ -302,13 +350,13 @@ sed 's/^/  /' "$OUT"
 v=$("$P12/bin/mcview" --version 2>&1)
 [ "$v" = "0.3.0" ] && ok "actualiza mcview" || falla "quedó la versión '$v'"
 [ ! -e "$P12/bin/mcview-extract" ] && ok "quita el mcview-extract que puso el instalador" || falla "dejó el mcview-extract viejo"
-grep -q 'retirado .*/mcview-extract' "$OUT" && ok "dice que lo retiró" || falla "no dijo que lo retiró"
+grep -q 'removed .*/mcview-extract' "$OUT" && ok "says it removed it" || falla "did not say it removed it"
 
 queda() { # <prefijo> <archivo original> <caso>
   sed 's/^/  /' "$OUT"
   [ "$code" -eq 0 ] || falla "$3: salió $code"
   cmp -s "$2" "$1/bin/mcview-extract" && ok "$3: queda intacto" || falla "$3: lo tocó"
-  grep -q 'aviso: .*mcview-extract' "$OUT" && ok "$3: avisa" || falla "$3: no avisó"
+  grep -q 'warning: .*mcview-extract' "$OUT" && ok "$3: warns" || falla "$3: did not warn"
 }
 
 P13=$TMP/p13
@@ -377,7 +425,7 @@ code=$?
 echo "## --from-source por stdin (exit=$code)"
 sed 's/^/  /' "$OUT"
 [ "$code" -ne 0 ] && ok "falla sin el repo" || falla "no falló sin el repo"
-grep -q 'necesita el repo' "$OUT" && ok "explica que necesita el repo" || falla "no explicó"
+grep -q 'needs the repo' "$OUT" && ok "explains it needs the repo" || falla "did not explain"
 
 # --- 12. --from-source sin compilar: árbol falso con cargo falso.
 FAKE=$TMP/fake-repo
@@ -444,6 +492,11 @@ echo "## uninstall.sh sobre lo instalado (exit=$code)"
 sed 's/^/  /' "$OUT"
 [ "$code" -eq 0 ] && ok "uninstall sale 0" || falla "uninstall salió $code"
 [ ! -e "$P1/bin/mcview" ] && ok "retira mcview" || falla "dejó mcview"
+grep -q 'mcview setup --remove' "$OUT" && ok "dice que corra mcview setup --remove antes de borrar el binario" || falla "no dice que corra mcview setup --remove"
+grep -q 'What remains in your agents' "$OUT" && ok "nombra lo que queda en los agentes" || falla "no nombra lo que queda en los agentes"
+grep -q 'MCP server registration' "$OUT" && ok "nombra el registro MCP que queda" || falla "no nombra el registro MCP"
+grep -q 'skill copy' "$OUT" && ok "nombra la skill que queda" || falla "no nombra la skill"
+grep -q 'hook entries' "$OUT" && ok "nombra los hooks que quedan" || falla "no nombra los hooks"
 
 # --- 13b. Si el respaldo no se puede copiar, uninstall.sh sale 1 y no dice
 # que restauró.
@@ -459,7 +512,7 @@ code=$?
 echo "## uninstall.sh sin poder restaurar (exit=$code)"
 sed 's/^/  /' "$OUT"
 [ "$code" -eq 1 ] && ok "uninstall sale 1 si falla restaurar" || falla "uninstall salió $code"
-grep -q 'restaurado respaldo' "$OUT" && falla "dice que restauró" || ok "no dice que restauró"
+grep -q 'restored backup' "$OUT" && falla "says it restored" || ok "does not say it restored"
 
 # --- 14. --help sin HOME.
 ( unset HOME; sh "$INSTALL" --help ) > "$OUT" 2>&1
@@ -468,6 +521,31 @@ echo "## --help sin HOME (exit=$code)"
 sed 's/^/  /' "$OUT"
 [ "$code" -eq 0 ] && ok "--help sale 0 sin HOME" || falla "--help salió $code"
 grep -q -- '--from-source' "$OUT" && ok "la ayuda lista las opciones" || falla "la ayuda no lista --from-source"
+
+# --- 15. The final command carries the full path, quoted when it holds a
+# space: the folder is not on PATH in this shell either.
+PESP=$TMP/"con espacio"
+instala --prefix "$PESP" > "$OUT" 2>&1
+code=$?
+echo "## prefijo con espacio: comando final entre comillas (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -eq 0 ] && ok "installs with a spaced prefix" || falla "spaced prefix exited $code"
+grep -q "\"$PESP/bin/mcview\" setup" "$OUT" \
+  && ok "quotes the full-path setup command" \
+  || falla "did not quote the full-path setup command"
+
+# --- 16. With the folder already on PATH, the final command is still the
+# full path (never a bare `mcview setup` that another mcview could shadow).
+HOME=$HOME_DIR MCVIEW_INSTALL_PREFIX='' MCVIEW_VERSION='' MCVIEW_TARGET='' \
+  MCVIEW_RELEASE_BASE="file://$REL" PATH=$P1/bin:$PATH_BASE \
+  sh "$INSTALL" --prefix "$P1" > "$OUT" 2>&1
+code=$?
+echo "## con la carpeta ya en el PATH: el comando final sigue siendo la ruta completa (exit=$code)"
+sed 's/^/  /' "$OUT"
+[ "$code" -eq 0 ] || falla "reinstall with PATH ok exited $code"
+grep -q "$P1/bin/mcview setup" "$OUT" \
+  && ok "ends with the full-path setup command even with PATH ok" \
+  || falla "does not end with the full-path setup command"
 
 echo
 if [ "$fallos" -eq 0 ]; then

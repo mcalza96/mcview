@@ -617,6 +617,12 @@ pub fn scan_mentions(
                 }
                 walk(&path, root, excludes, tope, lits, out);
             } else if path.is_file() {
+                // T-RUST-19FP: dentro de una carpeta rescatada solo lo
+                // seguido por git cuenta como mención.
+                let rel = mcview_facts::relative_dir(root, &path);
+                if !excludes.allows_file(&rel) {
+                    continue;
+                }
                 let size = std::fs::metadata(&path)
                     .map(|m| m.len())
                     .unwrap_or(u64::MAX);

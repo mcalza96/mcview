@@ -56,7 +56,7 @@ fn base64(data: &[u8]) -> String {
 /// minus the CDN fallback: no network reference leaves this crate).
 pub fn renderer() -> String {
     format!(
-        "<script id=\"mermaid-gz\" type=\"application/gzip-base64\">{}</script>\n<script>\n(function () {{\n  if (!window.DecompressionStream) return;   // navegador old: queda el texto del <pre>\n  var crudo = atob(document.getElementById(\"mermaid-gz\").textContent);\n  var bytes = new Uint8Array(crudo.length);\n  for (var i = 0; i < crudo.length; i++) bytes[i] = crudo.charCodeAt(i);\n  new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream(\"gzip\")))\n    .text()\n    .then(function (js) {{\n      // As a <script> and not `eval`: the bundle assigns `globalThis.mermaid` at the end and needs\n      // ejecutarse en reach global.\n      var s = document.createElement(\"script\");\n      s.src = URL.createObjectURL(new Blob([js], {{ type: \"text/javascript\" }}));\n      s.onload = function () {{ window.__mcview_init && window.__mcview_init(); }};\n      document.head.appendChild(s);\n    }})\n    .catch(function () {{}});   // sin CDN: degrada al texto del <pre>, nunca un hueco\n}})();\n</script>",
+        "<script id=\"mermaid-gz\" type=\"application/gzip-base64\">{}</script>\n<script>\n(function () {{\n  if (!window.DecompressionStream) return;   // old browser: the <pre> text stays\n  var crudo = atob(document.getElementById(\"mermaid-gz\").textContent);\n  var bytes = new Uint8Array(crudo.length);\n  for (var i = 0; i < crudo.length; i++) bytes[i] = crudo.charCodeAt(i);\n  new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream(\"gzip\")))\n    .text()\n    .then(function (js) {{\n      // As a <script> and not `eval`: the bundle assigns `globalThis.mermaid` at the end and needs\n      // to run in global reach.\n      var s = document.createElement(\"script\");\n      s.src = URL.createObjectURL(new Blob([js], {{ type: \"text/javascript\" }}));\n      s.onload = function () {{ window.__mcview_init && window.__mcview_init(); }};\n      document.head.appendChild(s);\n    }})\n    .catch(function () {{}});   // no CDN: degrade to the <pre> text, never a blank gap\n}})();\n</script>",
         base64(RENDERER_GZ)
     )
 }
@@ -107,7 +107,10 @@ figure pre{margin:0; font-size:.78rem; color:var(--muted); white-space:pre}
    the neighborhood map came out as a 42 px tall strip of stamps. CSS is not enough —the
    `width` attribute wins—; the natural size is set from JS once the render finishes. This is
    only the safety net. */
-figure svg{height:auto}
+figure svg{height:auto; display:block}
+.grupo-pasos summary{cursor:pointer; font-weight:600}
+.grupo-pasos ul{margin:.45rem 0 .3rem; padding-left:1.3rem}
+.grupo-pasos li{margin:.15rem 0}
 figcaption{font-size:.8rem; color:var(--muted); margin-top:.9rem; padding-top:.9rem;
   border-top:1px solid var(--line)}
 
@@ -149,6 +152,17 @@ fn e(x: &str) -> String {
 
 /// `_table`: headers are `(text, is_numeric)`; cells arrive pre-built.
 fn table(cabeceras: &[(&str, bool)], rows: &[Vec<String>]) -> String {
+    let attrs: Vec<String> = rows.iter().map(|_| String::new()).collect();
+    table_with_attrs(cabeceras, rows, &attrs)
+}
+
+/// `table` with a caller-written attribute string per body row
+/// (the sequence table declares each row's step count there).
+fn table_with_attrs(
+    cabeceras: &[(&str, bool)],
+    rows: &[Vec<String>],
+    attrs: &[String],
+) -> String {
     if rows.is_empty() {
         return "<p class=\"sub\">nothing to show.</p>".to_owned();
     }
@@ -163,8 +177,8 @@ fn table(cabeceras: &[(&str, bool)], rows: &[Vec<String>]) -> String {
         })
         .collect();
     let mut tr = String::new();
-    for row in rows {
-        tr.push_str("<tr>");
+    for (row, attr) in rows.iter().zip(attrs.iter().chain(std::iter::repeat(&String::new()))) {
+        tr.push_str(&format!("<tr{attr}>"));
         for (cab, cel) in cabeceras.iter().zip(row.iter()) {
             if cab.1 {
                 tr.push_str(&format!("<td class=num>{cel}</td>"));
@@ -198,6 +212,22 @@ fn tiras_html(tiras: &[(String, String, String)]) -> String {
         .collect()
 }
 
+/// The printed command names the tool, never where the binary
+/// lives: argv[0] as invoked can carry a personal absolute path
+/// into a page that gets shared (T-DIA-04). A first token with a
+/// path separator (Unix or Windows) becomes `mcview`; anything
+/// else — the arguments included — prints as given.
+fn comando_visible(comando: &str) -> String {
+    match comando.find(char::is_whitespace) {
+        Some(pos) if comando[..pos].contains('/') || comando[..pos].contains('\\') => {
+            format!("mcview{}", &comando[pos..])
+        }
+        Some(_) => comando.to_owned(),
+        None if comando.contains('/') || comando.contains('\\') => "mcview".to_owned(),
+        None => comando.to_owned(),
+    }
+}
+
 /// `_wrap`: `titulo` arrives already escaped, as at every Python call site.
 fn wrap(
     titulo: &str,
@@ -220,7 +250,7 @@ fn wrap(
         "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>{titulo} — mcview</title>\n<style>{}{}</style></head>\n<body><div class=\"wrap\">\n<header>\n  <div class=\"eyebrow\">mcview · {epigrafe}{kind_part}</div>\n  <h1>{titulo}</h1>\n  <p class=\"cmd mono\">{}</p>\n</header>\n\n{tiras_part}\n{body}\n<footer>Computed from today's code, not from documentation. Regenerating is one command —\nif the page and the repository disagree, the page is stale and the repository is right.</footer>\n</div>\n<script>\n  // Defined BEFORE loading the engine: the loader invokes it when the embedded\n  // bundle is ready. No `type=\"module\"` — an `import()` from a `file://` page is blocked\n  // by CORS, and opening the file with a double click IS the use case. Verified by opening the page, not by reasoning.\n  window.__mcview_init = function () {{\n    if (!window.mermaid) return;\n    var oscuro = matchMedia(\"(prefers-color-scheme: dark)\").matches\n      || document.documentElement.dataset.theme === \"dark\";\n    mermaid.initialize({{ startOnLoad: false, theme: oscuro ? \"dark\" : \"neutral\",\n                          securityLevel: \"strict\" }});\n    mermaid.run().then(function () {{\n      // Give each diagram back its NATURAL size. Mermaid leaves `width=\"100%\"`, which makes\n      // it shrink until illegible when it is wider than the column. We prefer it to\n      // overflow and scroll: a tiny diagram cannot be read, a scrolling one can.\n      document.querySelectorAll(\"figure svg\").forEach(function (svg) {{\n        var vb = svg.viewBox && svg.viewBox.baseVal;\n        if (!vb || !vb.width) return;\n        svg.removeAttribute(\"width\");\n        svg.style.maxWidth = \"none\";\n        svg.style.width = Math.ceil(vb.width) + \"px\";\n      }});\n    }});\n  }}\n  // If the engine does not load, the `<pre>` already holds the diagram as readable text — the same one\n  // `--mermaid` prints. It degrades to that, never to a blank gap.\n</script>\n{}\n</body></html>",
         css(),
         journey::CSS,
-        e(comando),
+        e(&comando_visible(comando)),
         renderer()
     )
 }
@@ -290,16 +320,21 @@ pub struct BriefFlow<'a> {
     pub crossings: Option<&'a Crossings>,
 }
 
-/// The complete brief page (`render`). `sequence` and `map_html` are the
-/// mermaid sources of the route and neighbourhood figures (empty skips
-/// the section, as Python).
-pub fn render(
-    brief: &OrientBrief,
-    flow: Option<BriefFlow<'_>>,
-    sequence: &str,
-    map_html: &str,
-    comando: &str,
-) -> String {
+/// One DIA-02 drawing inside a figure: the placed model rendered
+/// as SVG (no script, no network), with the caption under it. The
+/// figure scrolls sideways when the drawing outgrows the column
+/// (`.wrap`'s `figure` carries `overflow-x:auto`).
+fn diagram_figure(diagram: &crate::diagram::Diagram, title: &str, caption: &str) -> String {
+    let placed = crate::diagram_layout::layout(diagram);
+    let svg = crate::diagram_svg::svg_placed(&placed, diagram, title);
+    format!("<figure>{svg}<figcaption>{caption}</figcaption></figure>")
+}
+
+/// The complete brief page (`render`). The route and neighbourhood
+/// figures are drawn with the DIA-02 geometry from the flow data
+/// itself (`flow::route_diagram`, `flow::map_diagram`), never from
+/// mermaid text; `--mermaid` keeps printing that text unchanged.
+pub fn render(brief: &OrientBrief, flow: Option<BriefFlow<'_>>, comando: &str) -> String {
     let total_sym: usize = brief.temperatura.values().sum();
     let total = if total_sym == 0 { 1 } else { total_sym };
 
@@ -364,25 +399,100 @@ pub fn render(
 
     let mut parts: Vec<String> = Vec::new();
     parts.push(format!(
-        "<section>\n      <h2>Temperatura</h2>\n      <p class=\"sub\">The grades of liveness evidence. <code>ALIVE_PRODUCT_WEAK</code> and\n      <code>ALIVE_NOT_PRODUCT</code> are where entropy piles up: code nobody deletes because the graph\n      says it is used, when what holds it up is a homonym or its own test.</p>\n      <div class=\"barra\">{barra}</div><div class=\"leyenda\">{leyenda}</div>\n      <p class=\"sub\" style=\"margin-top:1rem\">{} <b>cold</b> symbols (mass ~0):\n      referenced, but the system barely goes through them. They are not dead candidates.</p>\n    </section>",
+        "<section>\n      <h2>Temperature</h2>\n      <p class=\"sub\">The grades of liveness evidence. <code>ALIVE_PRODUCT_WEAK</code> and\n      <code>ALIVE_NOT_PRODUCT</code> are where entropy piles up: code nobody deletes because the graph\n      says it is used, when what holds it up is a homonym or its own test.</p>\n      <div class=\"barra\">{barra}</div><div class=\"leyenda\">{leyenda}</div>\n      <p class=\"sub\" style=\"margin-top:1rem\">{} <b>cold</b> symbols (mass ~0):\n      referenced, but the system barely goes through them. They are not dead candidates.</p>\n    </section>",
         brief.frios
     ));
 
-    if !sequence.is_empty() {
-        parts.push(format!(
-            "<section>\n          <h2>El route</h2>\n          <p class=\"sub\">The real paths from the declared roots, merged. What to look at is where\n          they <b>converge</b>: that is where the system decides once for many origins.</p>\n          {}\n        </section>",
-            figure_html(
-                sequence,
-                "Stadium = declared root · bold = subsystem door · dashed = guard, called <i>before</i> and a sibling of the path, not a step."
-            )
-        ));
-    }
-
-    if !map_html.is_empty() {
-        parts.push(format!(
-            "<section>\n          <h2>The neighbourhood</h2>\n          <p class=\"sub\">One altitude up: which lines of work use it and which it depends on.\n          No tests, no scripts — they are consumers of the system, not part of its\n          structure.</p>\n          {}\n        </section>",
-            figure_html(map_html, "To place the subsystem in the architecture, not to follow a path.")
-        ));
+    if let Some(bf) = &flow {
+        match bf.flow {
+            FlowOutcome::Error(err) => {
+                parts.push(format!(
+                    "<section>\n          <h2>The route</h2>\n          <p class=\"sub\">The real paths from the declared roots, merged.</p>\n          <div class=\"nota warning\">{}</div>\n        </section>",
+                    e(err)
+                ));
+            }
+            FlowOutcome::Traced(result) => {
+                let shown: usize = result
+                    .paths
+                    .iter()
+                    .filter(|p| !p.is_empty())
+                    .count();
+                if shown > 0 {
+                    let diagram = crate::flow::route_diagram(result);
+                    let total_routes = result.raices_que_llegan.max(shown);
+                    let sub = if total_routes > shown {
+                        format!(
+                            "Showing {shown} of {total_routes} routes from the declared roots, merged. What to look at is where\n          they <b>converge</b>: that is where the system decides once for many origins."
+                        )
+                    } else {
+                        format!(
+                            "{total_routes} routes from the declared roots, merged. What to look at is where\n          they <b>converge</b>: that is where the system decides once for many origins."
+                        )
+                    };
+                    parts.push(format!(
+                        "<section>\n          <h2>The route</h2>\n          <p class=\"sub\">{sub}</p>\n          {}\n        </section>",
+                        diagram_figure(
+                            &diagram,
+                            &format!("Route into {}", brief.target),
+                            "Root = where a route starts · gate = where it enters the target · step = merged middle · arrow weight = shown routes through it. Guards and seam crossings are not drawn here; they are in the tables below."
+                        )
+                    ));
+                } else {
+                    // Traced, but no declared root reaches the target:
+                    // say so instead of dropping the section silently.
+                    parts.push(
+                        "<section>\n          <h2>The route</h2>\n          <p class=\"sub\">The real paths from the declared roots, merged.</p>\n          <div class=\"nota warning\">No route to draw: no path from a declared root reaches this target through a firm reference.</div>\n        </section>"
+                            .to_owned(),
+                    );
+                }
+                if !bf.usan.is_empty() || !bf.depende.is_empty() {
+                    const CAP: usize = 5;
+                    let diagram =
+                        crate::flow::map_diagram(&brief.target, bf.usan, bf.depende, CAP);
+                    let omitted = bf
+                        .usan
+                        .len()
+                        .saturating_sub(CAP)
+                        .saturating_add(bf.depende.len().saturating_sub(CAP));
+                    let cap_note = if omitted > 0 {
+                        format!(
+                            "The drawing shows the top {CAP} users and the top {CAP} dependencies; {omitted} more module(s) are in the table below."
+                        )
+                    } else {
+                        "Every module is drawn.".to_owned()
+                    };
+                    let files_set: std::collections::BTreeSet<String> =
+                        brief.files.iter().cloned().collect();
+                    let all_parts =
+                        crate::flow::internal_parts(&files_set, files_set.len().max(1));
+                    let inside_note = if all_parts.is_empty() {
+                        String::new()
+                    } else {
+                        let shown_parts: Vec<String> = all_parts
+                            .iter()
+                            .take(5)
+                            .map(|p| format!("{} ({} files)", e(&p.dir), p.n))
+                            .collect();
+                        let shown_joined = shown_parts.join(" · ");
+                        let extra = all_parts.len().saturating_sub(5);
+                        let more = if extra > 0 {
+                            format!(" · and {extra} more directories")
+                        } else {
+                            String::new()
+                        };
+                        format!(" Inside the target: {shown_joined}{more}.")
+                    };
+                    parts.push(format!(
+                        "<section>\n          <h2>The neighbourhood</h2>\n          <p class=\"sub\">One altitude up: which lines of work use it and which it depends on.\n          No tests, no scripts — they are consumers of the system, not part of its\n          structure.{inside_note} {cap_note}</p>\n          {}\n        </section>",
+                        diagram_figure(
+                            &diagram,
+                            &format!("Neighbourhood of {}", brief.target),
+                            "Solid arrow = uses · arrow weight = recorded references, rounded. To place the subsystem in the architecture, not to follow a path."
+                        )
+                    ));
+                }
+            }
+        }
     }
 
     if let Some(bf) = &flow {
@@ -423,7 +533,7 @@ pub fn render(
                 vec![
                     format!("<b>{}</b>", e(&m.module)),
                     format!("{:.0}", m.refs),
-                    "depends on it".to_owned(),
+                    "target depends on it".to_owned(),
                 ]
             }));
             parts.push(format!(
@@ -443,7 +553,7 @@ pub fn render(
                     .take(8)
                     .map(|x| {
                         vec![
-                            "<b>◀ entra</b>".to_owned(),
+                            "<b>◀ incoming</b>".to_owned(),
                             format!("<code>{}</code>", e(&x.literal)),
                             format!("{}<br><code>{}</code>", e(&x.project), e(first(&x.src))),
                             format!("<code>{}</code>", e(first(&x.hacia))),
@@ -452,7 +562,7 @@ pub fn render(
                     .collect();
                 rows.extend(c.sale.iter().take(8).map(|x| {
                     vec![
-                        "<b>▶ sale</b>".to_owned(),
+                        "<b>▶ outgoing</b>".to_owned(),
                         format!("<code>{}</code>", e(&x.literal)),
                         format!("<code>{}</code>", e(first(&x.src))),
                         format!("{}<br><code>{}</code>", e(&x.project), e(first(&x.hacia))),
@@ -550,7 +660,7 @@ pub fn bridge_diagram(bridges: &[Bridge], catalogs: &BTreeMap<String, Catalog>) 
     }
     for ((de, a), n) in &calls {
         if let (Some(de_id), Some(a_id)) = (ids.get(de.as_str()), ids.get(a.as_str())) {
-            l.push(format!("  {de_id} -->|{n} literales| {a_id}"));
+            l.push(format!("  {de_id} -->|{n} literals| {a_id}"));
         }
     }
 
@@ -649,7 +759,7 @@ pub fn render_bridges(
             })
             .collect();
         parts.push(format!(
-            "<section>\n          <h2>Calls</h2>\n          <p class=\"sub\">What holds each one up is that both sides write the same identifier, not\n          something similar — the same criterion as the unambiguous edges\n          inside de un project.</p>\n          {}\n        </section>",
+            "<section>\n          <h2>Calls</h2>\n          <p class=\"sub\">What holds each one up is that both sides write the same identifier, not\n          something similar — the same criterion as the unambiguous edges\n          inside a project.</p>\n          {}\n        </section>",
             table(&[("literal", false), ("kind", false), ("direction", false), ("uses", true)], &rows)
         ));
     }
@@ -670,8 +780,8 @@ pub fn render_bridges(
             })
             .collect();
         parts.push(format!(
-            "<section>\n          <h2>Estado shared</h2>\n          <p class=\"sub\">Tables and RPCs touched by two or more projects <b>without calling each\n          other</b>. It appears in no call graph, and here it is the most sensitive relation:\n          the frontend reads the database directly under RLS and the backend writes with\n          service_role, so the table is the only point where they meet.</p>\n          {}\n        </section>",
-            table(&[("recurso", false), ("kind", false), ("lo tocan", false), ("usos", true)], &rows)
+            "<section>\n          <h2>Shared state</h2>\n          <p class=\"sub\">Tables and RPCs touched by two or more projects <b>without calling each\n          other</b>. It appears in no call graph, and here it is the most sensitive relation:\n          the frontend reads the database directly under RLS and the backend writes with\n          service_role, so the table is the only point where they meet.</p>\n          {}\n        </section>",
+            table(&[("resource", false), ("kind", false), ("touched by", false), ("uses", true)], &rows)
         ));
     }
 
@@ -732,68 +842,166 @@ pub fn render_sequence(
         TraceOutcome::Traced(r) => r.as_ref(),
     };
 
-    let mut rows: Vec<Vec<String>> = Vec::new();
+    // Every step in written order (notes ride on the step they
+    // belong to), then folded into segments of consecutive steps
+    // in one lane — the same partition the journey drawing folds
+    // (T-DIA-04). Every row declares its step count in
+    // `data-count`, so the counts on the page add back to the
+    // declared total; a folded group opens on choosing it.
+    struct StepEntry<'a> {
+        node: &'a StepNode,
+        depth: usize,
+        lane: String,
+        notes: Vec<String>,
+    }
+    fn notes_of(n: &StepNode) -> Vec<String> {
+        let mut v = Vec::new();
+        if let Some(off) = n.off_path.filter(|v| *v > 0) {
+            v.push(format!("{off} calls that do not lead to the target"));
+        }
+        if n.pruned > 0 {
+            v.push(format!("{} more calls, not expanded", n.pruned));
+        }
+        v
+    }
+    fn sello_de(p: &StepNode) -> String {
+        match p.ejecutado {
+            Some(true) => "<b title='seen executing'>✓</b>".to_owned(),
+            Some(false) => {
+                "<span title='not observed — it does NOT mean it does not happen'>·</span>"
+                    .to_owned()
+            }
+            None => String::new(),
+        }
+    }
+    fn name_html(entry: &StepEntry<'_>, with_times: bool) -> String {
+        let indent = "&nbsp;".repeat(entry.depth * 4);
+        let repeats = if entry.node.repeats.unwrap_or(false) {
+            " ↻"
+        } else {
+            ""
+        };
+        let times = match entry.node.times {
+            Some(t) if with_times && t > 1 => format!(" ×{t}"),
+            _ => String::new(),
+        };
+        let mut out = format!(
+            "{indent}{}{repeats}{times}",
+            e(&entry.node.name)
+        );
+        for note in &entry.notes {
+            out.push_str(&format!("<br>{indent}<i>{}</i>", e(note)));
+        }
+        out
+    }
+    let mut entries: Vec<StepEntry<'_>> = Vec::new();
     let (mut si, mut no) = (0usize, 0usize);
-    fn descend(
-        n: &StepNode,
+    fn collect<'a>(
+        parent: &'a StepNode,
         depth: usize,
         lane_of: &dyn Fn(&str) -> String,
-        rows: &mut Vec<Vec<String>>,
+        entries: &mut Vec<StepEntry<'a>>,
         si: &mut usize,
         no: &mut usize,
     ) {
-        for p in &n.steps {
-            let sello = match p.ejecutado {
-                Some(true) => {
-                    *si += 1;
-                    "<b title='seen ejecutar'>✓</b>".to_owned()
-                }
-                Some(false) => {
-                    *no += 1;
-                    "<span title='not observed — it does NOT mean it does not happen'>·</span>"
-                        .to_owned()
-                }
-                None => String::new(),
-            };
-            let indent = "&nbsp;".repeat(depth * 4);
-            let repeats = if p.repeats.unwrap_or(false) {
-                " ↻"
-            } else {
-                ""
-            };
-            rows.push(vec![
-                sello,
-                format!("{indent}{}{repeats}", e(&p.name)),
-                e(&lane_of(&p.id)),
-                e(&p.loc),
-            ]);
-            descend(p, depth + 1, lane_of, rows, si, no);
-        }
-        if let Some(off) = n.off_path.filter(|v| *v > 0) {
-            rows.push(vec![
-                String::new(),
-                format!(
-                    "{}<i>{off} calls that do not lead to the target</i>",
-                    "&nbsp;".repeat(depth * 4)
-                ),
-                String::new(),
-                String::new(),
-            ]);
-        }
-        if n.pruned > 0 {
-            rows.push(vec![
-                String::new(),
-                format!(
-                    "{}<i>{} more calls, not expanded</i>",
-                    "&nbsp;".repeat(depth * 4),
-                    n.pruned
-                ),
-                String::new(),
-                String::new(),
-            ]);
+        for p in &parent.steps {
+            match p.ejecutado {
+                Some(true) => *si += 1,
+                Some(false) => *no += 1,
+                None => {}
+            }
+            entries.push(StepEntry {
+                node: p,
+                depth,
+                lane: lane_of(&p.id),
+                notes: notes_of(p),
+            });
+            collect(p, depth + 1, lane_of, entries, si, no);
         }
     }
-    descend(&r.tree, 0, lane_of, &mut rows, &mut si, &mut no);
+    collect(&r.tree, 0, lane_of, &mut entries, &mut si, &mut no);
+    let step_total = entries.len();
+    let mut segments: Vec<Vec<usize>> = Vec::new();
+    for (i, entry) in entries.iter().enumerate() {
+        match segments.last_mut() {
+            Some(members) if entries[*members.last().expect("segment")].lane == entry.lane => {
+                members.push(i)
+            }
+            _ => segments.push(vec![i]),
+        }
+    }
+    let segment_count = segments.len();
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut row_attrs: Vec<String> = Vec::new();
+    for members in &segments {
+        if members.len() == 1 {
+            let entry = &entries[members[0]];
+            rows.push(vec![
+                sello_de(entry.node),
+                name_html(entry, false),
+                e(&entry.lane),
+                e(&entry.node.loc),
+            ]);
+            row_attrs.push(" data-count=\"1\"".to_owned());
+        } else {
+            let first = &entries[members[0]];
+            let last = &entries[*members.last().expect("segment")];
+            let items: String = members
+                .iter()
+                .map(|&i| {
+                    let entry = &entries[i];
+                    let sello = sello_de(entry.node);
+                    let sello = if sello.is_empty() {
+                        sello
+                    } else {
+                        format!("{sello} ")
+                    };
+                    format!(
+                        "<li>{sello}{} <code>{}</code></li>",
+                        name_html(entry, true),
+                        e(&entry.node.loc)
+                    )
+                })
+                .collect();
+            let grupo_si = members
+                .iter()
+                .filter(|&&i| entries[i].node.ejecutado == Some(true))
+                .count();
+            let grupo_no = members
+                .iter()
+                .filter(|&&i| entries[i].node.ejecutado == Some(false))
+                .count();
+            let mut seal = Vec::new();
+            if grupo_si > 0 {
+                seal.push(format!("✓{grupo_si}"));
+            }
+            if grupo_no > 0 {
+                seal.push(format!("·{grupo_no}"));
+            }
+            let n = members.len();
+            rows.push(vec![
+                seal.join(" "),
+                format!(
+                    "<details class=\"grupo-pasos\"><summary>{} … {} · {n} consecutive steps · {}</summary><ul>{items}</ul></details>",
+                    e(&first.node.name),
+                    e(&last.node.name),
+                    e(&first.lane)
+                ),
+                e(&first.lane),
+                format!("{} … {}", e(&first.node.loc), e(&last.node.loc)),
+            ]);
+            row_attrs.push(format!(" data-count=\"{n}\""));
+        }
+    }
+    for note in notes_of(&r.tree) {
+        rows.push(vec![
+            String::new(),
+            format!("<i>{}</i>", e(&note)),
+            String::new(),
+            String::new(),
+        ]);
+        row_attrs.push(String::new());
+    }
 
     let dst_part = match &r.dst {
         Some(d) => format!(" · dst <code>{}</code>", e(d)),
@@ -802,9 +1010,8 @@ pub fn render_sequence(
     let mut body: Vec<String> = vec![
         format!("<h2>{}</h2>", e(&r.entry)),
         format!(
-            "<p class=\"sub\">arranca en <code>{}</code>{dst_part} · {} steps</p>",
-            e(&r.starts_at),
-            rows.len()
+            "<p class=\"sub\">starts at <code>{}</code>{dst_part} · {step_total} steps</p>",
+            e(&r.starts_at)
         ),
     ];
     body.push(
@@ -813,7 +1020,7 @@ pub fn render_sequence(
     );
     if si > 0 || no > 0 {
         body.push(format!(
-            "<div class=\"nota\">Runtime: <b>{si}</b> steps seen ejecutar, <b>{no}</b> no observed. <b>«not observed» is not «does not happen»</b> — it may sit behind an <code>if</code>, outside the measured window, or in a process with no sonda. Confirma, nunca descarta.</div>"
+            "<div class=\"nota\">Runtime: <b>{si}</b> steps seen executing, <b>{no}</b> not observed. <b>«not observed» is not «does not happen»</b> — it may sit behind an <code>if</code>, outside the measured window, or in a process with no probe. It confirms, never refutes.</div>"
         ));
     }
 
@@ -821,10 +1028,10 @@ pub fn render_sequence(
         steps: r.tree.steps.iter().map(to_journey).collect(),
     };
     body.push(format!(
-        "<div class=\"journey-marco\">{}</div><p class=\"sub\">time runs to the right · each lane change is a change of hands · <b>dashed</b> = crosses repository · filled = seen executing, hollow = not observed</p>",
+        "<div class=\"journey-marco\">{}</div><p class=\"sub\">time runs to the right · each lane change is a change of hands · <b>dashed</b> = crosses repository · filled = seen executing, hollow = not observed · {step_total} steps folded into {segment_count} groups (consecutive steps in one lane share one mark); open a group in the table to see its steps · the drawing scrolls sideways when it outgrows the column</p>",
         journey::draw(&tree, lane_of)
     ));
-    body.push(table(
+    body.push(table_with_attrs(
         &[
             ("", false),
             ("step", false),
@@ -832,6 +1039,7 @@ pub fn render_sequence(
             ("where", false),
         ],
         &rows,
+        &row_attrs,
     ));
 
     wrap(

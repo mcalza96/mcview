@@ -38,7 +38,18 @@ fn ejecutar_exe(
         .env("PATH", std::env::join_paths(path_dirs).unwrap_or_default());
     #[cfg(windows)]
     cmd.env("PATHEXT", ".COM;.EXE;.BAT;.CMD");
-    let out = cmd.output().expect("mcview corre");
+    // Un binario recién copiado puede dar «Text file busy»: otra prueba lanzó
+    // un proceso mientras la copia seguía abierta y lo heredó un instante.
+    let mut intentos = 0;
+    let out = loop {
+        match cmd.output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && intentos < 100 => {
+                intentos += 1;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            r => break r.expect("mcview corre"),
+        }
+    };
     (
         out.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -148,7 +159,8 @@ fn json_de(s: &str) -> serde_json::Value {
 /// Raíz temporal con HOME y proyecto git mínimo con una entrada Python real
 /// (para que `--init`/`proponer` tenga de dónde derivar raíces).
 fn escenario(nombre: &str) -> (Dir, PathBuf, PathBuf) {
-    let raiz = fixture(&format!("setup-onb09-{nombre}"));
+    let guarda = fixture(&format!("setup-onb09-{nombre}"));
+    let raiz = guarda.0.clone();
     let home = raiz.join("home");
     let proyecto = raiz.join("proyecto");
     fs::create_dir_all(&home).unwrap();
@@ -159,7 +171,7 @@ fn escenario(nombre: &str) -> (Dir, PathBuf, PathBuf) {
         "app/main.py",
         "def create_app():\n    return 1\n\nif __name__ == \"__main__\":\n    create_app()\n",
     );
-    (Dir(raiz.clone()), raiz, proyecto)
+    (guarda, raiz, proyecto)
 }
 
 /// `ruta` como va dentro de una cadena JSON: en Windows, con `\\` doblada.
@@ -281,7 +293,6 @@ fn agente_que_falla_no_detiene_a_los_demas_e_imprime_el_bloque() {
 #[test]
 fn rutas_con_espacios_aplican() {
     let raiz = fixture("setup-onb09-con espacios");
-    let _guarda = Dir(raiz.clone());
     let home = raiz.join("home");
     let proyecto = raiz.join("proyecto con espacios");
     fs::create_dir_all(&home).unwrap();
@@ -385,7 +396,6 @@ fn skill_modificada_a_mano_no_se_pisa() {
 #[test]
 fn home_como_repositorio_git_no_es_el_proyecto() {
     let raiz = fixture("setup-onb09-hogar");
-    let _guarda = Dir(raiz.clone());
     let hogar = raiz.join("home");
     let cwd = hogar.join("sub");
     fs::create_dir_all(hogar.join(".git")).unwrap();
@@ -482,6 +492,33 @@ fn opencode_ya_registrado_no_se_registra_de_nuevo() {
         cfg_dir.join("skills/mcview/SKILL.md").is_file(),
         "la skill igual se instaló"
     );
+}
+
+/// Registro nuevo de opencode sin archivo de config previo (T-ONB-16): el
+/// agente falso no escribe la config, así que la entrada no se encuentra
+/// después de registrar y eso es una nota con la línea que falta y el
+/// archivo donde va, no una falla; no se crea ningún archivo.
+#[test]
+fn opencode_registrado_nuevo_avisa_donde_va_codemode() {
+    let (_guarda, raiz, proyecto) = escenario("opencode-codemode-nuevo");
+    write(&proyecto, "mcview.toml", "[project]\nname = \"shop\"\nroot = \".\"\n\n[roots]\ndirs = [\"app/\"]\n");
+    let binfake = raiz.join("bin");
+    let (_e, log_o) = agente_falso(&binfake, "opencode");
+    let dirs = vec![binfake.clone(), bin_real()];
+    let cfg = raiz.join("home/.config/opencode/opencode.json");
+    assert!(!cfg.exists());
+
+    let (code, out, err) = ejecutar(&raiz, &proyecto, &["setup", "--yes"], &dirs);
+    assert_eq!(code, 0, "sin entrada en la config es nota, no falla: {out} {err}");
+    assert!(out.contains("MCP server registered with"), "{out}");
+    assert!(out.contains("\"codemode\": false"), "{out}");
+    assert!(
+        out.replace('\\', "/").contains("opencode.json"),
+        "nombra el archivo de opencode: {out}"
+    );
+    let log = fs::read_to_string(&log_o).unwrap_or_default();
+    assert!(log.contains("add"), "el registro se pidió igual: {log}");
+    assert!(!cfg.exists(), "sin config previa no se crea ninguna: {out}");
 }
 
 #[test]

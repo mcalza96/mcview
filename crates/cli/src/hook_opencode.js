@@ -1,4 +1,7 @@
-// mcview for opencode: before the first read or edit of each file in a
+// mcview for opencode: at the start of each session, the guide `mcview hook`
+// answers to SessionStart rides on every request of the session (the context
+// hook runs per request, so the guide is asked once and the same text is
+// added each time); before the first read or edit of each file in a
 // session, the tool's result carries mcview's orientation of that file (who
 // uses it, what it depends on, same-name copies) - one orientation per file,
 // shared between reading and editing; before a shell command that names a
@@ -53,13 +56,47 @@ function append(result, note) {
   return result;
 }
 
+// The guide is asked once per session and the same text rides on every
+// request: asking again could change it and break the model cache. The
+// cache is capped: the oldest session drops out.
+const GUIDE_MAX_SESSIONS = 32;
+
 export default {
   id: "mcview.hook",
   setup: async (ctx) => {
     // The note waits here between the hooks before and after the same call
     // (opencode gives both the same `id`, not the same event object).
     const notes = new Map();
+    const guides = new Map();
     const cwd = () => (ctx.location && ctx.location.directory) || process.cwd();
+    const guideFor = (sessionID) => {
+      const key = sessionID || "opencode";
+      if (guides.has(key)) return guides.get(key);
+      const text = ask({ hook_event_name: "SessionStart", session_id: key, cwd: cwd() });
+      guides.set(key, text);
+      while (guides.size > GUIDE_MAX_SESSIONS) guides.delete(guides.keys().next().value);
+      return text;
+    };
+    // An opencode without `session.hook` (older plugin API) gets no guide;
+    // the tool hooks below still register, and a failed registration must
+    // not take them down with it.
+    try {
+      if (ctx.session && typeof ctx.session.hook === "function") {
+        await ctx.session.hook("context", async (event) => {
+          try {
+            if (!event || !Array.isArray(event.system)) return;
+            const text = guideFor(event.sessionID);
+            if (!text) return;
+            // One copy per request, even if this handler runs twice on the
+            // same event (a retry, a rebuild after a compaction).
+            const present = event.system.some(
+              (part) => part && typeof part === "object" && part.text === text
+            );
+            if (!present) event.system.push({ type: "text", text });
+          } catch {}
+        });
+      }
+    } catch {}
     await ctx.tool.hook("execute.before", async (event) => {
       try {
         const tool = String(event.tool || "").toLowerCase();

@@ -13,8 +13,7 @@ use std::process::{Command, Stdio};
 /// `app/svc.py` holds a light function next to a heavy one; `handle` is
 /// defined twice; `start` calls `.save()`, a name two classes share.
 fn project(name: &str) -> Dir {
-    let d = std::env::temp_dir().join(format!("mcview-19bx-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+    let d = fixture(name);
     std::fs::create_dir_all(d.join("app")).unwrap();
     let w = |p: &str, t: &str| std::fs::write(d.join(p), t).unwrap();
     w(
@@ -56,7 +55,7 @@ fn project(name: &str) -> Dir {
     };
     run(&["--init"]);
     run(&["--reindex"]);
-    Dir(d)
+    d
 }
 
 fn cli_json(dir: &Path, args: &[&str]) -> Value {

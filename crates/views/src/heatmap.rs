@@ -50,6 +50,14 @@ pub fn pagerank(graph: &Graph, cfg: &ProjectConfig) -> BTreeMap<String, f64> {
     pagerank_with(graph, cfg, AMORTIGUACION, true)
 }
 
+/// `main` of a Cargo `build.rs`, from a `file:line:name` id.
+fn is_build_script_main(id: &str) -> bool {
+    let mut partes = id.rsplitn(3, ':');
+    partes.next() == Some("main")
+        && partes.next().is_some()
+        && partes.next().and_then(|f| f.rsplit('/').next()) == Some("build.rs")
+}
+
 /// `views/heatmap.py:pagerank` with its two knobs explicit. Weights naming
 /// a non-symbol (a bare file) or a self-loop are ignored; a node with no
 /// outgoing edges returns its mass to the personalisation vector.
@@ -96,6 +104,15 @@ pub fn pagerank_with(
         .iter()
         .filter_map(|r| idx.get(r.as_str()).copied())
         .collect();
+    // A build script runs once, when the project is compiled: it starts the
+    // compiler's work, not the program's. Seeding it like an entry point gave
+    // each one as much mass as the application's `main`. It keeps its liveness
+    // and the mass something else sends it; with no other root, it seeds.
+    let del_programa: Vec<usize> =
+        roots.iter().copied().filter(|&i| !is_build_script_main(nodes[i])).collect();
+    if !del_programa.is_empty() {
+        roots = del_programa;
+    }
     if roots.is_empty() {
         roots = graph
             .roots

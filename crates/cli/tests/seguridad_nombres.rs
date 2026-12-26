@@ -80,7 +80,7 @@ fn proyecto_hostil(nombre: &str) -> Dir {
         let (code, out, err) = run(&dir, args);
         assert_eq!(code, 0, "{args:?}:\nstdout: {out}\nstderr: {err}");
     }
-    Dir(dir)
+    dir
 }
 
 #[cfg(unix)]
@@ -256,7 +256,7 @@ fn proyecto_html(nombre: &str) -> Dir {
         let (code, out, err) = run(&dir, args);
         assert_eq!(code, 0, "{args:?}:\nstdout: {out}\nstderr: {err}");
     }
-    Dir(dir)
+    dir
 }
 
 #[cfg(unix)]
@@ -416,6 +416,115 @@ fn el_tope_del_root_resuelve_los_enlaces() {
     write(&repo, "mcview.toml", &toml(&base.join("otro_camino").to_string_lossy()));
     let (code, out, err) = run(&repo, &["--reindex"]);
     assert_eq!(code, 0, "el mismo repo por otro camino:\nstdout: {out}\nstderr: {err}");
+}
+
+/// T-SEG-05: un archivo fuente que es un enlace hacia fuera de la raíz
+/// no se indexa y queda contado en el aviso por stderr; el que enlaza
+/// hacia adentro y el archivo común sí se indexan.
+#[test]
+fn enlace_de_archivo_hacia_fuera_no_se_indexa_y_avisa() {
+    let base = fixture("seg05-enlace-archivo");
+    let repo = base.join("repo");
+    let fuera = base.join("outside");
+    write(&repo, "app/real.py", "def interna():\n    return 1\n");
+    write(&repo, "app/comun.py", "def comun():\n    return 2\n");
+    write(&fuera, "secreta.py", "def secreta():\n    return 3\n");
+    write(
+        &repo,
+        "mcview.toml",
+        "[project]\nname = \"seg05\"\nroot = \".\"\nlanguage = \"python\"\n\n\
+         [roots]\ndirs = [\"app/\"]\nproduct_dirs = [\"app/\"]\n",
+    );
+    match enlace(&fuera.join("secreta.py"), &repo.join("app/fuera.py")) {
+        Ok(()) => {}
+        Err(e) => {
+            eprintln!("skipped: cannot create a symbolic link on this system ({e})");
+            return;
+        }
+    }
+    if let Err(e) = enlace(&repo.join("app/real.py"), &repo.join("app/adentro.py")) {
+        eprintln!("skipped: cannot create a symbolic link on this system ({e})");
+        return;
+    }
+    let (code, out, err) = run(&repo, &["--status", "DEAD_CANDIDATE", "--json"]);
+    assert_eq!(code, 0, "status:\nstdout: {out}\nstderr: {err}");
+    assert!(
+        err.contains("1 source file(s) omitted"),
+        "el aviso cuenta el omitido:\nstdout: {out}\nstderr: {err}"
+    );
+    assert!(!out.contains("fuera.py"), "el de fuera no se indexa:\n{out}");
+    assert!(!out.contains("secreta"), "el nombre de fuera no llega:\n{out}");
+    // El enlace de adentro y el archivo común sí están en el índice:
+    // orientarlos nombra su símbolo.
+    for (archivo, simbolo) in [("app/adentro.py", "interna"), ("app/comun.py", "comun")] {
+        let (code, out, err) = run(&repo, &["--orient", archivo, "--no-twins"]);
+        assert_eq!(code, 0, "orient {archivo}:\nstdout: {out}\nstderr: {err}");
+        assert!(out.contains(simbolo), "orient {archivo} nombra {simbolo}:\n{out}");
+    }
+}
+
+/// T-SEG-05: el índice de `--exists` aplica la misma regla: el símbolo
+/// del archivo enlazado hacia fuera no aparece como ya existente.
+#[test]
+fn enlace_hacia_fuera_tampoco_entra_al_indice_de_exists() {
+    let base = fixture("seg05-enlace-exists");
+    let repo = base.join("repo");
+    let fuera = base.join("outside");
+    write(&repo, "app/candidato.py", "def secreta():\n    return 3\n");
+    write(&fuera, "secreta.py", "def secreta():\n    return 3\n");
+    write(
+        &repo,
+        "mcview.toml",
+        "[project]\nname = \"seg05\"\nroot = \".\"\nlanguage = \"python\"\n\n\
+         [roots]\ndirs = [\"app/\"]\nproduct_dirs = [\"app/\"]\n",
+    );
+    if let Err(e) = enlace(&fuera.join("secreta.py"), &repo.join("app/fuera.py")) {
+        eprintln!("skipped: cannot create a symbolic link on this system ({e})");
+        return;
+    }
+    let (code, out, err) = run(&repo, &["--exists", "app/candidato.py", "--json"]);
+    assert_eq!(code, 0, "exists:\nstdout: {out}\nstderr: {err}");
+    assert!(
+        err.contains("1 source file(s) omitted"),
+        "el aviso cuenta el omitido:\nstdout: {out}\nstderr: {err}"
+    );
+    assert!(!out.contains("fuera.py"), "el de fuera no está en el índice:\n{out}");
+}
+
+/// T-SEG-05: sin `.git`, `project.root` fuera de la carpeta del toml se
+/// rechaza (relativo o absoluto), el error dice qué cambiar y no se
+/// crea `.mcview/` fuera; con `root = "."` sí indexa.
+#[test]
+fn el_root_sin_git_fuera_de_la_carpeta_se_rechaza_y_no_escribe_fuera() {
+    let base = fixture("seg05-root-singit");
+    let repo = base.join("repo");
+    let fuera = base.join("outside");
+    write(&repo, "app/a.py", "def usa():\n    return 1\n");
+    write(&fuera, "secret/s.py", "def secreta():\n    return 1\n");
+    let toml = |root: &str| {
+        format!(
+            "[project]\nname = \"seg05\"\nroot = \"{root}\"\nlanguage = \"python\"\n\n\
+             [roots]\ndirs = [\"app/\"]\nproduct_dirs = [\"app/\"]\n"
+        )
+    };
+    for root in ["../outside", &fuera.to_string_lossy().replace('\\', "/")] {
+        write(&repo, "mcview.toml", &toml(root));
+        let (code, out, err) = run(&repo, &["--reindex"]);
+        assert_ne!(code, 0, "root sin git fuera:\nstdout: {out}\nstderr: {err}");
+        let todo = format!("{out}\n{err}");
+        assert!(
+            todo.contains("outside the folder containing mcview.toml"),
+            "el error lo dice:\nstdout: {out}\nstderr: {err}"
+        );
+        assert!(
+            todo.contains("point project.root inside that folder"),
+            "el error dice qué cambiar:\nstdout: {out}\nstderr: {err}"
+        );
+        assert!(!fuera.join(".mcview").exists(), "no se escribió fuera del proyecto");
+    }
+    write(&repo, "mcview.toml", &toml("."));
+    let (code, out, err) = run(&repo, &["--reindex"]);
+    assert_eq!(code, 0, "root = \".\" sin git sí indexa:\nstdout: {out}\nstderr: {err}");
 }
 
 /// `doctor` repite en una sola línea lo que el toml ajeno trae.

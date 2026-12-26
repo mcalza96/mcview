@@ -52,7 +52,7 @@ struct GoldenGraph {
     reasons: BTreeMap<String, i64>,
     roots_by_reason: BTreeMap<String, Vec<String>>,
     levels: BTreeMap<String, Vec<String>>,
-    /// No se compara aquí (`views/tests/heatmap_parity.rs`): viaja para que
+    /// No se compara aquí (`views/tests/it/heatmap_parity.rs`): viaja para que
     /// `MCVIEW_BLESS=1` no lo borre del archivo.
     pagerank: Vec<GoldenPagerank>,
 }
@@ -92,7 +92,7 @@ fn grafo_desde_hechos_del_contrato_coincide_con_graph_json() {
     let facts_text = std::fs::read_to_string(golden_dir.join("facts.json")).expect("facts.json");
     let facts: BTreeMap<String, FileFacts> =
         serde_json::from_str(&facts_text).expect("facts.json es el contrato");
-    let mut golden: Golden<GoldenGraph> = Golden::open(golden_dir.join("graph.json"));
+    let mut golden: Golden<GoldenGraph> = Golden::open(golden_dir.join("graph_own_file.json"));
     let expected = golden.value().clone();
 
     let cfg = Config::load(
@@ -229,7 +229,7 @@ fn grafo_desde_hechos_del_contrato_coincide_con_graph_json() {
     );
 
     eprintln!(
-        "golden graph.json: simbolos={} edges={} strong_edges={} pesos={} \
+        "golden graph_own_file.json: simbolos={} edges={} strong_edges={} pesos={} \
          call_order={} branches={} module_refs={} strong_module_refs={} \
          roots={} product_roots={}",
         expected.symbols.len(),

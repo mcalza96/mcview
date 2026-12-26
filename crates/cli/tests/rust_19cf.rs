@@ -12,8 +12,7 @@ use std::process::{Command, Stdio};
 
 
 fn project(name: &str, files: &[(&str, &str)]) -> Dir {
-    let d = std::env::temp_dir().join(format!("mcview-19cf-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+    let d = fixture(name);
     let mut all = vec![
         (
             "Cargo.toml",
@@ -38,7 +37,7 @@ fn project(name: &str, files: &[(&str, &str)]) -> Dir {
         .status()
         .unwrap();
     assert!(st.success(), "--init");
-    Dir(d)
+    d
 }
 
 /// Files listed as users of `target` with firm evidence.
@@ -91,9 +90,9 @@ fn a_project_glob_still_resolves_a_plain_call() {
 }
 
 #[test]
-fn a_project_glob_keeps_a_receiver_call_as_weak_evidence() {
-    // A project type's own `insert` called through a receiver, with its
-    // module brought in by a glob: never firm (above), never dead either.
+fn a_project_glob_gives_the_type_of_a_receiver() {
+    // `t` is built as `Table { .. }`, and the glob brings `Table`: the call
+    // is firm because the type is written, not because of the name (above).
     let table = "pub struct Table {\n    pub n: u32,\n}\n\nimpl Table {\n    pub fn insert(&mut self, x: u32) {\n        self.n += x;\n    }\n}\n";
     let b = "use crate::table::*;\n\npub fn usa() -> u32 {\n    let mut t = Table { n: 0 };\n    t.insert(1);\n    t.n\n}\n";
     let p = project("weak", &[("src/table.rs", table), ("src/b.rs", b)]);
@@ -117,6 +116,6 @@ fn a_project_glob_keeps_a_receiver_call_as_weak_evidence() {
             .collect()
     };
     let insert = "src/table.rs:6:insert".to_owned();
-    assert!(!reach(false).contains(&insert), "never firm");
-    assert!(reach(true).contains(&insert), "but still an edge, weak");
+    assert!(reach(false).contains(&insert), "firm");
+    assert!(reach(true).contains(&insert), "and with weak edges too");
 }

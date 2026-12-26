@@ -10,13 +10,21 @@
 //! arrows (generated `:has` rules), and hovering or focusing an arrow
 //! shows its evidence line under its weight label.
 
-use crate::diagram::{Diagram, EdgeKind};
-use crate::diagram_layout::{LegendKind, PlacedDiagram, layout};
+use crate::diagram::{ChangeState, Diagram, DiagramDiff, EdgeKind};
+use crate::diagram_layout::{LegendKind, PlacedDiagram, layout, layout_diff};
 use crate::figure;
 use crate::tokens;
 use std::collections::BTreeMap;
 
 const FONT: &str = "-apple-system,\"Segoe UI\",Helvetica,Arial,sans-serif";
+
+/// The plain diagram's arrowheads; a `--since` drawing adds the
+/// green/red pair for added/removed edges (T-DIA-05).
+const BASE_MARKERS: &str = "<defs>\
+<marker id=\"dia-arrow\" markerUnits=\"userSpaceOnUse\" markerWidth=\"10\" markerHeight=\"10\" refX=\"0\" refY=\"5\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" style=\"fill:var(--edge)\"/></marker>\
+<marker id=\"dia-back\" markerUnits=\"userSpaceOnUse\" markerWidth=\"10\" markerHeight=\"10\" refX=\"0\" refY=\"5\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" style=\"fill:var(--warn)\"/></marker>\
+<marker id=\"dia-acc\" markerUnits=\"userSpaceOnUse\" markerWidth=\"10\" markerHeight=\"10\" refX=\"0\" refY=\"5\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" style=\"fill:var(--accent)\"/></marker>\
+</defs>";
 
 fn fmt(v: f64) -> String {
     if (v - v.round()).abs() < 1e-9 {
@@ -85,6 +93,33 @@ fn css(placed: &PlacedDiagram, index_of: &BTreeMap<String, usize>) -> String {
         ".edge:hover .ev,.edge:focus .ev{opacity:1}".to_owned(),
         ".lg{fill:var(--ink-soft);font-size:11.5px}".to_owned(),
     ];
+    // Change colors (T-DIA-05) only in a `--since` drawing: the
+    // plain diagram's CSS — and byte output — is untouched. They sit
+    // before the hover rules so hover still highlights.
+    if placed.since.is_some() {
+        let nodo = [
+            ".node.added rect{stroke:var(--accent)}",
+            ".node.removed rect{stroke:var(--dead);stroke-dasharray:6 4}",
+        ];
+        let at = rules
+            .iter()
+            .position(|r| r.contains(".node:hover rect"))
+            .unwrap_or(rules.len());
+        for (i, r) in nodo.iter().enumerate() {
+            rules.insert(at + i, r.to_string());
+        }
+        let flecha = [
+            ".edge.added path{stroke:var(--accent);marker-end:url(#dia-added)}",
+            ".edge.removed path{stroke:var(--dead);stroke-dasharray:6 4;marker-end:url(#dia-removed)}",
+        ];
+        let at = rules
+            .iter()
+            .position(|r| r.contains(".edge:hover path"))
+            .unwrap_or(rules.len());
+        for (i, r) in flecha.iter().enumerate() {
+            rules.insert(at + i, r.to_string());
+        }
+    }
     // Box hover/focus -> its arrows. Dim everything first, then the
     // connected ones back up (rules below are emitted in that order).
     let n = placed.nodes.len();
@@ -132,6 +167,24 @@ Caveat: only firm (unambiguous) edges are drawn; weak edges are left out.",
         diagram.omitted_count(crate::diagram::OmitReason::Test),
         diagram.omitted_count(crate::diagram::OmitReason::Synthetic),
     ));
+    if let Some(s) = &placed.since {
+        d.push_str(&format!(
+            " Since {}: {} edge(s) added, {} removed, {} modified; {} module(s) added, {} removed, {} modified.",
+            s.reference,
+            s.edges_added,
+            s.edges_removed,
+            s.edges_modified,
+            s.nodes_added,
+            s.nodes_removed,
+            s.nodes_modified
+        ));
+        if s.hidden_nodes > 0 || s.hidden_edges > 0 {
+            d.push_str(&format!(
+                " Not shown: {} module(s), {} edge(s) (use --all).",
+                s.hidden_nodes, s.hidden_edges
+            ));
+        }
+    }
     d
 }
 
@@ -147,6 +200,11 @@ pub fn svg_placed(placed: &PlacedDiagram, diagram: &Diagram, title: &str) -> Str
         .nodes
         .iter()
         .map(|n| (n.id.clone(), &n.files))
+        .collect();
+    let sublabel_of: BTreeMap<String, &Option<String>> = diagram
+        .nodes
+        .iter()
+        .map(|n| (n.id.clone(), &n.sublabel))
         .collect();
     let mut o: Vec<String> = vec![
         figure::open_svg(
@@ -165,13 +223,17 @@ pub fn svg_placed(placed: &PlacedDiagram, diagram: &Diagram, title: &str) -> Str
         ),
         // userSpaceOnUse: the tip is 10 px for every stroke width;
         // refX=0 puts the marker base at the stroke's end point.
-        "<defs>\
-<marker id=\"dia-arrow\" markerUnits=\"userSpaceOnUse\" markerWidth=\"10\" markerHeight=\"10\" refX=\"0\" refY=\"5\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" style=\"fill:var(--edge)\"/></marker>\
-<marker id=\"dia-back\" markerUnits=\"userSpaceOnUse\" markerWidth=\"10\" markerHeight=\"10\" refX=\"0\" refY=\"5\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" style=\"fill:var(--warn)\"/></marker>\
-<marker id=\"dia-acc\" markerUnits=\"userSpaceOnUse\" markerWidth=\"10\" markerHeight=\"10\" refX=\"0\" refY=\"5\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" style=\"fill:var(--accent)\"/></marker>\
-</defs>"
-            .to_owned(),
+        BASE_MARKERS.to_owned(),
     ];
+    if placed.since.is_some() {
+        let defs = o.last_mut().expect("base pieces");
+        *defs = defs.replace(
+            "</defs>",
+            "<marker id=\"dia-added\" markerUnits=\"userSpaceOnUse\" markerWidth=\"10\" markerHeight=\"10\" refX=\"0\" refY=\"5\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" style=\"fill:var(--accent)\"/></marker>\
+<marker id=\"dia-removed\" markerUnits=\"userSpaceOnUse\" markerWidth=\"10\" markerHeight=\"10\" refX=\"0\" refY=\"5\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" style=\"fill:var(--dead)\"/></marker>\
+</defs>",
+        );
+    }
     if placed.nodes.is_empty() {
         o.push(format!(
             "<text x=\"20\" y=\"36\" font-size=\"13\" style=\"fill:var(--muted)\">(empty project)</text>"
@@ -187,15 +249,30 @@ pub fn svg_placed(placed: &PlacedDiagram, diagram: &Diagram, title: &str) -> Str
         if e.backward {
             cls.push_str(" backward");
         }
+        match e.change {
+            Some(ChangeState::Added) => cls.push_str(" added"),
+            Some(ChangeState::Removed) => cls.push_str(" removed"),
+            Some(ChangeState::Modified) => cls.push_str(" modified"),
+            _ => {}
+        }
         let ev_suffix = if e.evidence.is_empty() {
             String::new()
         } else {
             format!("; evidence: {}", e.evidence.join(", "))
         };
-        let tip = format!(
-            "{} → {}: {} uses{}",
-            e.from, e.to, e.weight, ev_suffix
-        );
+        let peso = match e.change {
+            Some(ChangeState::Added) => format!("+{} uses (added)", e.weight),
+            Some(ChangeState::Removed) => {
+                format!("−{} uses (removed)", e.before_weight.unwrap_or(e.weight))
+            }
+            Some(ChangeState::Modified) => format!(
+                "{} → {} uses (modified)",
+                e.before_weight.unwrap_or(e.weight),
+                e.weight
+            ),
+            _ => format!("{} uses", e.weight),
+        };
+        let tip = format!("{} → {}: {}{}", e.from, e.to, peso, ev_suffix);
         o.push(format!(
             "<g class=\"{cls}\" tabindex=\"0\" focusable=\"true\" data-f=\"{f}\" data-t=\"{t}\" aria-label=\"{}\">{}",
             figure::escape(&tip),
@@ -239,12 +316,24 @@ pub fn svg_placed(placed: &PlacedDiagram, diagram: &Diagram, title: &str) -> Str
             }
             _ => String::new(),
         };
-        let tip = format!(
-            "{} — {:.1}% mass, {} symbols{}",
-            n.name, n.mass_pct, n.symbols, files_suffix
-        );
+        // A node with a drawn sublabel override (T-DIA-04: route and
+        // neighbourhood boxes are not modules) says that sublabel in
+        // its tooltip instead of a mass it does not have.
+        let tip = match sublabel_of.get(&n.id) {
+            Some(Some(sublabel)) => format!("{} — {}{}", n.name, sublabel, files_suffix),
+            _ => format!(
+                "{} — {:.1}% mass, {} symbols{}",
+                n.name, n.mass_pct, n.symbols, files_suffix
+            ),
+        };
+        let ncls = match n.change {
+            Some(ChangeState::Added) => "node added",
+            Some(ChangeState::Removed) => "node removed",
+            Some(ChangeState::Modified) => "node modified",
+            _ => "node",
+        };
         o.push(format!(
-            "<g class=\"node\" tabindex=\"0\" focusable=\"true\" data-n=\"{i}\" aria-label=\"{}\">{}",
+            "<g class=\"{ncls}\" tabindex=\"0\" focusable=\"true\" data-n=\"{i}\" aria-label=\"{}\">{}",
             figure::escape(&tip),
             figure::node_title(&tip),
         ));
@@ -275,6 +364,9 @@ pub fn svg_placed(placed: &PlacedDiagram, diagram: &Diagram, title: &str) -> Str
                 LegendKind::Uses => ("var(--edge)", ""),
                 LegendKind::Implements => ("var(--edge)", " stroke-dasharray=\"6 4\""),
                 LegendKind::Backward => ("var(--warn)", ""),
+                LegendKind::Added => ("var(--accent)", ""),
+                LegendKind::Removed => ("var(--dead)", " stroke-dasharray=\"6 4\""),
+                LegendKind::Modified => ("var(--ink-soft)", ""),
                 LegendKind::Note => ("var(--edge)", ""),
             };
             o.push(format!(
@@ -299,10 +391,26 @@ pub fn svg(diagram: &Diagram, title: &str) -> String {
     svg_placed(&placed, diagram, title)
 }
 
+/// The `--since` union diagram as a standalone SVG (T-DIA-05).
+pub fn svg_diff(diff: &DiagramDiff, title: &str) -> String {
+    let placed = layout_diff(diff);
+    svg_placed(&placed, &diff.diagram, title)
+}
+
 /// The diagram as a standalone HTML page embedding the SVG.
 pub fn page(diagram: &Diagram, title: &str) -> String {
     let placed = layout(diagram);
     let inner = svg_placed(&placed, diagram, title);
+    page_with(&inner, title)
+}
+
+/// The `--since` union diagram as a standalone HTML page (T-DIA-05).
+pub fn page_diff(diff: &DiagramDiff, title: &str) -> String {
+    let inner = svg_diff(diff, title);
+    page_with(&inner, title)
+}
+
+fn page_with(inner: &str, title: &str) -> String {
     format!(
         "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\

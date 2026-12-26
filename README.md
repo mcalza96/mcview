@@ -28,17 +28,26 @@ Before you change a file, ask who uses it: `mcview --orient crates/views/src/fig
 The percentages are structural centrality, measured not to predict execution: they say
 where the system goes, not what matters most.
 
+Aim it at one symbol — `mcview --orient crates/views/src/orient.rs::cohesion` — and the
+brief starts with that symbol (since 0.7.0): its file and line, its liveness state and who
+uses it, firm uses first and ambiguous ones apart. The sections after that still describe
+the symbol's file, and say so.
+
 ## Install
 
-Three commands to a first answer:
+Two commands to a first answer:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.sh | sh  # macOS/Linux
-mcview --init   # in your project: derives mcview.toml from what it already declares
-mcview          # the census: is DEAD_CANDIDATE plausible here?
+cd your-project && mcview setup  # writes mcview.toml, installs the skill and the agents' hooks, registers the MCP server, adds its block to AGENTS.md (and CLAUDE.md for Claude Code) and updates your PATH
 ```
 
-On Windows (PowerShell): `irm https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.ps1 | iex`.
+Linux on ARM64 and musl systems such as Alpine have their own binaries (since 0.6.0);
+the installer and `mcview update` pick the right one.
+
+On Windows (PowerShell): `irm https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.ps1 | iex`, then the same `mcview setup`.
+If your terminal does not find `mcview` yet, run the full path that the installer prints at the end.
+`mcview setup` by default also installs the agents' hooks and adds a short block for mcview to your project's `AGENTS.md` (and the same block to `CLAUDE.md` when Claude Code is detected, unless that file already links to or imports `AGENTS.md`), so an agent that never opens the skill still learns to orient with mcview before anything else; `mcview setup --no-hooks` and `mcview setup --no-agents-md` leave those out. (The `--agents-md` option has added the block since 0.7.0.)
 Options, manual download, building from source and first-run setup in full:
 [docs/install.md](docs/install.md).
 
@@ -46,7 +55,7 @@ Or paste this to your agent:
 
 ```text
 Install mcview from https://github.com/mcalza96/mcview (see docs/install.md), run
-`mcview --init` in this project, show me the entry points it declared, then run `mcview`
+`mcview setup --yes` in this project, show me the entry points it declared, then run `mcview`
 and tell me whether the DEAD_CANDIDATE count is plausible here.
 ```
 
@@ -71,7 +80,7 @@ Claude Code, one project (`.mcp.json`):
 opencode (`opencode.json`):
 
 ```json
-{"mcp": {"servers": {"mcview": {"type": "local", "command": ["mcview", "--mcp"]}}}}
+{"mcp": {"servers": {"mcview": {"type": "local", "command": ["mcview", "--mcp"], "codemode": false}}}}
 ```
 
 Codex (`~/.codex/config.toml`):
@@ -89,6 +98,7 @@ args = ["--mcp"]
 | question | command |
 |---|---|
 | I have to touch an area I do not know | `mcview --orient <target> --flow` |
+| What is affected if I change this function | `mcview --orient <file>::<symbol> --impact` (since 0.7.0) |
 | Something like this may already exist | `mcview --exists <file>` |
 | What happens, in what order | `mcview --sequence <target> --all` |
 | How do my repositories join | `mcview --seams` |
@@ -97,7 +107,7 @@ args = ["--mcp"]
 | Explain it to someone who will not read the code | `mcview --blueprint` |
 
 Every command also answers over MCP where a JSON result fits — MCP (15 tools), started
-as `mcview --mcp`; `mcview_calls` is newer than v0.4.0. The full question-to-command table, with the latency and provenance
+as `mcview --mcp`. The full question-to-command table, with the latency and provenance
 queries, is in [docs/commands.md](docs/commands.md). How to read each output, and what
 each number does not claim, is in [docs/reading-output.md](docs/reading-output.md).
 
@@ -131,6 +141,22 @@ The formulas are in [docs/THEORY.md](docs/THEORY.md); the reasoning in
   the claim in three functions.
 
 ## Results
+
+**63% fewer tokens to find what a change affects.** We asked an agent which files five
+functions affect, directly or through other functions, in one private TypeScript application:
+
+| median of 8 runs | without mcview | with mcview 0.7.0 |
+|---|---|---|
+| tokens read | 5.9 million | 2.2 million |
+| actions | 82.5 | 47 |
+| correct answers (F1) | 0.998 | 1.000 |
+
+What this does and does not say: it is one model (Hy4 flash), one repository and one kind of
+question, and the two sides ran on different days. Tokens read include the ones served from the
+provider's cache; without them the difference is 27% and could be chance. We have **not** shown a
+saving on everyday coding tasks. `--impact` can also miss files: on five other public repositories
+it listed between 14.5% and 96% of the affected ones, 95% or more in three.
+[How we measured it](docs/measurements.md#tokens-to-find-what-a-change-affects).
 
 Findings external maintainers reviewed in public: a drifted copy of a hardened git
 environment unified across four places

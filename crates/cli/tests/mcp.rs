@@ -10,7 +10,7 @@ use common::*;
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 
 struct Server {
@@ -72,9 +72,8 @@ fn payload(resp: &serde_json::Value) -> serde_json::Value {
     serde_json::from_str(text).expect("payload is JSON")
 }
 
-fn fixture(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-mcp-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+fn fixture(name: &str) -> Dir {
+    let dir = common::fixture(&format!("mcp-{name}"));
     fs::create_dir_all(dir.join("app")).unwrap();
     fs::write(
         dir.join("mcview.toml"),
@@ -535,7 +534,7 @@ fn deja_sonda(dir: &Path, carpeta: &str, archivo: &str, nombre: &str, linea: u32
 #[test]
 fn status_sees_a_runtime_probe_that_lands_after_the_first_call() {
     for carpeta in [".mcview", ".salud"] {
-        let dir = Dir(fixture(&format!("sonda-status{carpeta}")));
+        let dir = fixture(&format!("sonda-status{carpeta}"));
         let toml = fs::read_to_string(dir.0.join("mcview.toml")).unwrap();
         write(&dir.0, "mcview.toml", &toml.replace("dirs = [\"app/\"]\nproduct", "dirs = [\"app/main.py\"]\nproduct"));
         write(&dir.0, "app/a.py", "def zeta():\n    return 2\n");
@@ -556,7 +555,7 @@ fn status_sees_a_runtime_probe_that_lands_after_the_first_call() {
 #[test]
 fn process_sees_a_runtime_probe_that_lands_after_the_first_call() {
     for carpeta in [".mcview", ".salud"] {
-        let dir = Dir(fixture(&format!("sonda-process{carpeta}")));
+        let dir = fixture(&format!("sonda-process{carpeta}"));
         let mut srv = Server::start(&dir.0);
         let mut relato = || {
             let args = serde_json::json!({"target": "main", "runtime": true});
@@ -677,9 +676,7 @@ fn missing_config_payload_carries_next_step() {
     // `temp_base` esquiva el TMPDIR dentro del worktree que pone el arnés
     // de relay: el walk-up del server encontraría el mcview.toml del repo
     // y este caso dejaría de ser «sin config».
-    let dir = temp_base().join(format!("mcview-mcp-nocfg-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = common::fixture("mcp-nocfg");
     let mut srv = Server::start(&dir);
     let req = serde_json::json!({
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -808,7 +805,7 @@ fn workspace_answers_are_the_same_as_the_cli() {
     }
 }
 
-fn fixture_locks(name: &str, locks: &str) -> PathBuf {
+fn fixture_locks(name: &str, locks: &str) -> Dir {
     let dir = fixture(name);
     let toml = dir.join("mcview.toml");
     let mut text = fs::read_to_string(&toml).unwrap();
@@ -1023,8 +1020,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 
 #[test]
 fn diff_tool_lists_new_edges_into_shared_symbols() {
-    let dir = std::env::temp_dir().join(format!("mcview-mcp-diff-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = common::fixture("mcp-diff");
     fs::create_dir_all(dir.join("app")).unwrap();
     fs::write(
         dir.join("mcview.toml"),
@@ -1060,4 +1056,73 @@ fn diff_tool_lists_new_edges_into_shared_symbols() {
     assert_eq!(edges.unwrap()[0]["callers"], 6, "{p}");
     assert!(p["net_symbols"].is_object(), "{p}");
     assert!(p["caveat"].as_str().unwrap().contains("Typed signals"), "{p}");
+}
+
+#[test]
+fn negative_limit_is_rejected_and_zero_still_works() {
+    let guarda = common::fixture("mcp-neg-limit");
+    let dir = guarda.path().to_path_buf();
+    fs::create_dir_all(dir.join("app")).unwrap();
+    fs::write(
+        dir.join("mcview.toml"),
+        "[project]\nname = \"mini\"\nroot = \".\"\n\n\
+         [roots]\ndirs = [\"app/\"]\nproduct_dirs = [\"app/\"]\n\n\
+         [modules]\n\"App\" = [\"app/\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app/main.py"),
+        "def main():\n    helper()\n\ndef helper():\n    return 1\n",
+    )
+    .unwrap();
+    git(&dir, &["init", "-q"]);
+    git(&dir, &["config", "user.email", "dev@example.com"]);
+    git(&dir, &["config", "user.name", "dev"]);
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-q", "-m", "base"]);
+    let base = git(&dir, &["rev-parse", "HEAD"]);
+
+    let mut srv = Server::start(&dir);
+    for (id, name, args) in [
+        (1, "mcview_map", serde_json::json!({"limit": -3})),
+        (
+            2,
+            "mcview_status",
+            serde_json::json!({"level": "ALIVE_PRODUCT", "limit": -3}),
+        ),
+        (
+            3,
+            "mcview_diff",
+            serde_json::json!({"ref": base, "limit": -3}),
+        ),
+    ] {
+        let req = serde_json::json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": name, "arguments": args},
+        });
+        let resp = srv.send(&req.to_string());
+        assert_eq!(resp["result"]["isError"], true, "{name}: {resp}");
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.contains("0 or more"),
+            "{name} error should say '0 or more': {text:?}"
+        );
+    }
+
+    let map_zero = srv.call(4, "mcview_map", serde_json::json!({"limit": 0}));
+    assert_eq!(map_zero["files"].as_array().map(Vec::len), Some(0), "{map_zero}");
+
+    let status_zero = srv.call(
+        5,
+        "mcview_status",
+        serde_json::json!({"level": "ALIVE_PRODUCT", "limit": 0}),
+    );
+    assert_eq!(
+        status_zero["symbols"].as_array().map(Vec::len),
+        Some(0),
+        "{status_zero}"
+    );
+
+    let diff_zero = srv.call(6, "mcview_diff", serde_json::json!({"ref": base, "limit": 0}));
+    assert!(diff_zero["net_symbols"].is_object(), "{diff_zero}");
 }

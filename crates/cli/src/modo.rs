@@ -114,6 +114,9 @@ const MODIFICADORES: &[(&str, &str, Lee)] = &[
         _ => false,
     }),
     ("--flow", "--orient", |_, m| m == Orient),
+    ("--impact", "--orient <file>::<symbol> --impact, without --flow, --html or --mermaid (since 0.7.0)", |a, m| {
+        m == Orient && !a.flow && !a.html && a.mermaid.is_none()
+    }),
     ("--no-twins", "--orient", |_, m| m == Orient),
     ("--cross", "--orient --flow, except in the map diagram", |a, m| {
         m == Orient && a.flow && (a.html || a.mermaid.as_deref() != Some("map"))
@@ -132,7 +135,7 @@ const MODIFICADORES: &[(&str, &str, Lee)] = &[
     }),
     ("--depth", "--latency, and --sequence without --decisions", |a, m| m == Latency || m == Sequence && !a.decisions),
     ("--to", "--sequence without --all", |a, m| m == Sequence && (a.decisions || !a.todas)),
-    ("--all", "--duplicates, and --sequence without --decisions", |a, m| m == Duplicates || m == Sequence && !a.decisions),
+    ("--all", "--duplicates, --sequence without --decisions, and --diagram with --since", |a, m| m == Duplicates || m == Sequence && !a.decisions || m == Diagram && a.debt_since.is_some()),
     ("--weak", "--sequence --all", |a, m| m == Sequence && a.todas && !a.decisions),
     ("--full", "--sequence --all", |a, m| m == Sequence && a.todas && !a.decisions),
     ("--runtime", "--sequence and --blueprint", |_, m| m == Sequence || m == Blueprint),
@@ -143,7 +146,7 @@ const MODIFICADORES: &[(&str, &str, Lee)] = &[
     ("--lang", "--exists", |_, m| m == Exists),
     ("--weights", "--views", |_, m| m == Views),
     ("--inflation", "--modules, and --debt", |_, m| m == Modules || m == Debt),
-    ("--since", "--debt", |_, m| m == Debt),
+    ("--since", "--debt, and --diagram", |_, m| m == Debt || m == Diagram),
     ("--workshop", "--atlas", |_, m| m == Atlas),
     ("--from", "--atlas without --workshop, and --diff", |a, m| {
         (m == Atlas && !a.workshop) || m == Diff

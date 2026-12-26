@@ -5,7 +5,16 @@
 
 use mcview_facts::{Config, RefSite, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// La guarda vive una sola vez en `mcview_golden::tmp_test` (T-RUST-19ES
+/// rework ronda 2); acá solo se reexporta y se fija el prefijo de carpeta
+/// de esta crate.
+pub use mcview_golden::tmp_test::Dir;
+
+pub fn fixture(name: &str) -> Dir {
+    mcview_golden::tmp_test::fixture(&format!("graph-{name}"))
+}
 
 pub fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -38,6 +47,22 @@ pub fn hechos(ficheros: Vec<(&str, &str)>) -> BTreeMap<String, mcview_facts::Fil
         .into_iter()
         .map(|(rel, src)| {
             let f = mcview_extract::extract_typescript(src)
+                .unwrap_or_else(|| panic!("{rel}: el extractor no dio hechos"));
+            (rel.to_owned(), f)
+        })
+        .collect()
+}
+
+/// Como [`hechos`], pero con la extracción consciente de la ruta
+/// (`extract_for_path`): la gramática y las marcas por extensión (p. ej.
+/// un `.js` CommonJS, T-RUST-19FS) salen del nombre del archivo.
+pub fn hechos_por_ruta(
+    ficheros: Vec<(&str, &str)>,
+) -> BTreeMap<String, mcview_facts::FileFacts> {
+    ficheros
+        .into_iter()
+        .map(|(rel, src)| {
+            let f = mcview_extract::extract_for_path(rel, src)
                 .unwrap_or_else(|| panic!("{rel}: el extractor no dio hechos"));
             (rel.to_owned(), f)
         })
@@ -161,4 +186,14 @@ pub fn config(surfaces: Vec<(&str, Vec<String>)>) -> Config {
             .collect(),
         ..Default::default()
     }
+}
+
+
+
+/// Como `config`, pero con la raíz del proyecto en `root` (p. ej. el
+/// directorio temporal que guarda el `tsconfig.json` del fixture).
+pub fn config_en(root: &Path, surfaces: Vec<(&str, Vec<String>)>) -> Config {
+    let mut cfg = config(surfaces);
+    cfg.root = root.to_path_buf();
+    cfg
 }

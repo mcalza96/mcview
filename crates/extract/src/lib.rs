@@ -31,14 +31,22 @@ use tree_sitter::Node;
 pub mod builtins;
 pub mod cache;
 pub mod go_extract;
+mod go_receptores;
 pub mod invocaciones;
 pub mod py_ast;
 pub mod serialize;
 pub mod py_skeleton;
 pub mod python_extract;
+mod receptor;
+mod py_receptores;
+mod rust_receptores;
+mod ts_receptores;
 pub mod rust_extract;
 pub mod seams;
 pub mod typescript;
+
+#[cfg(test)]
+mod tmp_test;
 
 pub use mcview_facts::{FileFacts, LocaleScope, RefSite, SymbolFact};
 pub use invocaciones::{lanzamientos_for_path, Lanzamiento, Lanzamientos, Literal};
@@ -64,7 +72,21 @@ pub struct LanguageEntry {
 pub const PYTHON_EXTENSIONS: &[&str] = &[".py"];
 
 /// Extensions of the TypeScript row, mirroring `extraction/ts.py:EXTENSIONS`.
-pub const TYPESCRIPT_EXTENSIONS: &[&str] = &[".ts", ".tsx", ".mts", ".cts"];
+/// T-RUST-19FS: the row also reads JavaScript (`.js`, `.jsx`, `.mjs`, `.cjs`)
+/// so uses written in JS files are followed; they come after the TypeScript
+/// extensions, matching the import probe order.
+pub const TYPESCRIPT_EXTENSIONS: &[&str] = &[
+    ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
+];
+
+/// JavaScript extensions read by the TypeScript row (T-RUST-19FS).
+pub const JAVASCRIPT_EXTENSIONS: &[&str] = &[".js", ".jsx", ".mjs", ".cjs"];
+
+/// Whether `path` names a JavaScript file of the TypeScript row
+/// (T-RUST-19FS): the single place that decides it from the extension.
+pub fn is_javascript_path(path: &str) -> bool {
+    JAVASCRIPT_EXTENSIONS.iter().any(|e| path.ends_with(e))
+}
 
 /// Extensions of the Astro row: no grammar of its own, frontmatter +
 /// `<script>` blocks go through the TypeScript extractor (T-RUST-18A).
@@ -126,7 +148,7 @@ fn isolated(rel: &str, f: impl FnOnce() -> Option<FileFacts> + std::panic::Unwin
         Ok(v) => v,
         Err(_) => {
             eprintln!(
-                "mcview-extract: aviso: no se pudo extraer {}, se omite",
+                "mcview-extract: warning: could not extract {}, skipped",
                 mcview_facts::display(&rel)
             );
             None
@@ -150,6 +172,20 @@ pub fn entry_for_language(id: &str) -> Option<&'static LanguageEntry> {
 pub fn language_for_path(path: &Path) -> Option<&'static LanguageEntry> {
     let ext = path.extension()?.to_str()?;
     language_for_extension(ext)
+}
+
+/// The language *family* of a path: the registry id claiming it, with
+/// the Astro row folded into TypeScript (`.astro` files extract through
+/// the TypeScript extractor, so they resolve with its rules). This is
+/// the single place that decides a file's language from its path — callers
+/// never keep their own extension lists for that question.
+pub fn language_family_for_path(path: &str) -> Option<&'static str> {
+    let entry = entry_for_path(path)?;
+    Some(if entry.id == "astro" {
+        "typescript"
+    } else {
+        entry.id
+    })
 }
 
 /// The registered language for an extension (`"py"` or `".py"`), if any.
@@ -281,5 +317,35 @@ mod aislamiento {
         assert!(cae.is_none(), "un archivo fallido se omite, no tumba la corrida");
         let pasa = isolated("bien.py", || Some(super::FileFacts::default()));
         assert!(pasa.is_some(), "el resto de los archivos sigue saliendo");
+    }
+
+    #[test]
+    fn la_familia_pliega_astro_en_typescript() {
+        use super::language_family_for_path;
+        assert_eq!(language_family_for_path("src/a.ts"), Some("typescript"));
+        assert_eq!(language_family_for_path("src/a.tsx"), Some("typescript"));
+        assert_eq!(language_family_for_path("src/a.astro"), Some("typescript"));
+        assert_eq!(language_family_for_path("src/a.rs"), Some("rust"));
+        assert_eq!(language_family_for_path("main.go"), Some("go"));
+        assert_eq!(language_family_for_path("a.py"), Some("python"));
+        assert_eq!(language_family_for_path("tsconfig.json"), None);
+    }
+
+    #[test]
+    fn la_familia_javascript_es_typescript_19fs() {
+        // T-RUST-19FS (Acceptance): with `go` or `rust` declared, `.js`
+        // files resolve with the TypeScript rules: the family is
+        // typescript for every JavaScript extension of the row.
+        use super::language_family_for_path;
+        for rel in ["src/a.js", "src/a.jsx", "src/a.mjs", "src/a.cjs"] {
+            assert_eq!(
+                language_family_for_path(rel),
+                Some("typescript"),
+                "{rel} es familia typescript"
+            );
+            assert!(super::is_javascript_path(rel), "{rel} es JavaScript");
+        }
+        assert!(!super::is_javascript_path("src/a.ts"));
+        assert!(!super::is_javascript_path("src/a.mts"));
     }
 }

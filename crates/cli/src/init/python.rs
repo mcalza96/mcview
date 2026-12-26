@@ -1954,12 +1954,9 @@ pub(crate) fn detect_lib_entries(
 #[cfg(test)]
 mod tests_19o {
     use super::*;
-    use std::path::PathBuf;
 
-    fn mktree(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("mcview-19o-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn mktree(name: &str) -> crate::tmp_test::Dir {
+        let dir = crate::tmp_test::fixture(name);
         dir
     }
 
@@ -2203,12 +2200,9 @@ mod tests_19o {
 #[cfg(test)]
 mod tests_19af {
     use super::*;
-    use std::path::PathBuf;
 
-    fn mktree(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("mcview-19af-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn mktree(name: &str) -> crate::tmp_test::Dir {
+        let dir = crate::tmp_test::fixture(name);
         dir
     }
 

@@ -17,8 +17,12 @@ mod std_methods;
 mod delta;
 mod edge_store;
 mod intern;
+mod receptor;
 mod reexports;
 mod resolve_index;
+
+#[cfg(test)]
+mod tmp_test;
 
 use delta::{BuildOut, RootAccum};
 use edge_store::{materialize_edges, EdgeStore};
@@ -33,7 +37,7 @@ use std_methods::es_metodo_std_rust;
 pub use mcview_facts::{split_surface_target, Config, FileFacts};
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -166,6 +170,106 @@ struct ReturnIndex {
     by_owner_method: BTreeMap<(String, String), Vec<String>>,
 }
 
+/// T-RUST-19EP retorno: alias de tipo de todo el crate (`type Saco =
+/// Bolsa;`, hechos `type_aliases` del extractor). `por_nombre` liga el
+/// nombre pelado del alias a los nombres de tipo de su lado derecho;
+/// `por_ruta` hace lo mismo con la clave calificada
+/// (`modulo::alias`) para el sitio que nombra al alias con su módulo.
+#[derive(Debug, Clone, Default)]
+struct TypeAliasIndex {
+    por_nombre: BTreeMap<String, BTreeSet<String>>,
+    por_ruta: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// El sufijo de `sym` tras el prefijo `prefijo` (con su `::`), si `sym`
+/// empieza con ese módulo. Con prefijo vacío el sufijo es `sym` entero.
+fn sufijo_tras_modulo<'a>(sym: &'a str, prefijo: &str) -> Option<&'a str> {
+    if prefijo.is_empty() {
+        return Some(sym);
+    }
+    if sym == prefijo {
+        return Some("");
+    }
+    match sym.strip_prefix(prefijo) {
+        Some(r) if r.starts_with("::") => Some(r),
+        _ => None,
+    }
+}
+
+/// Une un módulo base con un sufijo de módulo (con su `::` inicial o pelado).
+fn unir_modulo(base: &str, sufijo: &str) -> String {
+    if base.is_empty() {
+        return sufijo.trim_start_matches("::").to_string();
+    }
+    if sufijo.is_empty() {
+        return base.to_string();
+    }
+    if sufijo.starts_with("::") {
+        format!("{base}{sufijo}")
+    } else {
+        format!("{base}::{sufijo}")
+    }
+}
+
+/// El módulo escrito ante el dueño en una ruta `modulo::X::m`, si lo hay.
+fn modulo_de_ruta(path: &str) -> Option<String> {
+    let segs: Vec<&str> = path.split("::").collect();
+    (segs.len() >= 3).then(|| segs[..segs.len() - 2].join("::"))
+}
+
+/// T-RUST-19EP retorno: los nombres de dueño que puede nombrar lo
+/// escrito, siguiendo la cadena de alias de tipo del crate
+/// (`Saco -> Bolsa`, y `A -> B -> Bolsa` si así se declara). El nombre
+/// escrito va incluido (sin alias declarado, el conjunto es él solo).
+/// Con módulo escrito manda la entrada calificada; sin ella, todas las
+/// entradas peladas (dos alias homónimos en módulos distintos dan dos
+/// destinos y el despacho no puede ser firme).
+fn nombres_con_alias(
+    alias_tipos: &TypeAliasIndex,
+    escrito: &str,
+    modulo: Option<&str>,
+) -> BTreeSet<String> {
+    let mut vistos: BTreeSet<String> = BTreeSet::new();
+    let mut pila: Vec<String> = vec![escrito.to_owned()];
+    let mut primero = true;
+    while let Some(nombre) = pila.pop() {
+        if !vistos.insert(nombre.clone()) {
+            continue;
+        }
+        let destinos: Option<&BTreeSet<String>> = if primero {
+            primero = false;
+            modulo
+                .and_then(|m| alias_tipos.por_ruta.get(&format!("{m}::{nombre}")))
+                .or_else(|| alias_tipos.por_nombre.get(&nombre))
+        } else {
+            alias_tipos.por_nombre.get(&nombre)
+        };
+        if let Some(destinos) = destinos {
+            for destino in destinos {
+                if !vistos.contains(destino) {
+                    pila.push(destino.clone());
+                }
+            }
+        }
+    }
+    vistos
+}
+
+/// Como [`nombres_con_alias`], pero partiendo del nombre que deja el
+/// alias de importación del archivo (`use …::Saco as MiSaco`), si lo hay.
+fn duenos_de_ruta(
+    alias_tipos: &TypeAliasIndex,
+    escrito: &str,
+    alias: Option<&BTreeMap<String, String>>,
+    modulo: Option<&str>,
+) -> BTreeSet<String> {
+    let base = alias
+        .and_then(|a| a.get(escrito))
+        .cloned()
+        .unwrap_or_else(|| escrito.to_owned());
+    nombres_con_alias(alias_tipos, &base, modulo)
+}
+
 /// Un sitio de llamada con su resolución (T-RUST-19BE): lo que la vista
 /// `--calls` lista por función. `resolution` es la etiqueta en inglés
 /// del punto de decisión (`qualified-path`, `trait`, `self`,
@@ -187,6 +291,19 @@ pub struct CallSite {
     pub strong: bool,
     pub targets: Vec<String>,
     pub weak_targets: Vec<String>,
+}
+
+/// One indirect use through a module-level constant (T-RUST-19EY): who
+/// uses the constant (a symbol, or module level when `origin` is empty),
+/// at `line` in `file`, through the constant named `via` as written
+/// there. The target symbol is the `via_uses` key, never stored again.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ViaUse {
+    pub origin: String,
+    pub symbol: String,
+    pub file: String,
+    pub line: u32,
+    pub via: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -216,6 +333,19 @@ pub struct Graph {
     pub roots_by_reason: BTreeMap<String, BTreeSet<String>>,
     pub module_refs: BTreeMap<String, BTreeSet<String>>,
     pub strong_module_refs: BTreeMap<String, BTreeSet<String>>,
+    /// T-RUST-19EY: usos indirectos por constante de nivel de módulo,
+    /// por símbolo destino. Es información de la ficha (`--orient`), NO
+    /// una arista: no entra a `edges`/`strong_edges`/`weights`/
+    /// `call_order` ni a `module_refs`, así que estados, masa y calor
+    /// no se mueven. `origin` es el símbolo que usa la constante
+    /// (`""` = uso a nivel de módulo en `file`); `via` es el nombre de
+    /// la constante tal como lo escribió el usuario.
+    pub via_uses: BTreeMap<String, Vec<ViaUse>>,
+    /// T-RUST-19EY: archivo → símbolo destino → línea real donde una
+    /// tabla de ese archivo nombra al símbolo. Solo alimenta la línea
+    /// del uso de módulo en la ficha (antes siempre 0); el par ya
+    /// existía en `module_refs` para otra mención.
+    pub const_member_lines: BTreeMap<String, BTreeMap<String, u32>>,
     /// Pares `(i, j)` que un literal emparejó entre repos (los seams del
     /// weave): `markov::transitions` los deja fuera por defecto. En un
     /// proyecto simple está vacío, igual que `applied_seams` en Python.
@@ -234,6 +364,11 @@ pub struct Graph {
     /// archivo → nombres que exporta por nombre (fila TypeScript,
     /// T-RUST-19C): con `default_exports`, lo exportado del módulo.
     pub named_exports: BTreeMap<String, Vec<String>>,
+    /// T-RUST-19FF (punto 3): archivo → (nombre exportado → nombre
+    /// local) de `export { a as b }` en el archivo que define `a`
+    /// (since 0.7.0). Un import de `b` resuelve así a `a`, también a
+    /// través de archivos que reexportan.
+    pub export_aliases: BTreeMap<String, BTreeMap<String, String>>,
     /// (archivo, nombre) ambientales (T-RUST-19C): `declare global` /
     /// `declare module`, visibles desde cualquier módulo.
     pub ambient: BTreeSet<(String, String)>,
@@ -247,6 +382,11 @@ pub struct Graph {
     /// entrada el símbolo es de visibilidad desconocida y la resolución
     /// no lo recorta (fixtures en memoria).
     pub privados: BTreeSet<String>,
+    /// Build conditions of each function that has any (`#[cfg(…)]` in Rust,
+    /// file suffix and `//go:build` in Go), by symbol id. Two definitions of
+    /// one name in one module only compile when their conditions exclude
+    /// each other, so they are one destination with variants.
+    pub build_conds: BTreeMap<String, BTreeSet<String>>,
     /// T-RUST-19EC retorno: ids de símbolos definidos con `macro_rules!`
     /// según su línea de declaración en la fuente (el kind público sigue
     /// siendo `function`). Sin fuente legible no hay dato y la invocación
@@ -494,8 +634,13 @@ impl Graph {
             // T-RUST-19AS: el código externo se lee para resolver (sus
             // llamadas mantienen vivo lo que las usa), pero no produce
             // hallazgos: nunca es DEAD_CANDIDATE.
+            // T-RUST-19FS (punto 4): JavaScript se lee para seguir usos y
+            // tampoco produce hallazgos: un símbolo `.js` nunca es
+            // DEAD_CANDIDATE (sus usos sí mantienen vivo lo demás).
             .filter(|(id, s)| {
-                !reachable.contains(*id) && !self.external_files.contains(&s.file)
+                !reachable.contains(*id)
+                    && !self.external_files.contains(&s.file)
+                    && !mcview_extract::is_javascript_path(&s.file)
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -518,6 +663,12 @@ impl Graph {
         out.insert("DEAD_CANDIDATE".to_string(), dead);
         out
     }
+}
+
+/// Is `ident` how a path writes the package `nombre` (`my-pkg` → `my_pkg`)?
+fn como_ruta(nombre: &str, ident: &str) -> bool {
+    nombre.len() == ident.len()
+        && nombre.bytes().zip(ident.bytes()).all(|(a, b)| (if a == b'-' { b'_' } else { a }) == b)
 }
 
 /// Contexto de resolución Rust (T-RUST-07F): espejo de `_package_maps` +
@@ -548,8 +699,89 @@ struct RsCtx {
     /// `crate::raiz`) → (ruta real arraigada, es `pub use`): ata una ruta
     /// escrita vía alias/reexport con el módulo definidor.
     aliases: BTreeMap<String, (String, bool)>,
+    /// T-RUST-19EU: archivo -> módulo real que la cadena de `mod` desde la
+    /// raíz del crate le asigna (con `#[path]` puede diferir del módulo de
+    /// archivo); solo archivos alcanzados desde una raíz.
+    modulos_reales: BTreeMap<String, String>,
+    /// T-RUST-19EU: archivo -> módulo que el extractor dedujo de su ruta
+    /// (el espejo contra el que se calcula el sufijo en línea de un símbolo).
+    modulos_archivo: BTreeMap<String, String>,
     has_crates_dir: bool,
     root_is_crates: bool,
+    /// The package at the repository root (`[package]` in `<root>/Cargo.toml`
+    /// next to `src/`), when there is one.
+    raiz: Option<PaqueteRaiz>,
+}
+
+/// Whether `txt` (a root `Cargo.toml`) gives the dependency `dep` a `path`,
+/// in the package or in `[workspace.dependencies]`: its code is in the
+/// repository, not outside.
+fn es_dep_local(txt: &str, dep: &str) -> bool {
+    let mut en_tabla = false;
+    txt.lines().map(str::trim).any(|ln| {
+        if ln.starts_with('[') {
+            en_tabla = ln
+                .trim_matches(['[', ']'])
+                .rsplit_once("dependencies.")
+                .is_some_and(|(_, n)| n.trim_matches('"') == dep);
+            return false;
+        }
+        let Some((clave, valor)) = ln.split_once('=') else {
+            return false;
+        };
+        let clave = clave.trim().trim_matches('"');
+        if en_tabla {
+            return clave == "path";
+        }
+        clave == dep
+            && valor
+                .split([',', '{'])
+                .any(|p| p.trim_start().strip_prefix("path").is_some_and(|r| r.trim_start().starts_with('=')))
+    })
+}
+
+/// The package a repository keeps at its root, outside `crates/`.
+#[derive(Debug, Clone)]
+struct PaqueteRaiz {
+    /// Name its library is written with in a path, or `None` without a
+    /// `src/lib.rs` (a binary cannot be named from anywhere).
+    biblioteca: Option<String>,
+    deps: BTreeSet<String>,
+}
+
+impl PaqueteRaiz {
+    fn load(root: &std::path::Path) -> Option<Self> {
+        let txt = std::fs::read_to_string(root.join("Cargo.toml")).ok()?;
+        let paquete = cargo_section_value(&txt, "package", "name")?;
+        let biblioteca = root.join("src/lib.rs").is_file().then(|| {
+            cargo_section_value(&txt, "lib", "name")
+                .unwrap_or(paquete)
+                .replace('-', "_")
+        });
+        Some(PaqueteRaiz {
+            biblioteca,
+            deps: cargo_dep_names(&txt)
+                .into_iter()
+                .filter(|d| !es_dep_local(&txt, d))
+                .collect(),
+        })
+    }
+
+    /// Whether `rel` belongs to this package, not to a nested one.
+    fn contiene(rel: &str) -> bool {
+        let mut partes = rel.split('/');
+        match (partes.next(), partes.next()) {
+            (Some("src" | "tests" | "benches" | "examples"), Some(_)) => true,
+            (Some("build.rs"), None) => true,
+            _ => false,
+        }
+    }
+
+    /// Whether `rel` is part of the library: `src/` without the binaries.
+    fn es_de_biblioteca(rel: &str) -> bool {
+        rel.strip_prefix("src/")
+            .is_some_and(|r| r != "main.rs" && !r.starts_with("bin/"))
+    }
 }
 
 impl RsCtx {
@@ -570,6 +802,7 @@ impl RsCtx {
         let mut ctx = RsCtx {
             has_crates_dir,
             root_is_crates,
+            raiz: PaqueteRaiz::load(root),
             ..Default::default()
         };
         let Some(base) = base else { return ctx };
@@ -618,6 +851,106 @@ impl RsCtx {
         self.pub_reach = pub_reach;
         self.any_reach = any_reach;
         self.aliases = aliases;
+    }
+
+    /// T-RUST-19EU: recorre el árbol de módulos de los archivos analizados
+    /// (lectura textual en `reexports`) y guarda el módulo real de cada
+    /// archivo alcanzado, para aceptar rutas escritas contra módulos
+    /// declarados con `#[path]`. Sin fuente legible el mapa queda vacío.
+    fn cargar_modulos_ruta(
+        &mut self,
+        root: &std::path::Path,
+        rels: &BTreeSet<String>,
+    ) {
+        let (reales, archivo) = reexports::modulos_reales(root, rels);
+        self.modulos_reales = reales;
+        self.modulos_archivo = archivo;
+    }
+
+    /// T-RUST-19EU: el módulo real del símbolo `t` (el de su archivo tras
+    /// seguir la cadena de `mod`, más su sufijo en línea), si su archivo
+    /// fue alcanzado desde una raíz de crate.
+    fn modulo_real_de_simbolo(&self, idx: &ResolveIndex, t: SymId) -> Option<String> {
+        let real = self.modulos_reales.get(idx.file(t))?;
+        let archivo = self
+            .modulos_archivo
+            .get(idx.file(t))
+            .map(|s| s.as_str())
+            .unwrap_or("");
+        let sym = idx.symmod(t).unwrap_or("");
+        let sufijo = sufijo_tras_modulo(sym, archivo)?;
+        Some(unir_modulo(real, sufijo))
+    }
+
+    /// T-RUST-19EU: si el módulo real de `t` es `qmods` (el módulo de una
+    /// ruta escrita).
+    fn modulo_real_cuadra(&self, idx: &ResolveIndex, t: SymId, qmods: &str) -> bool {
+        self.modulo_real_de_simbolo(idx, t)
+            .is_some_and(|m| m == qmods)
+    }
+
+    /// T-RUST-19EU: los módulos que una ruta relativa ya resuelta por el
+    /// extractor contra el módulo de archivo del llamante (`super::`,
+    /// hijo, `self::`) nombra en módulos reales: se prueba cada cantidad
+    /// de `super::` que la ruta pudo haber consumido y se reescribe el
+    /// prefijo del llamante de archivo al real. Vacío si el llamante no
+    /// está en el mapa o su módulo real coincide con el de archivo.
+    fn modulos_candidato_relativo(
+        &self,
+        idx: &ResolveIndex,
+        rel: &str,
+        line: i64,
+        qmods: &str,
+    ) -> Vec<String> {
+        let Some(real_caller) = self.modulos_reales.get(rel) else {
+            return Vec::new();
+        };
+        let archivo_caller = self
+            .modulos_archivo
+            .get(rel)
+            .cloned()
+            .unwrap_or_else(|| reexports::modulo_de_rel(rel).join("::"));
+        if *real_caller == archivo_caller {
+            return Vec::new();
+        }
+        if qmods.is_empty() {
+            return Vec::new();
+        }
+        let caller_orig = idx
+            .owner(rel, line)
+            .and_then(|s| idx.symmod(s))
+            .map(|s| s.to_owned())
+            .unwrap_or_else(|| archivo_caller.clone());
+        let Some(sufijo) = sufijo_tras_modulo(&caller_orig, &archivo_caller) else {
+            return Vec::new();
+        };
+        let caller_true = unir_modulo(real_caller, sufijo);
+        let orig: Vec<&str> = if caller_orig.is_empty() {
+            Vec::new()
+        } else {
+            caller_orig.split("::").collect()
+        };
+        let verdadero: Vec<&str> = if caller_true.is_empty() {
+            Vec::new()
+        } else {
+            caller_true.split("::").collect()
+        };
+        let q: Vec<&str> = qmods.split("::").collect();
+        let mut out: Vec<String> = Vec::new();
+        let max_k = orig.len().min(verdadero.len());
+        for k in 0..=max_k {
+            let pref = &orig[..orig.len() - k];
+            if q.len() >= pref.len() && &q[..pref.len()] == pref {
+                let mut cand: Vec<&str> =
+                    verdadero[..verdadero.len() - k].to_vec();
+                cand.extend(q[pref.len()..].iter().copied());
+                let cand_s = cand.join("::");
+                if !out.contains(&cand_s) {
+                    out.push(cand_s);
+                }
+            }
+        }
+        out
     }
 
     /// T-RUST-19EC retorno: la ruta real que nombra `path` tras seguir el
@@ -676,14 +1009,50 @@ impl RsCtx {
             return true;
         }
         let es_del_workspace = self.pkgs.iter().any(|(dir, pkg)| {
-            dir.replace('-', "_") == first || pkg.replace('-', "_") == first
+            como_ruta(dir, first) || como_ruta(pkg, first)
         });
         if es_del_workspace {
             return false;
         }
-        self.crate_dir(rel)
-            .and_then(|d| self.deps.get(d))
-            .is_some_and(|ds| ds.iter().any(|d| d.replace('-', "_") == first))
+        let deps = match self.crate_dir(rel) {
+            Some(d) => self.deps.get(d),
+            None => self
+                .raiz
+                .as_ref()
+                .filter(|_| PaqueteRaiz::contiene(rel))
+                .map(|p| &p.deps),
+        };
+        deps.is_some_and(|ds| ds.iter().any(|d| como_ruta(d, first)))
+    }
+
+    /// `crate::cache::Store` in the root package arrives as `cache::Store`,
+    /// so a dependency with the name of one of its own top-level modules
+    /// cannot be told apart from it: the module wins. So does a nested
+    /// package, whose modules start with its directory.
+    fn apartar_modulos_raiz(&mut self, g: &Graph) {
+        let Some(raiz) = self.raiz.as_mut() else {
+            return;
+        };
+        if raiz.deps.is_empty() {
+            return;
+        }
+        let propios: BTreeSet<&str> = g
+            .symbols
+            .keys()
+            .filter_map(|id| g.symmod.get(id))
+            .filter_map(|m| m.split("::").next())
+            .collect();
+        raiz.deps
+            .retain(|d| !propios.contains(d.replace('-', "_").as_str()));
+    }
+
+    /// The rest of a path written with the root package's library name
+    /// (`mylib::a::f` → `a::f`): the extractor names the modules of a root
+    /// package without a crate prefix, so the written path never matched.
+    fn ruta_en_biblioteca_raiz<'a>(&self, path: &'a str) -> Option<&'a str> {
+        let biblioteca = self.raiz.as_ref()?.biblioteca.as_deref()?;
+        let (first, rest) = path.split_once("::")?;
+        (first == biblioteca).then_some(rest)
     }
 
     /// T-RUST-19EC: dir (con `-` como `_`) del crate del workspace al que
@@ -919,6 +1288,42 @@ fn cargo_dep_names(txt: &str) -> BTreeSet<String> {
     out
 }
 
+/// T-RUST-19FR: con `go` o `rust` declarado el repositorio puede mezclar
+/// lenguajes y cada archivo se resuelve con las reglas del suyo; con
+/// `python` o `typescript` declarado no cambia nada (ya leen un solo
+/// lenguaje).
+fn es_multilenguaje(cfg: &Config) -> bool {
+    matches!(cfg.language.as_str(), "go" | "rust")
+}
+
+/// T-RUST-19FR: ¿`rel` se resuelve con las reglas de `lang`? En modo
+/// multilenguaje manda la familia del archivo (registro del extractor);
+/// fuera de él, el lenguaje declarado, como siempre.
+fn archivo_es_de(cfg: &Config, rel: &str, lang: &str) -> bool {
+    if es_multilenguaje(cfg) {
+        mcview_extract::language_family_for_path(rel) == Some(lang)
+    } else {
+        cfg.language == lang
+    }
+}
+
+/// T-RUST-19FR: ¿hay archivos de la familia `lang` entre los hechos? Un
+/// contexto (Rust/TS/Go) solo se carga si hay archivos de su lenguaje.
+fn hay_familia(facts_by_file: &BTreeMap<String, FileFacts>, lang: &str) -> bool {
+    facts_by_file
+        .keys()
+        .any(|rel| mcview_extract::language_family_for_path(rel) == Some(lang))
+}
+
+/// T-RUST-19FR: filtro fail-open para consultas directas a `g.by_name`:
+/// el candidato vale si su familia es `fam` o no se conoce.
+fn misma_familia(archivo: &str, fam: &str) -> bool {
+    match mcview_extract::language_family_for_path(archivo) {
+        None => true,
+        Some(f) => f == fam,
+    }
+}
+
 /// Construye el grafo desde hechos por archivo + config. Espejo de
 /// `Project._build` (sin la parte de lectura de archivos: eso es extracción)
 /// seguido de `_seed_from_surfaces`, igual que `__init__` en Python.
@@ -937,12 +1342,14 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // T-RUST-19BD: retornos declarados de todo el crate, crudos por
     // archivo; el índice por símbolo se arma tras el paso 1.
     let mut ret_rows: Vec<(String, mcview_facts::FnReturn)> = Vec::new();
+    // T-RUST-19EP retorno: alias de tipo de todo el crate.
+    let mut alias_tipos = TypeAliasIndex::default();
 
     // Paso 1 — composición del inventario.
     for (rel, facts) in facts_by_file {
         // T-RUST-19EC: líneas de la fuente (solo Rust) para saber qué
         // símbolos son privados; sin lectura no hay dato (fail-open).
-        let lineas_fuente: Option<Vec<String>> = if cfg.language == "rust" {
+        let lineas_fuente: Option<Vec<String>> = if archivo_es_de(cfg, rel, "rust") {
             std::fs::read_to_string(cfg.root.join(rel))
                 .ok()
                 .map(|t| t.lines().map(|l| l.to_owned()).collect())
@@ -1005,6 +1412,10 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             g.named_exports
                 .insert(rel.clone(), facts.named_exports.clone());
         }
+        if !facts.export_aliases.is_empty() {
+            g.export_aliases
+                .insert(rel.clone(), facts.export_aliases.clone());
+        }
         if !facts.reexports.is_empty() {
             g.reexports.insert(
                 rel.clone(),
@@ -1037,6 +1448,11 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
                 g.dueno.insert(sid, m.owner.clone());
             }
         }
+        for c in &facts.cfg_conds {
+            if let Some(sid) = id_por_sitio(&g, rel, c.line as i64, &c.name) {
+                g.build_conds.entry(sid).or_default().insert(c.cfg.clone());
+            }
+        }
         // T-RUST-19BF: trait de cada `impl Trait for Tipo` por id de
         // símbolo (misma resolución por (línea, nombre)): la ruta
         // `Trait::m` despacha a estos métodos aunque su dueño sea otro.
@@ -1056,7 +1472,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         // él y la cadena siga hasta la declaración.
         g.by_file.entry(rel.clone()).or_default();
         // T-RUST-19M: se guarda para la pasada post-materialización.
-        if cfg.language == "rust" && !facts.impl_methods.is_empty() {
+        if archivo_es_de(cfg, rel, "rust") && !facts.impl_methods.is_empty() {
             impl_por_archivo.insert(
                 rel.clone(),
                 facts
@@ -1074,7 +1490,11 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             );
         }
         // T-RUST-19EB: campos declarados para los receptores diferidos.
+        // Los demás lenguajes los leen en `receptor`.
         for d in &facts.decl_fields {
+            if !archivo_es_de(cfg, rel, "rust") {
+                break;
+            }
             if d.owner.is_empty() || d.type_path.is_empty() {
                 continue;
             }
@@ -1096,9 +1516,27 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
                 .insert((d.module.clone(), d.type_path.clone()));
         }
         // T-RUST-19BD: retornos declarados de este archivo.
-        if cfg.language == "rust" {
+        if archivo_es_de(cfg, rel, "rust") {
             for r in &facts.fn_returns {
                 ret_rows.push((rel.clone(), r.clone()));
+            }
+        }
+        // T-RUST-19EP retorno: alias de tipo de este archivo.
+        for a in &facts.type_aliases {
+            if a.name.is_empty() || a.target_name.is_empty() {
+                continue;
+            }
+            alias_tipos
+                .por_nombre
+                .entry(a.name.clone())
+                .or_default()
+                .insert(a.target_name.clone());
+            if !a.module.is_empty() {
+                alias_tipos
+                    .por_ruta
+                    .entry(format!("{}::{}", a.module, a.name))
+                    .or_default()
+                    .insert(a.target_name.clone());
             }
         }
     }
@@ -1136,34 +1574,153 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // Paso 2 — resolución cross-file y razones de raíz. En proyectos Rust
     // la resolución lleva el contexto de crates (T-RUST-07F, espejo de
     // `rs.py`); en los demás, `None` y la resolución genérica de siempre.
-    let rs_ctx = if cfg.language == "rust" {
+    // T-RUST-19FR: en multilenguaje el contexto se carga solo si hay
+    // archivos de su lenguaje; declarado, como siempre.
+    let multi = es_multilenguaje(cfg);
+    let mut rs_ctx = if cfg.language == "rust"
+        || (multi && hay_familia(facts_by_file, "rust"))
+    {
         Some(RsCtx::load(&cfg.root))
     } else {
         None
     };
+    // T-RUST-19EU: el mapa de módulos reales (`#[path]`) se carga aparte
+    // de los crates del workspace: vale también sin árbol `crates/`.
+    if let Some(ctx) = rs_ctx.as_mut() {
+        let rels: BTreeSet<String> = facts_by_file.keys().cloned().collect();
+        ctx.cargar_modulos_ruta(&cfg.root, &rels);
+        ctx.apartar_modulos_raiz(&g);
+    }
     // T-RUST-19B: en TypeScript la resolución de estáticos no relativos lee
     // los tsconfig/jsconfig bajo `cfg.root` (perezoso con memo, como `RsCtx`
     // pero por llamante); en los demás lenguajes, `None`.
-    let mut ts_ctx = if cfg.language == "typescript" {
-        Some(TsCtx::nuevo(&cfg.root))
+    let mut ts_ctx = if cfg.language == "typescript"
+        || (multi && hay_familia(facts_by_file, "typescript"))
+    {
+        Some(TsCtx::nuevo(&cfg.root, cfg.config_dir.as_deref()))
     } else {
         None
     };
+    if let Some(ts) = ts_ctx.as_mut() {
+        for (rel, f) in facts_by_file.iter() {
+            for t in &f.const_tables {
+                // Devolución 2: una constante exportada solo como
+                // `default` no lleva nombre en `exports` (el alias
+                // `default` no entra ahí ni en `export_aliases`); su
+                // marca es `default` en este conjunto, sembrada cuando
+                // `default_exports` nombra a la tabla.
+                let es_default = f.default_exports.iter().any(|d| d == &t.name);
+                if !t.exports.is_empty() || es_default {
+                    let set = ts
+                        .const_exports_19fn
+                        .entry(rel.clone())
+                        .or_default();
+                    set.extend(t.exports.iter().cloned());
+                    if es_default {
+                        set.insert("default".to_owned());
+                    }
+                }
+            }
+        }
+    }
     // T-RUST-19AM: en Go la resolución lee el `go.mod` bajo `cfg.root`
     // (perezoso con memo, como `RsCtx`/`TsCtx`); en los demás, `None`.
-    let mut go_ctx = if cfg.language == "go" {
+    let mut go_ctx = if cfg.language == "go" || (multi && hay_familia(facts_by_file, "go")) {
         Some(GoCtx::load(&cfg.root))
     } else {
         None
     };
     let idx = ResolveIndex::build(&g);
+    // T-RUST-19FG: módulos Python del proyecto por ruta punteada (todos
+    // los sufijos de cada archivo), para decidir si el receptor de un
+    // `valor.nombre` ligado por un import absoluto es un módulo propio
+    // o un paquete externo con certeza.
+    let modulos_py: BTreeMap<String, Vec<String>> = if cfg.language == "python"
+        || (multi && hay_familia(facts_by_file, "python"))
+    {
+        // T-RUST-19FJ: sufijo punteado → archivos (antes solo el
+        // conjunto): un import absoluto manda sobre un homónimo solo
+        // cuando la ruta apunta a un único archivo; con dos `util` en
+        // el proyecto, `from util import f` sigue ambiguo entre ellos.
+        let mut mapa: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for rel in facts_by_file.keys() {
+            // T-RUST-19FR: en multilenguaje solo los `.py` son módulos.
+            if multi && mcview_extract::language_family_for_path(rel) != Some("python") {
+                continue;
+            }
+            let mut comps: Vec<&str> = rel.split('/').collect();
+            if let Some(last) = comps.last_mut() {
+                *last = last.strip_suffix(".py").unwrap_or(last);
+                if *last == "__init__" {
+                    comps.pop();
+                }
+            }
+            for n in 1..=comps.len() {
+                mapa.entry(comps[comps.len() - n..].join("."))
+                    .or_default()
+                    .push(rel.clone());
+            }
+        }
+        mapa
+    } else {
+        BTreeMap::new()
+    };
+    // T-RUST-19FJ: ligaduras `from … import …` de nivel de módulo por
+    // archivo, para seguir la cadena de reexportes (típicamente un
+    // `__init__.py`) hasta la declaración. Salen de los hechos de esta
+    // construcción.
+    let py_enlaces: BTreeMap<String, Vec<mcview_facts::PyImport>> = if cfg.language
+        == "python"
+        || (multi && hay_familia(facts_by_file, "python"))
+    {
+        facts_by_file
+            .iter()
+            .filter_map(|(rel, f)| {
+                // T-RUST-19FR: en multilenguaje solo los `.py` enlazan.
+                let es_py = !multi
+                    || mcview_extract::language_family_for_path(rel) == Some("python");
+                (es_py && !f.py_imports.is_empty())
+                    .then(|| (rel.clone(), f.py_imports.clone()))
+            })
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
     // T-RUST-19BD: el índice de retornos declarados, ya con símbolos.
     let ret_index = build_return_index(&g, &idx, rs_ctx.as_ref(), &ret_rows);
     let mut edge_build = EdgeStore::default();
     // T-OPT-03: un solo `TsCtx` para toda la construcción (antes se clonaba
     // vacío por archivo): sus memos de resolución valen entre archivos.
-    let go_seed = go_ctx.as_ref().map(|_| GoCtx::load(&cfg.root));
+    // Go igual: lo que recuerda depende solo del disco.
+    let mut go = go_ctx.as_ref().map(|_| GoCtx::load(&cfg.root));
     let mut root_acc = RootAccum::default();
+    // Receptores con tipo: la regla es una sola (`receptor`); cada lenguaje
+    // aporta cómo se busca un nombre.
+    let es_ts = |rel: &str| archivo_es_de(cfg, rel, "typescript");
+    let mut tipado: BTreeMap<&str, receptor::Destinos> = BTreeMap::new();
+    if let Some(go) = go_ctx.as_ref() {
+        let es_go = |rel: &str| archivo_es_de(cfg, rel, "go");
+        let nombres = receptor::NombresGo::nuevo(&g, go.modulo.clone(), &es_go);
+        tipado.extend(receptor::de_todos(&g, facts_by_file, &nombres, &es_go));
+    }
+    if let Some(ts) = ts_ctx.as_mut() {
+        let nombres = receptor::NombresTs::nuevo(&g, ts, facts_by_file, &es_ts);
+        let declarado = receptor::Declarado::juntar(&g, facts_by_file, &nombres, &es_ts);
+        for (rel, f) in facts_by_file.iter().filter(|(rel, _)| es_ts(rel)) {
+            tipado.insert(rel, declarado.destinos(&g, &nombres, rel, f));
+        }
+    }
+    if let Some(rs) = rs_ctx.as_ref() {
+        let es_rs = |rel: &str| archivo_es_de(cfg, rel, "rust");
+        let nombres = receptor::NombresRs::nuevo(&g, rs, facts_by_file, &es_rs);
+        tipado.extend(receptor::de_todos(&g, facts_by_file, &nombres, &es_rs));
+    }
+    if !modulos_py.is_empty() {
+        let es_py = |rel: &str| archivo_es_de(cfg, rel, "python");
+        let nombres =
+            receptor::NombresPy::nuevo(&g, facts_by_file, &py_enlaces, &modulos_py, &es_py);
+        tipado.extend(receptor::de_todos(&g, facts_by_file, &nombres, &es_py));
+    }
     for (rel, file_facts) in facts_by_file {
         // Vista interna de un solo archivo: se suelta al final de la vuelta,
         // así el pico no suma una copia completa de los hechos de todo el repo.
@@ -1174,10 +1731,10 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             idx: &idx,
             site: None,
             site_call: false,
-            es_rust: cfg.language == "rust",
+            es_rust: archivo_es_de(cfg, rel, "rust"),
             site_suppressed: false,
         };
-        let mut go = go_seed.clone();
+        let receptores = tipado.remove(rel.as_str()).unwrap_or_default();
         resolve(
             &g,
             &idx,
@@ -1191,10 +1748,22 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             go.as_mut(),
             &decl_index,
             &ret_index,
+            &alias_tipos,
+            &modulos_py,
+            &py_enlaces,
+            &receptores,
         );
     }
     drop(alias_by_file);
     root_acc.merge_into(&mut g);
+    // T-RUST-19EY: los usos indirectos por constante se resuelven aquí,
+    // con el índice aún vivo (dueños, locales y cadena de reexports) y
+    // antes de materializar: no emiten aristas, solo llenan
+    // `via_uses`/`const_member_lines` para la ficha.
+    if ts_ctx.is_some() {
+        let mut ts_via = ts_ctx.as_mut();
+        enlazar_constantes_19ey(&mut g, &idx, facts_by_file, &mut ts_via);
+    }
     let intern = idx.into_intern();
     materialize_edges(
         edge_build,
@@ -1211,7 +1780,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // embedding viven mientras el tipo exterior viva (arista del
     // exterior al embebido y a sus métodos, como 18E). Después de la
     // resolución, antes de sembrar: solo agrega aristas.
-    if cfg.language == "go" {
+    if go_ctx.is_some() {
         if let Some(go) = go_ctx.as_mut() {
             enlazar_embebidos_go(&mut g, go);
         }
@@ -1222,7 +1791,10 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // T-RUST-19M: superset con hechos del extractor (`impl_methods`): todo
     // método de trait externo es raíz implícita; el de trait propio vive
     // solo si el trait tiene uso vivo (arista trait → método).
-    if cfg.language == "rust" {
+    if ts_ctx.is_some() {
+        enlazar_metodos_ts(&mut g, &es_ts);
+    }
+    if rs_ctx.is_some() {
         enlazar_impl_externa(&mut g);
         if !impl_por_archivo.is_empty() {
             enlazar_impl_trait_19m(&mut g, &impl_por_archivo, cfg);
@@ -1236,8 +1808,8 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // byte-idéntico y la paridad contra `oracle_dump.py` no se mueve; la
     // regla vive donde el ticket la pide (alcance openship/TS) sin
     // reescribir el oráculo Python.
-    if cfg.language == "typescript" {
-        recortar_test(&mut g, cfg);
+    if ts_ctx.is_some() {
+        recortar_test(&mut g, cfg, multi);
     }
     seed_from_surfaces(&mut g, cfg);
     g
@@ -1248,19 +1820,28 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
 /// arista no cuenta para el alcance (ni débil ni firme, ni a nivel de
 /// archivo) ni para el peso. La dirección test→producto y test→test queda
 /// intacta.
-fn recortar_test(g: &mut Graph, cfg: &Config) {
+fn recortar_test(g: &mut Graph, cfg: &Config, multi: bool) {
+    // El área y el producto son del archivo: se preguntan una vez por uno.
+    let mut de_test: HashMap<&str, bool> = HashMap::new();
     let test: BTreeSet<String> = g
         .symbols
         .values()
-        .filter(|s| cfg.area_of(&s.file) == "test")
+        .filter(|s| *de_test.entry(&s.file).or_insert_with(|| cfg.area_of(&s.file) == "test"))
         .map(|s| s.id())
         .collect();
     if test.is_empty() {
         return;
     }
+    // T-RUST-19FR: en multilenguaje la poda TS solo toca orígenes de
+    // archivos TypeScript; el resto del grafo conserva sus aristas.
+    let origen_ts = |archivo: &str| !multi || misma_familia(archivo, "typescript");
+    let de_producto: HashMap<&str, bool> = de_test
+        .keys()
+        .map(|f| (*f, origen_ts(f) && cfg.is_product(f)))
+        .collect();
     let producto = |o: &str| match g.symbols.get(o) {
-        Some(s) => cfg.is_product(&s.file),
-        None => cfg.is_product(o),
+        Some(s) => de_producto[s.file.as_str()],
+        None => origen_ts(o) && cfg.is_product(o),
     };
     for (o, ds) in g.edges.iter_mut() {
         if producto(o) {
@@ -1287,17 +1868,31 @@ fn recortar_test(g: &mut Graph, cfg: &Config) {
         }
     }
     for (arch, ds) in g.module_refs.iter_mut() {
-        if cfg.is_product(arch) {
+        if origen_ts(arch) && cfg.is_product(arch) {
             ds.retain(|t| !test.contains(t));
         }
     }
     for (arch, ds) in g.strong_module_refs.iter_mut() {
-        if cfg.is_product(arch) {
+        if origen_ts(arch) && cfg.is_product(arch) {
             ds.retain(|t| !test.contains(t));
         }
     }
+    // T-RUST-19EY: los usos indirectos siguen la misma poda (no son
+    // aristas, pero la ficha no debe listar lo que el grafo podó).
+    g.via_uses.retain(|target, filas| {
+        if test.contains(target) {
+            filas.retain(|f| !(origen_ts(&f.file) && cfg.is_product(&f.file)));
+        }
+        !filas.is_empty()
+    });
+    g.const_member_lines.retain(|arch, ds| {
+        if origen_ts(arch) && cfg.is_product(arch) {
+            ds.retain(|t, _| !test.contains(t));
+        }
+        !ds.is_empty()
+    });
     g.weights
-        .retain(|(o, t), _| !(producto(o) && test.contains(t)));
+        .retain(|(o, t), _| !(test.contains(t) && producto(o)));
 }
 
 fn resolve(
@@ -1309,17 +1904,53 @@ fn resolve(
     cfg: &Config,
     alias_by_file: &BTreeMap<String, BTreeMap<String, String>>,
     rs_ctx: Option<&RsCtx>,
-    mut ts_ctx: Option<&mut TsCtx>,
-    mut go_ctx: Option<&mut GoCtx>,
+    ts_ctx: Option<&mut TsCtx>,
+    go_ctx: Option<&mut GoCtx>,
     decl_index: &DeclIndex,
     ret_index: &ReturnIndex,
+    alias_tipos: &TypeAliasIndex,
+    modulos_py: &BTreeMap<String, Vec<String>>,
+    py_enlaces: &BTreeMap<String, Vec<mcview_facts::PyImport>>,
+    receptores: &receptor::Destinos,
 ) {
+    // T-RUST-19FR: en multilenguaje las reglas y los contextos son los
+    // del lenguaje de este archivo; fuera de él, los del declarado. La
+    // familia se decide una vez por archivo, no por sitio.
+    let multi = es_multilenguaje(cfg);
+    let fam_archivo = if multi {
+        mcview_extract::language_family_for_path(rel)
+    } else {
+        None
+    };
+    let lang_es = |lang: &str| {
+        if multi {
+            fam_archivo == Some(lang)
+        } else {
+            cfg.language == lang
+        }
+    };
+    let rs_ctx = if lang_es("rust") { rs_ctx } else { None };
+    let mut ts_ctx = if lang_es("typescript") { ts_ctx } else { None };
+    let mut go_ctx = if lang_es("go") { go_ctx } else { None };
     let is_root_module = cfg.is_root_dir(rel);
     // {name: id} sobre by_file ya ordenado: el último gana (el de mayor span).
     let mut index: BTreeMap<&str, SymId> = BTreeMap::new();
     if let Some(lst) = idx.file_syms(rel) {
         for &sid in lst {
             index.insert(idx.name(sid), sid);
+        }
+    }
+    // T-RUST-19EQ (C): índice por (línea, nombre) para sembrar cada
+    // `#[test]` en su sitio: el índice por nombre guarda solo el último
+    // homónimo, así que con dos `#[test]` del mismo nombre en un `mod
+    // tests` (p. ej. `#[cfg(windows)]` y `#[cfg(not(windows))]`) la
+    // primera quedaba sin raíz y salía DEAD.
+    let mut por_linea: BTreeMap<(i64, String), SymId> = BTreeMap::new();
+    if let Some(lst) = idx.file_syms(rel) {
+        for &sid in lst {
+            if let Some(s) = g.symbols.get(idx.sym_key(sid)) {
+                por_linea.insert((s.line, s.name.clone()), sid);
+            }
         }
     }
 
@@ -1332,7 +1963,7 @@ fn resolve(
     // mínimo del archivo (fuera de un `mod` inline). `lib.rs` y
     // `build.rs` quedan fuera a propósito: declarados, no cambian.
     let base_archivo = rel.rsplit('/').next().unwrap_or(rel);
-    let linea_main_tope: Option<i64> = if cfg.language == "rust"
+    let linea_main_tope: Option<i64> = if lang_es("rust")
         && cfg.is_exact_root_file(rel)
         && !matches!(base_archivo, "lib.rs" | "build.rs")
     {
@@ -1374,7 +2005,7 @@ fn resolve(
         .iter()
         .find_map(|(_, _, _, _, m)| (!m.is_empty()).then(|| m.clone()))
         .unwrap_or_default();
-    let linea_main_go: Option<i64> = if cfg.language == "go"
+    let linea_main_go: Option<i64> = if lang_es("go")
         && cfg.is_exact_root_file(rel)
         && paquete_go == "main"
     {
@@ -1431,7 +2062,7 @@ fn resolve(
         // `extraction/rs.py:_resolve` (T-RUST-04Q): en proyectos Rust el
         // código bajo `#[test]`/`#[cfg(test)]` es puerta de entrada aunque
         // el archivo no esté en `dirs` — la misma razón `root_module`.
-        if reason.is_none() && cfg.language == "rust" && decs.iter().any(|d| d == "test") {
+        if reason.is_none() && lang_es("rust") && decs.iter().any(|d| d == "test") {
             reason = Some("root_module".to_string());
         }
         // T-RUST-19EG: lo que el compilador o el enlazador usan sin que
@@ -1440,7 +2071,7 @@ fn resolve(
         // enlace (`#[no_mangle]`/`#[export_name]`, también envueltos en
         // `#[unsafe(...)]`, que el extractor ya desenvolve). La razón es
         // el propio atributo, como la de un decorador raíz declarado.
-        if reason.is_none() && cfg.language == "rust" {
+        if reason.is_none() && lang_es("rust") {
             if let Some(d) = decs.iter().find(|d| {
                 matches!(
                     d.as_str(),
@@ -1456,15 +2087,25 @@ fn resolve(
         // (`[package] build = "otro.rs"`) llegan por `[surfaces]` desde
         // `--init`, que las declara calificadas (`otro.rs:main`).
         if reason.is_none()
-            && cfg.language == "rust"
+            && lang_es("rust")
             && name == "main"
             && rel.rsplit('/').next() == Some("build.rs")
         {
             reason = Some("build_script".to_string());
         }
-        if let (Some(reason), Some(&sid)) = (reason, index.get(name.as_str())) {
+        // T-RUST-19EQ (C): un `#[test]` siembra el símbolo de su propia
+        // línea, aunque otro símbolo del archivo se llame igual; el resto
+        // sigue resolviendo por nombre como hasta ahora.
+        let sid_semilla = if decs.iter().any(|d| d == "test") {
+            por_linea
+                .get(&(*line, name.clone()))
+                .or_else(|| index.get(name.as_str()))
+        } else {
+            index.get(name.as_str())
+        };
+        if let (Some(reason), Some(&sid)) = (reason, sid_semilla) {
             let es_test =
-                cfg.language == "rust" && decs.iter().any(|d| d == "test");
+                lang_es("rust") && decs.iter().any(|d| d == "test");
             let productize = (reason != "root_module" && reason != "test")
                 || (cfg.is_product_dir(rel) && !es_test);
             out.add_root(reason, sid, productize);
@@ -1482,7 +2123,7 @@ fn resolve(
     // y sus métodos salen DEAD aunque el anfitrión los use. Solo Python
     // y solo tope de archivo (un método homónimo dentro de una clase no
     // es punto de carga). Sin nombres fijos: la lista la declara el proyecto.
-    if cfg.language == "python" && !cfg.plugin_entrypoints.is_empty() {
+    if lang_es("python") && !cfg.plugin_entrypoints.is_empty() {
         let mut cargas: Vec<SymId> = Vec::new();
         if let Some(lst) = idx.file_syms(rel) {
             for &sid in lst {
@@ -1593,7 +2234,52 @@ fn resolve(
                 true, // una invocación de macro es una llamada (19BE rework)
             )
         }));
+    // T-RUST-19FS (punto 2): un `.js` módulo (ES o CommonJS, `is_module`)
+    // no une sus nombres libres pelados a otros archivos: un nombre simple
+    // sin enlace ni marca solo puede ser un global o un símbolo propio.
+    let js_modulo = mcview_extract::is_javascript_path(rel) && facts.is_module;
+    // Líneas donde un `.js` nombra el objeto global: ahí `window.nombre`
+    // sí lleva a la declaración suelta de otro script.
+    let lineas_objeto_global: BTreeSet<_> = if mcview_extract::is_javascript_path(rel) {
+        facts
+            .ref_sites
+            .iter()
+            .filter(|s| matches!(s.1.as_str(), "window" | "globalThis" | "self" | "global"))
+            .map(|s| s.0)
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
+    let mut turnos = receptor::Turnos::default();
     for (line, name, fuerza, lexico, path, es_macro_sitio, origin, es_llamada) in sitios {
+        // `x.m()` con el tipo de `x` conocido, o `Tipo::m`: su método.
+        if lang_es("rust") {
+            if let Some(ds) = receptor::en_linea(receptores, *line, name) {
+                // Dentro de una macro todo llega como nombre suelto y débil.
+                let en_macro = *lexico && *fuerza < 1.0;
+                let peso = if en_macro { 1.0 } else { *fuerza };
+                let llamada = es_llamada || en_macro;
+                for d in turnos.toca(facts, *line, name, &ds) {
+                    emitir_receptor(idx, out, rel, *line, name, peso, llamada, d);
+                }
+                // El tipo no lo tiene: solo puede ponerlo un trait que lo
+                // implemente para tipos ajenos. Una ruta escrita dice más.
+                let de_trait = |(_, ts): (_, &[SymId])| {
+                    ts.iter().any(|&t| idx.impl_traits(t).is_some())
+                };
+                let ajeno = es_llamada
+                    && !*lexico
+                    && !idx.by_name_targets(name, Some("rust")).is_some_and(de_trait);
+                if ds.is_empty() && ajeno {
+                    // La llamada existe; no lleva a nada del proyecto.
+                    let snap = out.snap_site(idx.owner(rel, *line), *line, name, false, true);
+                    out.finish_site(snap, "unresolved", None);
+                }
+                if !ds.is_empty() || ajeno {
+                    continue;
+                }
+            }
+        }
         // T-RUST-19EB: un método sobre una variable de patrón cuyo campo
         // se declara en otro archivo sintetiza la ruta del tipo del
         // campo (`Attribution::name`), igual que un receptor tipado de
@@ -1602,7 +2288,7 @@ fn resolve(
         // tipo del receptor, para que el sitio quede registrado con
         // ambas sin reconstruirlas después.
         let mut path_sintetico: Option<(String, String, String)> = None;
-        if cfg.language == "rust" && path.is_empty() {
+        if lang_es("rust") && path.is_empty() {
             if let Some(ctx) = rs_ctx {
                 if let Some(tipo) = tipo_de_campo_patron(facts, decl_index, ctx, *line, name) {
                     path_sintetico =
@@ -1638,14 +2324,102 @@ fn resolve(
         // a ambientales (regla 0), y el pase global filtra locales y
         // letras sueltas (regla 2). Todo vive en `filtrar_ts`; fuera de
         // TypeScript el `None` deja el pase intacto.
-        let solo_ts = cfg.language == "typescript";
-        let filtro = |importado: bool, lexico: bool| TsFiltro {
-            es_modulo: facts.is_module,
+        let solo_ts = lang_es("typescript");
+        let filtro = |importado: bool, lexico: bool, externo: bool| TsFiltro {
+            // Un script JavaScript tampoco ve lo que exporta un módulo sin
+            // importarlo: solo ambientales y topes de otros scripts.
+            es_modulo: facts.is_module || mcview_extract::is_javascript_path(rel),
             importado,
             lexico,
+            externo,
+            miembro_js: false,
         };
+        // T-RUST-19FG (punto 3): la clave de un objeto literal no es
+        // uso de nada: su sitio marcado se omite entero, sin arista
+        // ni fila de sitio. T-RUST-19FK (punto 4): lo mismo para el
+        // nombre de una declaración (miembro de enum, propiedad de
+        // clase/interfaz/tipo, ligadura de parámetro, `catch` o
+        // desestructuración), que nombra lo que se está creando.
+        if solo_ts && (origin == "object-key" || origin == "decl-name") {
+            continue;
+        }
+        // `x.m` con el tipo de `x` conocido: su método, o ninguno.
+        let mut miembro_ajeno = false;
+        if solo_ts && !*lexico {
+            if let Some(ds) = receptor::en_linea(receptores, *line, name) {
+                for d in &ds {
+                    emitir_receptor(idx, out, rel, *line, name, *fuerza, es_llamada, d);
+                }
+                if !ds.is_empty() {
+                    continue;
+                }
+                miembro_ajeno = true;
+            }
+        }
+        // T-RUST-19FA: un sitio marcado (`TS_SPEC_PATH_PREFIX` + spec)
+        // no resuelve por módulo: entra por la rama de `path` vacío de
+        // abajo, con `spec_marcado` para el filtro de externo.
+        // T-RUST-19FG: la marca de receptor conocido (`KNOWN_RECEIVER_
+        // PATH_PREFIX`) y, en Python, la de módulo ligado
+        // (`PY_MODULE_PATH_PREFIX` + ruta) también entran por esa rama,
+        // con la ruta vacía. La de receptor desconocido
+        // (`UNKNOWN_RECEIVER_PATH_PREFIX`) marca el acceso sobre un
+        // valor cualquiera (`valor.f`): solo con esa marca explícita
+        // se deja ambiguo el destino libre; sin marca, como hoy.
+        let (
+            path,
+            spec_marcado,
+            receptor_conocido,
+            receptor_desconocido,
+            mod_py_marcado,
+            py_importado,
+            mod_py_relativo,
+        ): (&str, Option<&str>, bool, bool, Option<&str>, Option<&str>, Option<&str>) =
+            if solo_ts {
+                match path.strip_prefix(mcview_facts::TS_SPEC_PATH_PREFIX) {
+                    Some(spec) => ("", Some(spec), true, false, None, None, None),
+                    None => match path.strip_prefix(mcview_facts::KNOWN_RECEIVER_PATH_PREFIX) {
+                        Some(_) => ("", None, true, false, None, None, None),
+                        None => match path
+                            .strip_prefix(mcview_facts::UNKNOWN_RECEIVER_PATH_PREFIX)
+                        {
+                            Some(_) => ("", None, false, true, None, None, None),
+                            None => (path, None, false, false, None, None, None),
+                        },
+                    },
+                }
+            } else if lang_es("python") {
+                // T-RUST-19FJ: la ruta relativa completa de un receptor
+                // ligado por import relativo viaja en `mod_py_relativo`
+                // (antes su contenido se descartaba) y el enlace de un
+                // nombre importado en `py_importado`.
+                match path.strip_prefix(mcview_facts::PY_IMPORT_PATH_PREFIX) {
+                    Some(c) => ("", None, true, false, None, Some(c), None),
+                    None => match path.strip_prefix(mcview_facts::PY_MODULE_PATH_PREFIX) {
+                        Some(m) => ("", None, true, false, Some(m), None, None),
+                        None => match path
+                            .strip_prefix(mcview_facts::KNOWN_RECEIVER_PATH_PREFIX)
+                        {
+                            Some(r) => ("", None, true, false, None, None, Some(r)),
+                            None => match path
+                                .strip_prefix(mcview_facts::UNKNOWN_RECEIVER_PATH_PREFIX)
+                            {
+                                Some(_) => ("", None, false, true, None, None, None),
+                                None => (path, None, false, false, None, None, None),
+                            },
+                        },
+                    },
+                }
+            } else {
+                (path, None, false, false, None, None, None)
+            };
         if solo_ts && !path.is_empty() {
             if !(path.starts_with("./") || path.starts_with("../")) {
+                // T-RUST-19FA: si el especificador no resolvió a un
+                // archivo (el alias de tsconfig/`imports` gana cuando
+                // resuelve) y es con certeza un paquete externo, el
+                // pase por nombre no debe atribuirlo a homónimos.
+                let mut externo = es_modulo_node(path);
                 if let Some(ts) = ts_ctx.as_deref_mut() {
                     if refer_ts_estatico(
                         g, idx, out, rel, name, *line, *fuerza, *lexico, path, alias, ts,
@@ -1653,6 +2427,7 @@ fn resolve(
                     ) {
                         continue;
                     }
+                    externo = ts.es_externo_cierto(rel, path);
                 }
                 refer(
                     g,
@@ -1668,11 +2443,13 @@ fn resolve(
                     rs_ctx,
                     &rs_uses,
                     rs_glob,
-                    Some(&filtro(true, *lexico)),
+                    Some(&filtro(true, *lexico, externo)),
+                    true,
                     *es_macro_sitio,
                     origin,
                     sintetica.clone(),
                     es_llamada,
+                    alias_tipos,
                 );
                 continue;
             }
@@ -1691,7 +2468,17 @@ fn resolve(
             continue;
         }
         if solo_ts {
-            if let Some((importado, spec)) = facts.imports.get(name) {
+            // T-RUST-19FK: el enlace de import (`imports`: nombre local
+            // → importado) solo gobierna lecturas simples (`lexico`).
+            // Un nombre tras un punto (`stores.auth`, `ns["f"]`) no es
+            // el importado homónimo del archivo: su receptor manda, y
+            // entra por la rama de receptor marcado de abajo.
+            let enlace_import = if *lexico {
+                facts.imports.get(name)
+            } else {
+                None
+            };
+            if let Some((importado, spec)) = enlace_import {
                 if refer_ts_importado(
                     g,
                     idx,
@@ -1708,6 +2495,18 @@ fn resolve(
                 ) {
                     continue;
                 }
+                // T-RUST-19FA: el enlace no resolvió a un archivo; si el
+                // especificador (el del enlace o el marcado del sitio)
+                // es con certeza externo, fuera homónimos de otros
+                // archivos.
+                let mut externo = match spec_marcado {
+                    Some(m) => es_modulo_node(m),
+                    None => es_modulo_node(spec),
+                };
+                if let Some(ts) = ts_ctx.as_deref_mut() {
+                    externo = ts.es_externo_cierto(rel, spec)
+                        || spec_marcado.is_some_and(|m| ts.es_externo_cierto(rel, m));
+                }
                 refer(
                     g,
                     idx,
@@ -1722,13 +2521,156 @@ fn resolve(
                     rs_ctx,
                     &rs_uses,
                     rs_glob,
-                    Some(&filtro(true, *lexico)),
+                    Some(&filtro(true, *lexico, externo)),
+                    true,
                     *es_macro_sitio,
                     origin,
                     sintetica.clone(),
                     es_llamada,
+                    alias_tipos,
                 );
                 continue;
+            }
+            // T-RUST-19FA: sitio marcado sin enlace (namespace, require,
+            // reexportación): externo cierto solo con su especificador.
+            // T-RUST-19FG (punto 4): si el especificador resuelve a un
+            // archivo propio que no define el nombre y este solo puede
+            // venir de un `export *` (o reexportación) a un paquete
+            // externo con certeza, también es externo; si algún archivo
+            // propio de la cadena lo define, gana el propio.
+            //
+            // `X.m` where `X` is `export * as X from "./x"`: `m` belongs to
+            // that module and to nothing else, so a homonym elsewhere in the
+            // project never gets the link.
+            let espacio = match (
+                spec_marcado,
+                origin.strip_prefix(mcview_facts::MEMBER_OF_ORIGIN_PREFIX),
+            ) {
+                (Some(m), Some(x)) => {
+                    resolver_spec_ts(rel, m, g, &mut ts_ctx.as_deref_mut(), Some(x)).and_then(
+                        |a| espacio_por_cadena(g, &mut ts_ctx.as_deref_mut(), &a, x),
+                    )
+                }
+                _ => None,
+            };
+            if let Some(archivo) = &espacio {
+                let destinos = sym_ids(
+                    idx,
+                    destinos_por_cadena(g, idx, &mut ts_ctx.as_deref_mut(), archivo, name),
+                );
+                if !destinos.is_empty() {
+                    emitir_ts_resuelto(out, rel, *line, *fuerza, name, &destinos, es_llamada);
+                    continue;
+                }
+            }
+            let mut externo = match spec_marcado {
+                Some(m) => {
+                    if let Some(ts) = ts_ctx.as_deref_mut() {
+                        ts.es_externo_cierto(rel, m)
+                    } else {
+                        es_modulo_node(m)
+                    }
+                }
+                None => false,
+            };
+            externo |= espacio.is_some();
+            let origin = match spec_marcado {
+                Some(_) => "",
+                None => origin,
+            };
+            if !externo {
+                if let Some(m) = spec_marcado {
+                    if let Some(archivo) =
+                        resolver_spec_ts(rel, m, g, &mut ts_ctx.as_deref_mut(), Some(name))
+                    {
+                        externo = barrel_solo_externo(g, &mut ts_ctx, &archivo, name);
+                    }
+                }
+            }
+            // T-RUST-19FS (punto 2): nombre libre pelado en un `.js` módulo
+            // (lectura simple, sin marca de especificador): no se une a
+            // ningún símbolo de otro archivo; el filtro conserva solo los
+            // propios, como un paquete externo cierto (19FA).
+            if js_modulo && *lexico && spec_marcado.is_none() {
+                externo = true;
+            }
+            // T-RUST-19FJ: un acceso por namespace a un paquete propio
+            // (`import * as ns from "@m/dom"`; `ns.f()`) resuelve contra
+            // el archivo del paquete y su cadena de reexportes, como un
+            // import nombrado; sin destino en la cadena sigue como hoy.
+            // T-RUST-19FK retorno (caso 2): lo mismo para todo
+            // especificador marcado que resuelve a un archivo propio
+            // (`import * as b from "./barril"; b.efe()` con reexporte
+            // `f as efe`): el destino sale de la cadena del archivo del
+            // especificador, nunca del pase global por nombre, así un
+            // homónimo en un tercer archivo no se lleva la arista.
+            if !externo {
+                if let Some(m) = spec_marcado {
+                    let es_propio = ts_ctx
+                        .as_deref_mut()
+                        .is_some_and(|ts| ts.es_paquete_propio(m));
+                    let archivo_resuelto =
+                        resolver_spec_ts(rel, m, g, &mut ts_ctx.as_deref_mut(), Some(name));
+                    if es_propio || archivo_resuelto.is_some() {
+                        if let Some(archivo) = archivo_resuelto {
+                            let destinos = sym_ids(
+                                idx,
+                                destinos_por_cadena(
+                                    g,
+                                    idx,
+                                    &mut ts_ctx.as_deref_mut(),
+                                    &archivo,
+                                    name,
+                                ),
+                            );
+                            if !destinos.is_empty() {
+                                emitir_ts_resuelto(
+                                    out,
+                                    rel,
+                                    *line,
+                                    *fuerza,
+                                    name,
+                                    &destinos,
+                                    es_llamada,
+                                );
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+            // T-RUST-19FK (punto 3): un receptor marcado cuyo
+            // especificador resuelve a un archivo propio que no
+            // define el nombre (ni su cadena de reexportes) no lleva
+            // a él: es un valor importado (objeto, enum, instancia),
+            // no el módulo. El sitio queda ambiguo para los destinos
+            // de nivel superior.
+            // T-RUST-19FQ: lo mismo cuando el especificador no
+            // resuelve a ningún archivo del proyecto (un módulo
+            // generado no versionado, un paquete no encontrado): el
+            // receptor es un valor importado de origen desconocido,
+            // no un módulo conocido, y no da firmeza por sí solo. La
+            // excepción es el paquete propio sin entrada encontrada
+            // (19FJ): nombra al proyecto y conserva su lectura.
+            let mut debil_si_libre = !receptor_conocido || miembro_ajeno;
+            if !externo && !debil_si_libre {
+                if let Some(m) = spec_marcado {
+                    match resolver_spec_ts(rel, m, g, &mut ts_ctx.as_deref_mut(), Some(name)) {
+                        Some(archivo) => {
+                            if !nombre_definido_en_cadena(g, &mut ts_ctx, &archivo, name) {
+                                debil_si_libre = true;
+                            }
+                        }
+                        None => {
+                            let es_propio = ts_ctx
+                                .as_deref_mut()
+                                .is_some_and(|ts| ts.es_paquete_propio(m));
+                            if !es_propio {
+                                debil_si_libre = true;
+                            }
+                        }
+                    }
+                }
             }
             refer(
                 g,
@@ -1744,11 +2686,19 @@ fn resolve(
                 rs_ctx,
                 &rs_uses,
                 rs_glob,
-                Some(&filtro(false, *lexico)),
+                Some(&TsFiltro {
+                    miembro_js: !*lexico
+                        && !receptor_conocido
+                        && mcview_extract::is_javascript_path(rel)
+                        && !lineas_objeto_global.contains(line),
+                    ..filtro(false, *lexico, externo)
+                }),
+                debil_si_libre,
                 *es_macro_sitio,
                 origin,
                 sintetica.clone(),
                 es_llamada,
+                alias_tipos,
             );
             continue;
         }
@@ -1757,15 +2707,150 @@ fn resolve(
         // resuelve solo contra el símbolo de nivel de módulo de ese nombre
         // en el mismo archivo. El pase global por nombre repartiría la
         // arista a homónimos de otros archivos, que `globals()` jamás toca.
-        if cfg.language == "python" && path == mcview_facts::PY_GLOBALS_REF_PATH {
+        if lang_es("python") && path == mcview_facts::PY_GLOBALS_REF_PATH {
             refer_globals_mismo_archivo(idx, out, rel, *line, name, *fuerza, es_llamada);
             continue;
+        }
+        // T-RUST-19FJ (Python): un nombre ligado por `from <módulo
+        // propio> import f [as g]` va firme a la `f` de ese módulo, y a
+        // ninguna otra; el pase por nombre solo se usa si el import no
+        // resuelve. La definición local que tapa al import sigue
+        // ganando (recorte por locales, como en el pase global).
+        let mut importado_de_fuera = false;
+        if lang_es("python") {
+            if let Some(contenido) = py_importado {
+                if *lexico {
+                    if let Some(src) = idx.owner(rel, *line) {
+                        if idx.locales(src).is_some_and(|bound| bound.contains(name)) {
+                            continue;
+                        }
+                    }
+                }
+                let ligaduras_sitio: Vec<(String, String)> = contenido
+                    .split(';')
+                    .filter_map(|e| {
+                        e.split_once('|')
+                            .map(|(spec, imp)| (spec.to_owned(), imp.to_owned()))
+                    })
+                    .collect();
+                let solo_estralla =
+                    !ligaduras_sitio.is_empty() && ligaduras_sitio.iter().all(|(_, i)| i == "*");
+                let (destinos, resuelto) = resolver_ligaduras_py(
+                    g, py_enlaces, modulos_py, rel, name, &ligaduras_sitio,
+                );
+                if !destinos.is_empty() {
+                    let destinos = sym_ids(idx, destinos);
+                    emitir_ts_resuelto(out, rel, *line, *fuerza, name, &destinos, es_llamada);
+                    continue;
+                }
+                // El módulo resuelve pero no declara ni reexporta el
+                // nombre: no se inventa ninguna arista. Un import
+                // estrella sin el nombre sí cae al pase por nombre (el
+                // nombre puede venir de otra vía, como hasta hoy).
+                if resuelto && !solo_estralla {
+                    continue;
+                }
+                // Ningún prefijo del módulo es del proyecto: es un paquete
+                // de fuera, y un homónimo propio no pasa de duda.
+                importado_de_fuera = !ligaduras_sitio.is_empty()
+                    && ligaduras_sitio.iter().all(|(spec, imp)| {
+                        let raiz = spec.split('.').next().unwrap_or_default();
+                        imp != "*" && !raiz.is_empty() && !modulos_py.contains_key(raiz)
+                    });
+            }
+        }
+        // `x.m` con el tipo de `x` conocido: su método. Si es un campo o el
+        // tipo es de fuera, ningún método homónimo es ese; una función
+        // homónima queda como duda.
+        let mut sin_metodo = false;
+        if lang_es("python") && !*lexico {
+            if let Some(ds) = receptor::en_linea(receptores, *line, name) {
+                for d in turnos.toca(facts, *line, name, &ds) {
+                    emitir_receptor(idx, out, rel, *line, name, 1.0, es_llamada, d);
+                }
+                let libres = |(_, ts): (_, &[SymId])| {
+                    ts.iter().all(|&t| idx.es_objetivo_tras_punto(t))
+                };
+                sin_metodo = ds.is_empty()
+                    && idx.by_name_targets(name, Some("python")).is_some_and(libres);
+                if !sin_metodo {
+                    if ds.is_empty() {
+                        let dueno = idx.owner(rel, *line);
+                        let snap = out.snap_site(dueno, *line, name, false, es_llamada);
+                        out.finish_site(snap, "unresolved", None);
+                    }
+                    continue;
+                }
+            }
+        }
+        // T-RUST-19FG (punto 1, Python): un miembro de un módulo ligado
+        // por un import absoluto cuyo ningún prefijo es un módulo del
+        // proyecto viene con certeza de un paquete externo: no es uso
+        // de ningún símbolo propio, ni firme ni ambiguo. Si algún
+        // prefijo sí es módulo propio, el receptor es conocido y el
+        // 19FJ lo resuelve contra ese módulo (abajo); el acceso
+        // compuesto sigue por el pase de abajo como acceso calificado.
+        if lang_es("python") {
+            if let Some(modulo) = mod_py_marcado {
+                let mut prefijo = String::new();
+                let mut propio = false;
+                for (i, seg) in modulo.split('.').enumerate() {
+                    if i > 0 {
+                        prefijo.push('.');
+                    }
+                    prefijo.push_str(seg);
+                    if modulos_py.contains_key(&prefijo) {
+                        propio = true;
+                        break;
+                    }
+                }
+                if !propio {
+                    continue;
+                }
+                if resolver_atributo_py(
+                    g,
+                    idx,
+                    out,
+                    py_enlaces,
+                    modulos_py,
+                    rel,
+                    name,
+                    *line,
+                    *fuerza,
+                    es_llamada,
+                    modulo,
+                ) {
+                    continue;
+                }
+            }
+            if let Some(ruta) = mod_py_relativo {
+                if resolver_atributo_py_rel(
+                    g, idx, out, py_enlaces, modulos_py, rel, name, *line, *fuerza, es_llamada,
+                    ruta,
+                ) {
+                    continue;
+                }
+            }
         }
         // T-RUST-19AM: la fila Go no usa el pase global genérico;
         // resuelve por paquete (directorio) e imports del `go.mod`.
         if let Some(go) = go_ctx.as_mut() {
+            // El tipo se conoce y no tiene ese método: el homónimo de
+            // otro tipo queda como duda, nunca firme.
+            let mut ajeno = false;
+            let receptor = path.strip_suffix(name).and_then(|p| p.strip_suffix('.'));
+            if let Some(op) = receptor {
+                if let Some(d) = receptor::elegir(receptores, *line, name, op) {
+                    if !d.metodos.is_empty() {
+                        emitir_receptor(idx, out, rel, *line, name, *fuerza, es_llamada, d);
+                        continue;
+                    }
+                    ajeno = true;
+                }
+            }
             refer_go(
                 g, idx, out, rel, facts, go, *line, name, *fuerza, *lexico, path, es_llamada,
+                ajeno,
             );
         } else {
             refer(
@@ -1783,11 +2868,43 @@ fn resolve(
                 &rs_uses,
                 rs_glob,
                 None,
+                // T-RUST-19FK: un acceso por atributo marcado que
+                // llega aquí no resolvió directo contra un módulo
+                // propio (la ruta lleva atributos intermedios, no
+                // resolvió, o el receptor es de origen desconocido):
+                // el receptor no lleva por sí solo a un destino de
+                // nivel superior de otro archivo. Los métodos
+                // conservan la firmeza por el predicado de
+                // `refer_sin_rust`. Sin marca (hechos anteriores a
+                // 19FG/19FK) el sitio se lee como hasta hoy.
+                receptor_desconocido
+                    || importado_de_fuera
+                    || sin_metodo
+                    || mod_py_marcado.is_some()
+                    || mod_py_relativo.is_some(),
                 *es_macro_sitio,
                 origin,
                 sintetica.clone(),
                 es_llamada,
+                alias_tipos,
             );
+        }
+    }
+    // Python: el extractor no deja sitio para un nombre igual a uno nativo
+    // (`open`, `filter`). En `self.open()` con el tipo conocido, es su método.
+    if lang_es("python") && !receptores.is_empty() {
+        let vistos: std::collections::HashSet<(i64, &str)> =
+            facts.ref_sites.iter().map(|s| (s.0, s.1.as_str())).collect();
+        let mut callados: Vec<(i64, &str)> = receptores
+            .keys()
+            .map(|(line, name)| (*line, name.as_str()))
+            .filter(|k| !vistos.contains(k))
+            .collect();
+        callados.sort_unstable();
+        for (line, name) in callados {
+            for d in receptor::en_linea(receptores, line, name).unwrap_or_default() {
+                emitir_receptor(idx, out, rel, line, name, 1.0, true, d);
+            }
         }
     }
     // T-RUST-19C retorno 2: el archivo de convención (`loading`, `page`,
@@ -1800,12 +2917,13 @@ fn resolve(
     // de producto con razón `convention` (la convención es raíz y es
     // producto). Sin destinos no hay nada (fail-closed, como el import
     // conocido).
-    if cfg.language == "typescript" && es_archivo_convenio(rel) {
+    if lang_es("typescript") && es_archivo_convenio(rel) {
         for (exp, orig, spec) in &facts.reexports {
             if exp != "default" {
                 continue;
             }
-            let archivo = resolver_spec_ts(rel, spec, g, &mut ts_ctx.as_deref_mut());
+            let archivo =
+                resolver_spec_ts(rel, spec, g, &mut ts_ctx.as_deref_mut(), Some(orig.as_str()));
             let Some(archivo) = archivo else {
                 continue;
             };
@@ -1833,12 +2951,13 @@ fn resolve(
     // es producto no revive a nadie. Fuera quedan `export *` (ambiente
     // entero, no un uso nombrado) y `export * as ns` (el espacio, no sus
     // miembros): el alcance mínimo que cierra el ticket.
-    if cfg.language == "typescript" && cfg.is_product_dir(rel) {
+    if lang_es("typescript") && cfg.is_product_dir(rel) {
         for (_exp, orig, spec) in &facts.reexports {
             if orig == "*" {
                 continue;
             }
-            let Some(archivo) = resolver_spec_ts(rel, spec, g, &mut ts_ctx.as_deref_mut())
+            let Some(archivo) =
+                resolver_spec_ts(rel, spec, g, &mut ts_ctx.as_deref_mut(), Some(orig.as_str()))
             else {
                 continue;
             };
@@ -1880,6 +2999,28 @@ fn enlazar_sintetica(g: &mut Graph, src: &str, linea: i64, dst: &str) {
     g.synthetic_call_order.entry(o).or_default().push((linea, d));
 }
 
+/// Un método de clase vive mientras viva su clase: lo puede llamar un
+/// framework, o alguien cuyo receptor no se pudo leer.
+fn enlazar_metodos_ts(g: &mut Graph, es_ts: &dyn Fn(&str) -> bool) {
+    let mut enlaces: Vec<(String, i64, String)> = Vec::new();
+    for (sid, dueno) in &g.dueno {
+        let Some(m) = g.symbols.get(sid).filter(|m| es_ts(&m.file)) else {
+            continue;
+        };
+        let clase = g.by_file.get(&m.file).into_iter().flatten().find(|c| {
+            g.symbols
+                .get(*c)
+                .is_some_and(|c| c.kind == "class" && c.name == *dueno && c.line <= m.line && m.end <= c.end)
+        });
+        if let Some(clase) = clase {
+            enlaces.push((clase.clone(), m.line, sid.clone()));
+        }
+    }
+    for (src, linea, dst) in enlaces {
+        enlazar_sintetica(g, &src, linea, &dst);
+    }
+}
+
 /// Arista tipo → método de `impl <TraitExterno> for T` (T-RUST-18E): el
 /// método vive mientras su tipo viva. Sin campo de contrato que diga de qué
 /// trait es cada método (agregarlo es STOP: lo arbitra el PO), el dueño se
@@ -1888,7 +3029,11 @@ fn enlazar_sintetica(g: &mut Graph, src: &str, linea: i64, dst: &str) {
 /// sigue como estaba.
 fn enlazar_impl_externa(g: &mut Graph) {
     let mut enlaces: Vec<(String, i64, String)> = Vec::new();
-    for lst in g.by_file.values() {
+    for (rel, lst) in g.by_file.iter() {
+        // T-RUST-19FR: solo archivos Rust (familia desconocida pasa).
+        if mcview_extract::language_family_for_path(rel).is_some_and(|f| f != "rust") {
+            continue;
+        }
         let mut tipos: Vec<&Symbol> = lst
             .iter()
             .filter_map(|sid| g.symbols.get(sid))
@@ -1927,7 +3072,11 @@ fn trait_defs_vinculados(
     };
     let tipos: Vec<String> = defs
         .iter()
-        .filter(|did| g.symbols.get(*did).is_some_and(|s| s.kind == "type"))
+        .filter(|did| {
+            g.symbols
+                .get(*did)
+                .is_some_and(|s| s.kind == "type" && misma_familia(&s.file, "rust"))
+        })
         .cloned()
         .collect();
     if tipos.len() <= 1 {
@@ -2144,6 +3293,7 @@ fn ruta_de_tipo_concreto(
     g: &Graph,
     path: &str,
     alias: Option<&BTreeMap<String, String>>,
+    alias_tipos: &TypeAliasIndex,
 ) -> bool {
     let mut segs = path.rsplit("::");
     if segs.next().is_none() {
@@ -2155,11 +3305,49 @@ fn ruta_de_tipo_concreto(
     if escrito.is_empty() {
         return false;
     }
-    let x = alias
-        .and_then(|a| a.get(escrito))
-        .cloned()
-        .unwrap_or_else(|| escrito.to_owned());
-    g.dueno.values().any(|d| d == &x)
+    // T-RUST-19EP retorno: `Saco` es concreto si su alias de tipo llega
+    // a un tipo que sí es dueño de algún método conocido (`Bolsa`).
+    let nombres = duenos_de_ruta(alias_tipos, escrito, alias, modulo_de_ruta(path).as_deref());
+    g.dueno.values().any(|d| nombres.contains(d))
+}
+
+/// Función de nivel superior sin dueño de `impl` ni `trait`: `f()` la llama,
+/// `x.f()` no.
+fn es_funcion_libre(g: &Graph, idx: &ResolveIndex, id: SymId) -> bool {
+    idx.top_level(id)
+        && idx.dueno(id).is_none()
+        && idx.impl_traits(id).is_none()
+        && g.symbols.get(idx.sym_key(id)).is_some_and(|s| s.kind == "function")
+}
+
+/// T-RUST-19EP: ¿el segmento dueño de una ruta `X::m` nombra un tipo del
+/// proyecto (símbolo `type` del grafo, tras el alias del archivo)?
+/// `Self` lo es por definición (el `impl` envolvente es del proyecto).
+fn tipo_de_ruta_es_del_proyecto(
+    idx: &ResolveIndex,
+    path: &str,
+    alias: Option<&BTreeMap<String, String>>,
+    alias_tipos: &TypeAliasIndex,
+) -> bool {
+    let mut segs = path.rsplit("::");
+    segs.next();
+    let Some(escrito) = segs.next() else {
+        return false;
+    };
+    if escrito.is_empty() {
+        return false;
+    }
+    if escrito == "Self" {
+        return true;
+    }
+    // T-RUST-19EP retorno: el alias de tipo cuenta como su destino
+    // (`Saco` lo es si `Bolsa` es tipo del proyecto; `Texto` no, si
+    // `String` no consta como tipo propio).
+    let nombres = duenos_de_ruta(alias_tipos, escrito, alias, modulo_de_ruta(path).as_deref());
+    nombres.iter().any(|x| {
+        idx.by_name_targets(x, Some("rust"))
+            .is_some_and(|(_, ids)| ids.iter().any(|&id| idx.es_tipo(id)))
+    })
 }
 
 /// T-RUST-19DK: ¿la ruta `T::m` la sintetizó el extractor desde `self`? El
@@ -2254,7 +3442,7 @@ fn resolver_tipo(
     name: &str,
     path: &str,
 ) -> Option<SymId> {
-    let (_, ids) = idx.by_name_targets(name)?;
+    let (_, ids) = idx.by_name_targets(name, Some("rust"))?;
     let cands: Vec<SymId> = ids
         .iter()
         .copied()
@@ -2369,7 +3557,7 @@ fn retorno_libre(
     module: &str,
     unwrapped: bool,
 ) -> Option<SymId> {
-    let (_, ids) = idx.by_name_targets(name)?;
+    let (_, ids) = idx.by_name_targets(name, Some("rust"))?;
     let mut cands: Vec<SymId> = ids
         .iter()
         .copied()
@@ -2530,11 +3718,11 @@ fn tipo_de_receptor_diferido(
 /// se guarda por nombre, así que con dos tipos homónimos el método solo
 /// cuenta si vive en el módulo del tipo resuelto.
 fn tipo_tiene_metodo(g: &Graph, idx: &ResolveIndex, type_id: SymId, method: &str) -> bool {
-    let Some((_, ids)) = idx.by_name_targets(method) else {
+    let Some((_, ids)) = idx.by_name_targets(method, Some("rust")) else {
         return false;
     };
     let tname = idx.name(type_id);
-    let homonimos = idx.by_name_targets(tname).map_or(0, |(_, ts)| {
+    let homonimos = idx.by_name_targets(tname, Some("rust")).map_or(0, |(_, ts)| {
         ts.iter()
             .filter(|&&t| g.symbols[idx.sym_key(t)].kind == "type")
             .count()
@@ -2564,7 +3752,9 @@ fn sym_ids(idx: &ResolveIndex, ids: Vec<String>) -> Vec<SymId> {
 ///   `impl X for _` (entonces `X` es el trait y sí despacha a sus impls).
 /// - Dueño desconocido (método de macro, `impl` invisible): se mantiene.
 /// - `Self::m` se lee como `Dueño::m`; un alias del archivo
-///   (`use …::Pila as Stack`) se lee como el nombre real.
+///   (`use …::Pila as Stack`) se lee como el nombre real, y un alias de
+///   tipo del crate (`type Saco = Bolsa;`, T-RUST-19EP retorno) se lee
+///   como el tipo de su lado derecho.
 /// - Sin candidatos no hay arista (tipo externo: `Vec`, `String`, …).
 /// - Firme solo si queda uno, su dueño es `X` y `X` es un tipo único del
 ///   repo; en otro caso, débil.
@@ -2574,6 +3764,7 @@ fn angostar_despacho_calificado(
     source: Option<SymId>,
     path: &str,
     alias: Option<&BTreeMap<String, String>>,
+    alias_tipos: &TypeAliasIndex,
     targets: &[SymId],
 ) -> Option<(Vec<SymId>, bool)> {
     let mut segs = path.rsplit("::");
@@ -2582,17 +3773,18 @@ fn angostar_despacho_calificado(
     if escrito.is_empty() {
         return None;
     }
-    let x: String = if escrito == "Self" {
-        g.dueno.get(idx.sym_key(source?))?.clone()
+    let modulo_x = modulo_de_ruta(path);
+    // T-RUST-19EP retorno: los nombres que lo escrito puede nombrar —
+    // el alias de importación del archivo y la cadena de alias de tipo
+    // del crate (`Saco -> Bolsa`); sin alias, solo lo escrito.
+    let nombres: BTreeSet<String> = if escrito == "Self" {
+        BTreeSet::from([g.dueno.get(idx.sym_key(source?))?.clone()])
     } else {
-        alias
-            .and_then(|a| a.get(escrito))
-            .cloned()
-            .unwrap_or_else(|| escrito.to_owned())
+        duenos_de_ruta(alias_tipos, escrito, alias, modulo_x.as_deref())
     };
-    // Nombre internado una vez: el filtro de abajo compara u32 por target en
+    // Nombres internados una vez: el filtro de abajo compara u32 por target en
     // vez de recorrer mapas BTreeMap<String, …> con memcmp de ids largos.
-    let x_id = idx.name_id(&x);
+    let x_ids: BTreeSet<SymId> = nombres.iter().filter_map(|n| idx.name_id(n)).collect();
     // Sin ninguna información de dueño ni trait no hay evidencia para
     // angostar: la regla 04Q4 (destino único ⇒ firme) queda intacta.
     if !targets
@@ -2607,11 +3799,11 @@ fn angostar_despacho_calificado(
         .filter(|&t| {
             let por_dueno = match idx.dueno(t) {
                 None => true,
-                Some(d) => Some(d) == x_id,
+                Some(d) => x_ids.contains(&d),
             };
             let por_trait = idx
                 .impl_traits(t)
-                .is_some_and(|ts| x_id.is_some_and(|xi| ts.contains(&xi)));
+                .is_some_and(|ts| ts.iter().any(|ti| x_ids.contains(ti)));
             por_dueno || por_trait
         })
         .collect();
@@ -2619,10 +3811,6 @@ fn angostar_despacho_calificado(
     // brought `X` from) names which `X`: a homonym type in another module
     // (`struct Index` in the caller's crate) is not that `X`, and neither
     // are its methods. Without a module in the path, as before.
-    let modulo_x: Option<String> = {
-        let segs: Vec<&str> = path.split("::").collect();
-        (segs.len() >= 3).then(|| segs[..segs.len() - 2].join("::"))
-    };
     let en_modulo = |id: SymId| -> bool {
         match &modulo_x {
             Some(m) => idx.symmod(id) == Some(m.as_str()),
@@ -2635,23 +3823,29 @@ fn angostar_despacho_calificado(
             quedan = del_modulo;
         }
     }
-    let tipos_x = idx
-        .by_name_targets(&x)
-        .map(|(_, ids)| {
-            ids.iter()
-                .filter(|&&id| {
-                    g.symbols
-                        .get(idx.sym_key(id))
-                        .is_some_and(|s| s.kind == "type")
+    // Solo cuentan los tipos terminales de la cadena: el propio alias
+    // (`Saco`, también símbolo `type`) no es un segundo tipo homónimo.
+    let tipos_x: usize = nombres
+        .iter()
+        .filter(|n| !alias_tipos.por_nombre.contains_key(*n))
+        .map(|x| {
+            idx.by_name_targets(x, Some("rust"))
+                .map(|(_, ids)| {
+                    ids.iter()
+                        .filter(|&&id| {
+                            g.symbols
+                                .get(idx.sym_key(id))
+                                .is_some_and(|s| s.kind == "type")
+                        })
+                        .filter(|&&id| en_modulo(id))
+                        .count()
                 })
-                .filter(|&&id| en_modulo(id))
-                .count()
+                .unwrap_or(0)
         })
-        .unwrap_or(0);
+        .sum();
     let firme = quedan.len() == 1
         && tipos_x == 1
-        && x_id.is_some()
-        && idx.dueno(quedan[0]) == x_id;
+        && idx.dueno(quedan[0]).is_some_and(|d| x_ids.contains(&d));
     Some((quedan, !firme))
 }
 
@@ -2667,6 +3861,7 @@ fn variante_sin_asociado(
     path: &str,
     name: &str,
     alias: Option<&BTreeMap<String, String>>,
+    alias_tipos: &TypeAliasIndex,
     candidatos: &[SymId],
 ) -> bool {
     if !name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
@@ -2683,18 +3878,17 @@ fn variante_sin_asociado(
     if escrito.is_empty() || escrito == "Self" {
         return false;
     }
-    let x: String = alias
-        .and_then(|a| a.get(escrito))
-        .cloned()
-        .unwrap_or_else(|| escrito.to_owned());
-    let Some(x_id) = idx.name_id(&x) else {
+    let nombres =
+        duenos_de_ruta(alias_tipos, escrito, alias, modulo_de_ruta(path).as_deref());
+    let x_ids: BTreeSet<SymId> = nombres.iter().filter_map(|n| idx.name_id(n)).collect();
+    if x_ids.is_empty() {
         return true;
-    };
+    }
     !candidatos.iter().any(|&t| {
-        idx.dueno(t) == Some(x_id)
+        idx.dueno(t).is_some_and(|d| x_ids.contains(&d))
             || idx
                 .impl_traits(t)
-                .is_some_and(|ts| ts.contains(&x_id))
+                .is_some_and(|ts| ts.iter().any(|ti| x_ids.contains(ti)))
     })
 }
 
@@ -2742,6 +3936,7 @@ fn refer_rust(
     origin: &str,
     sintetica: Option<(String, String)>,
     es_llamada: bool,
+    alias_tipos: &TypeAliasIndex,
 ) {
     let snap = out.snap_site(idx.owner(rel, line), line, name, lexico, es_llamada);
     refer_rust_inner(
@@ -2761,6 +3956,7 @@ fn refer_rust(
         es_macro,
         origin,
         sintetica.as_ref(),
+        alias_tipos,
     );
     let (res, recv) = if !origin.is_empty() {
         (origin.to_owned(), receptor_de_path(path, name))
@@ -2790,13 +3986,14 @@ fn refer_rust_inner(
     es_macro: bool,
     origin: &str,
     sintetica: Option<&(String, String)>,
+    alias_tipos: &TypeAliasIndex,
 ) {
-    let mut targets = idx.by_name_targets(name);
+    let mut targets = idx.by_name_targets(name, Some("rust"));
     let mut key: &str = name;
     if targets.is_none() {
         if let Some(real) = alias.and_then(|a| a.get(name)) {
             key = real;
-            targets = idx.by_name_targets(real);
+            targets = idx.by_name_targets(real, Some("rust"));
         }
     }
     let targets = match targets {
@@ -2827,6 +4024,19 @@ fn refer_rust_inner(
         // legible): sin fuente legible no hay dato y no se recorta nada.
         pool.retain(|&t| idx.es_macro(t) || !idx.macro_conocido(t));
     }
+    // A path written with the root package's library name is looked up in
+    // that library, never in the binary or test that wrote it.
+    let en_biblioteca = ctx.ruta_en_biblioteca_raiz(path);
+    if en_biblioteca.is_some() {
+        let en_src = |t: SymId| PaqueteRaiz::es_de_biblioteca(idx.file(t));
+        if pool.iter().any(|&t| en_src(t)) {
+            pool.retain(|&t| en_src(t));
+        } else {
+            // Not in the library: it can only re-export another package's.
+            pool.retain(|&t| !PaqueteRaiz::contiene(idx.file(t)));
+        }
+    }
+    let path = en_biblioteca.unwrap_or(path);
     if let Some(origen) = ctx.crate_origen(path) {
         pool.retain(|&t| match ctx.crate_dir(idx.file(t)) {
             None => true,
@@ -2858,7 +4068,13 @@ fn refer_rust_inner(
         qname = last;
         for &t in targets {
             let mod_of = idx.symmod(t).unwrap_or("");
-            if mod_of == qmods && idx.name(t) == qname {
+            // T-RUST-19EU: vale el módulo de archivo del extractor y el
+            // módulo real tras seguir la cadena de `mod`/`#[path]`: una
+            // ruta `crate::a::f` acierta contra un módulo `a` cargado por
+            // `#[path]` aunque su archivo viva en otra carpeta.
+            if (mod_of == qmods || ctx.modulo_real_cuadra(idx, t, qmods))
+                && idx.name(t) == qname
+            {
                 qhits.push(t);
             }
         }
@@ -2876,6 +4092,25 @@ fn refer_rust_inner(
                                 qhits.push(t);
                             }
                         }
+                    }
+                }
+            }
+        }
+        // T-RUST-19EU: sin acierto, una ruta relativa resuelta contra el
+        // módulo de archivo del llamante (`super::`/`self::`/hijo) puede
+        // nombrar el módulo real de un destino bajo un `#[path]`: se
+        // reescribe el prefijo del llamante y se acepta el acierto contra
+        // el módulo real del candidato.
+        if qhits.is_empty() {
+            let candidatos = ctx.modulos_candidato_relativo(idx, rel, line, qmods);
+            if !candidatos.is_empty() {
+                for &t in targets {
+                    if idx.name(t) == qname
+                        && ctx
+                            .modulo_real_de_simbolo(idx, t)
+                            .is_some_and(|m| candidatos.contains(&m))
+                    {
+                        qhits.push(t);
                     }
                 }
             }
@@ -2912,8 +4147,37 @@ fn refer_rust_inner(
     // Una ruta por módulo absoluta (`super::`/`self::`/`crate::`, ya
     // resuelta) no la sombrea ningún local; el despacho por trait/tipo
     // tampoco (04Q4). El nombre pelado o vía `use` sí paga el chequeo.
-    let module_absolute = !qhits.is_empty() && qname == name && path.contains("::");
-    if !module_absolute && !despacho_calificado(path, name) {
+    let module_absolute = !qhits.is_empty()
+        && qname == name
+        && (path.contains("::") || en_biblioteca.is_some());
+    // T-RUST-19EU (2): el recorte por locales solo descarta nombres
+    // sueltos. Una ruta escrita de dos o más segmentos (`crate::a::f`,
+    // `a::f`, `Tipo::f`) nombra un símbolo, no la variable, aunque no se
+    // haya podido resolver a un acierto por ruta: sin acierto ya no lo
+    // tapaba el local homónimo del llamante. La única ruta calificada que
+    // sigue pagando el recorte es la que el extractor sintetiza para un
+    // nombre pelado del mismo archivo (`<módulo del llamante>::<nombre>`
+    // sin acierto): el extractor además deja pelados los pelados que la
+    // función liga, así que ni esa ni la vía `use` resucitan por acá.
+    let modulo_llamante = source.and_then(|s| idx.symmod(s)).unwrap_or("");
+    // La ruta que el extractor sintetiza para un pelado del mismo archivo
+    // es `<módulo del llamante>::<nombre>`; sin módulo conocido en los
+    // hechos, el último segmento de esa ruta es el nombre del archivo
+    // llamante (el candado de `trait_dispatch` arma los hechos a mano así).
+    let pelada_sintetizada = path.contains("::")
+        && ((!modulo_llamante.is_empty() && path == format!("{modulo_llamante}::{name}"))
+            || (modulo_llamante.is_empty()
+                && path.rsplit_once("::").is_some_and(|(m, _)| {
+                    let archivo = rel.rsplit('/').next().unwrap_or(rel);
+                    let tallo = archivo.strip_suffix(".rs").unwrap_or(archivo);
+                    !tallo.is_empty() && m == tallo
+                })));
+    let ruta_escrita_calificada =
+        path.contains("::") && qname == name && !pelada_sintetizada;
+    if !module_absolute
+        && !ruta_escrita_calificada
+        && !despacho_calificado(path, name)
+    {
         if lexico {
             if let Some(src) = source {
                 if idx.locales(src).is_some_and(|bound| bound.contains(name)) {
@@ -2978,7 +4242,9 @@ fn refer_rust_inner(
             // escrita. El sitio sigue sin ser léxico (04Q4): no paga el
             // recorte por locales.
             let angostado = if lexico {
-                angostar_despacho_calificado(g, idx, source, path, alias, targets)
+                angostar_despacho_calificado(
+                    g, idx, source, path, alias, alias_tipos, targets,
+                )
             } else {
                 None
             };
@@ -2987,13 +4253,15 @@ fn refer_rust_inner(
                     if quedan.is_empty() {
                         return;
                     }
-                    if variante_sin_asociado(idx, path, name, alias, &quedan) {
+                    if variante_sin_asociado(
+                        idx, path, name, alias, alias_tipos, &quedan,
+                    ) {
                         return;
                     }
                     resolution = "qualified-path".to_owned();
                     (quedan, debil, Vec::new())
                 }
-                None if !lexico && ruta_de_tipo_concreto(g, path, alias) => {
+                None if !lexico && ruta_de_tipo_concreto(g, path, alias, alias_tipos) => {
                     // 19CO: el tipo sale del receptor declarado, no de una ruta
                     // escrita. Un solo candidato es firme aunque el nombre del
                     // tipo se repita (solo ese dueño tiene `m`). Si no, manda el
@@ -3002,7 +4270,9 @@ fn refer_rust_inner(
                     // chico) baja el débil; vacío = ningún `m` es del tipo.
                     // 19DK: si la ruta viene de `self` y ningún `impl` de su
                     // tipo define `m`, se conserva el reparto de siempre.
-                    match angostar_despacho_calificado(g, idx, source, path, alias, targets) {
+                    match angostar_despacho_calificado(
+                        g, idx, source, path, alias, alias_tipos, targets,
+                    ) {
                         // 19DK: `self.m()` dentro de `impl T`. Si `T` es único
                         // (`!debil`) el impl de `m` puede estar en otro archivo
                         // y sigue firme. Si hay homónimos, solo el candidato
@@ -3063,7 +4333,9 @@ fn refer_rust_inner(
                     }
                 }
                 None => {
-                    if lexico && variante_sin_asociado(idx, path, name, alias, targets) {
+                    if lexico
+                        && variante_sin_asociado(idx, path, name, alias, alias_tipos, targets)
+                    {
                         return;
                     }
                     resolution = if !origin.is_empty() {
@@ -3075,7 +4347,50 @@ fn refer_rust_inner(
                     } else {
                         "by-name-only".to_owned()
                     };
-                    (targets.to_vec(), targets.len() > 1, Vec::new())
+                    // T-RUST-19EP: una llamada por receptor cuya ruta la
+                    // sintetizó el extractor desde el tipo del receptor
+                    // (`String::as_bytes`, `HashSet::contains`) nunca pasa
+                    // por `reparto_base` —ni su filtro de crate ni su
+                    // descarte de método nativo sin evidencia— y el
+                    // reparto pelado de abajo la dejaba firme al único
+                    // homónimo propio cuando el tipo del receptor no es
+                    // dueño de ningún método conocido (`ruta_de_tipo_concreto`
+                    // falso). El angostado por dueño sí sabe juzgarla:
+                    // si ningún candidato es del tipo `X` ni implementa
+                    // el trait `X`, el receptor no llama a ningún método
+                    // propio y el sitio no lleva arista; si quedan los
+                    // del tipo/trait, el reparto se angosta a ellos.
+                    // Sin dueño ni trait en ningún candidato no hay
+                    // evidencia para angostar (despacho por trait propio
+                    // sin `impl` visible, 19AV): queda el reparto, pero
+                    // un nombre nativo sobre un tipo que no es del
+                    // proyecto nunca es firme. El dueño escrito puede ser
+                    // un alias de tipo del crate (`Saco` por `Bolsa`): el
+                    // angostado sigue la cadena de alias (retorno 19EP).
+                    if !lexico {
+                        match angostar_despacho_calificado(
+                            g, idx, source, path, alias, alias_tipos, targets,
+                        ) {
+                            Some((quedan, _)) if quedan.is_empty() => return,
+                            Some((quedan, _)) => {
+                                resolution = res_por_tipo(origin);
+                                let debil = !(quedan.len() == 1 && targets.len() == 1);
+                                (quedan, debil, Vec::new())
+                            }
+                            None => {
+                                let nativo_sin_tipo_propio = (is_builtin_method(name)
+                                    || es_metodo_std_rust(name))
+                                    && !tipo_de_ruta_es_del_proyecto(idx, path, alias, alias_tipos);
+                                (
+                                    targets.to_vec(),
+                                    targets.len() > 1 || nativo_sin_tipo_propio,
+                                    Vec::new(),
+                                )
+                            }
+                        }
+                    } else {
+                        (targets.to_vec(), targets.len() > 1, Vec::new())
+                    }
                 }
             }
         } else {
@@ -3089,7 +4404,19 @@ fn refer_rust_inner(
                 None => return,
             }
         };
-    let unambiguous = chosen.len() == 1 && !weak_only;
+    // Una llamada por receptor (`x.m()`, la única con `lexico=false`) nunca
+    // invoca a una función libre: que `m` sea el único homónimo del proyecto
+    // no la prueba, el método es de un tipo que no se ve (`conn.execute()`
+    // sobre un tipo de otro crate). Queda la evidencia débil, porque un
+    // método generado por macro tampoco trae dueño. La función de un `trait`
+    // tampoco lo trae, pero está dentro de él y conserva su arista firme.
+    let libre_por_receptor =
+        !lexico && !es_macro && matches!(chosen[..], [c] if es_funcion_libre(g, idx, c));
+    if libre_por_receptor {
+        resolution = "by-name-only".to_owned();
+    }
+    let weak_only = weak_only || libre_por_receptor;
+    let unambiguous = idx.one_destination(&chosen) && !weak_only;
     let cuota = fuerza / chosen.len() as f64;
     let cuota_extra = fuerza / (chosen.len() + extra.len().max(1)) as f64;
     let metodo_nativo = !lexico && is_builtin_method(name);
@@ -3143,56 +4470,74 @@ fn refer_rust_inner(
                     Some((m, l)) => (m, l),
                     None => ("", ruta.as_str()),
                 };
-                let Some((_, candidatos)) = idx.by_name_targets(rname) else {
-                    continue;
-                };
-                let exactos: Vec<SymId> = candidatos
-                    .iter()
-                    .copied()
-                    .filter(|&t| {
-                        let modu = idx.symmod(t).unwrap_or("");
-                        let base = match &macro_crate {
-                            Some(c) if modu == c.as_str() => "",
-                            Some(c) => modu
-                                .strip_prefix(c.as_str())
-                                .and_then(|r| r.strip_prefix("::"))
-                                .unwrap_or(modu),
-                            None => modu,
-                        };
-                        base == rmods
-                    })
-                    .collect();
-                if !exactos.is_empty() {
-                    let cuota2 = fuerza / exactos.len() as f64;
-                    let uni2 = exactos.len() == 1;
-                    out.begin_site(name, "qualified-path", None);
-                    out.emit_symbol_edges(
-                        source, rel, line, &exactos, &[], cuota2, cuota2, uni2, false,
-                    );
-                    continue;
+                // T-RUST-19EQ (B): además del método (último segmento), si
+                // el penúltimo nombra un tipo o trait en mayúscula
+                // (`$crate::error::Limpia::limpia(…)` dentro de una
+                // repetición `$(…)`) su calificador también es uso de esa
+                // ruta en este sitio — el mismo criterio `qualifier_of` del
+                // extractor para el caso mismo-archivo —; sin esto el
+                // método vivía y el trait salía DEAD_CANDIDATE. Un
+                // penúltimo en minúscula es un módulo: no suma nada.
+                let mut buscados: Vec<(&str, &str)> = vec![(rmods, rname)];
+                if let Some((qmods, qname)) = rmods.rsplit_once("::") {
+                    if qname.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+                        buscados.push((qmods, qname));
+                    }
                 }
-                let mismos: Vec<SymId> = candidatos
-                    .iter()
-                    .copied()
-                    .filter(|&t| {
-                        // Sin crate conocido en ambos lados es el mismo
-                        // crate (proyecto de un solo crate): vale débil.
-                        let tc = ctx
-                            .crate_dir(idx.file(t))
-                            .map(|d| d.replace('-', "_"));
-                        match (&macro_crate, &tc) {
-                            (Some(mc), Some(tc)) => mc == tc,
-                            (None, None) => true,
-                            _ => false,
-                        }
-                    })
-                    .collect();
-                if !mismos.is_empty() {
-                    let cuota2 = fuerza / mismos.len() as f64;
-                    out.begin_site(name, "by-name-only", None);
-                    out.emit_symbol_edges(
-                        source, rel, line, &mismos, &[], cuota2, cuota2, false, false,
-                    );
+                for (mods_buscados, nombre_buscado) in buscados {
+                    let Some((_, candidatos)) =
+                        idx.by_name_targets(nombre_buscado, Some("rust"))
+                    else {
+                        continue;
+                    };
+                    let exactos: Vec<SymId> = candidatos
+                        .iter()
+                        .copied()
+                        .filter(|&t| {
+                            let modu = idx.symmod(t).unwrap_or("");
+                            let base = match &macro_crate {
+                                Some(c) if modu == c.as_str() => "",
+                                Some(c) => modu
+                                    .strip_prefix(c.as_str())
+                                    .and_then(|r| r.strip_prefix("::"))
+                                    .unwrap_or(modu),
+                                None => modu,
+                            };
+                            base == mods_buscados
+                        })
+                        .collect();
+                    if !exactos.is_empty() {
+                        let cuota2 = fuerza / exactos.len() as f64;
+                        let uni2 = exactos.len() == 1;
+                        out.begin_site(name, "qualified-path", None);
+                        out.emit_symbol_edges(
+                            source, rel, line, &exactos, &[], cuota2, cuota2, uni2, false,
+                        );
+                        continue;
+                    }
+                    let mismos: Vec<SymId> = candidatos
+                        .iter()
+                        .copied()
+                        .filter(|&t| {
+                            // Sin crate conocido en ambos lados es el mismo
+                            // crate (proyecto de un solo crate): vale débil.
+                            let tc = ctx
+                                .crate_dir(idx.file(t))
+                                .map(|d| d.replace('-', "_"));
+                            match (&macro_crate, &tc) {
+                                (Some(mc), Some(tc)) => mc == tc,
+                                (None, None) => true,
+                                _ => false,
+                            }
+                        })
+                        .collect();
+                    if !mismos.is_empty() {
+                        let cuota2 = fuerza / mismos.len() as f64;
+                        out.begin_site(name, "by-name-only", None);
+                        out.emit_symbol_edges(
+                            source, rel, line, &mismos, &[], cuota2, cuota2, false, false,
+                        );
+                    }
                 }
             }
             // T-RUST-19EG: las llamadas peladas del cuerpo invocado
@@ -3205,7 +4550,7 @@ fn refer_rust_inner(
             for llamada in idx.macro_bare_calls(m).to_vec() {
                 refer_rust(
                     g, idx, out, rel, line, &llamada, fuerza, true, "", alias, ctx, uses,
-                    has_glob, false, "", None, true,
+                    has_glob, false, "", None, true, alias_tipos,
                 );
             }
         }
@@ -3282,7 +4627,7 @@ fn reparto_base(
             Vec::new()
         };
         Some((same, false, extra))
-    } else if qhits.len() == 1 {
+    } else if idx.one_destination(qhits) {
         Some((qhits.to_vec(), false, Vec::new()))
     } else if uses.contains(key) || has_glob {
         // T-RUST-19CF: a `use` or glob proves a name is in scope,
@@ -3297,14 +4642,16 @@ fn reparto_base(
 
 /// Extensiones que el sondeo de `import()` prueba, en orden: las de la fila
 /// TypeScript (`TYPESCRIPT_EXTENSIONS` en `mcview-extract`), más el `index.*`
-/// de directorio.
-const TS_SONDEO_EXTS: &[&str] = &[".ts", ".tsx", ".mts", ".cts"];
+/// de directorio. T-RUST-19FS (punto 1): las de JavaScript van después de
+/// las de TypeScript, así un `./x` sin extensión prefiere `x.ts` a `x.js`.
+const TS_SONDEO_EXTS: &[&str] = &[".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
 
 /// Sufijos compilados → extensiones fuente (T-RUST-19N): la convención ESM
 /// de TS importa al vecino con su extensión de salida (`./x.js` vive en
-/// `./x.ts`, `./x.mjs` en `./x.mts`). Solo se prueba cuando el sondeo
-/// normal ya falló: un `x.js` real en el árbol sigue ganando, así que esto
-/// solo SUMA aristas donde hoy no hay ninguna (fail-open anterior).
+/// `./x.ts`, `./x.mjs` en `./x.mts`). T-RUST-19FS (trampa): `./x.js`
+/// escrito en TypeScript sigue yendo a `./x.ts` cuando existe, así que
+/// estas candidatas mandan sobre el nombre exacto; sin ellas en el árbol,
+/// el `x.js` real sigue siendo el destino.
 fn candidatos_compilados(unido: &str) -> Vec<String> {
     const MAPEO: &[(&str, &[&str])] = &[
         (".js", &[".ts", ".tsx"]),
@@ -3332,6 +4679,69 @@ fn resolver_ts_relativo(
     sondear_ts(&unir_rel(dir_de(llamante), literal), archivos)
 }
 
+/// Arma un [`TsConf`] desde el JSON ya parseado de un tsconfig/jsconfig
+/// (T-RUST-19FE): `extends` vale como string o como lista (TS 5), y los
+/// elementos que no son strings no cuentan.
+fn ts_conf_de(v: &serde_json::Value) -> TsConf {
+    let co = v.get("compilerOptions");
+    let base_url = co
+        .and_then(|c| c.get("baseUrl"))
+        .and_then(|b| b.as_str())
+        .map(|s| s.to_owned());
+    let paths = co
+        .and_then(|c| c.get("paths"))
+        .and_then(|p| p.as_object())
+        .map(|o| {
+            o.iter()
+                .map(|(k, val)| {
+                    let substs = val
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|x| x.as_str().map(|s| s.to_owned()))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    (k.clone(), substs)
+                })
+                .collect::<Vec<_>>()
+        });
+    let extends = match v.get("extends") {
+        Some(serde_json::Value::String(s)) => vec![s.clone()],
+        Some(serde_json::Value::Array(a)) => a
+            .iter()
+            .filter_map(|x| x.as_str().map(|s| s.to_owned()))
+            .collect(),
+        _ => Vec::new(),
+    };
+    TsConf {
+        base_url,
+        paths,
+        extends,
+    }
+}
+
+/// El aviso de un tsconfig/jsconfig que existe pero no se puede leer
+/// (T-RUST-19FE): una vez por archivo y proceso (la clave es la ruta
+/// completa: un servidor largo puede servir más de un proyecto), por la
+/// vía habitual de avisos (`mcview: warning: …` a stderr, como `[seams]`).
+fn avisar_tsconfig_ilegible(rel_conf: &str, ruta: &std::path::Path) {
+    use std::sync::{Mutex, OnceLock};
+    static AVISADOS: OnceLock<Mutex<BTreeSet<String>>> = OnceLock::new();
+    let avisados = AVISADOS.get_or_init(|| Mutex::new(BTreeSet::new()));
+    let clave = ruta.to_string_lossy().into_owned();
+    let primero = match avisados.lock() {
+        Ok(mut set) => set.insert(clave),
+        Err(_) => true,
+    };
+    if primero {
+        eprintln!(
+            "mcview: warning: {} could not be read, so its aliases were not applied",
+            mcview_facts::display(rel_conf)
+        );
+    }
+}
+
 /// Un `tsconfig.json`/`jsconfig.json` ya parseado (T-RUST-19B): solo lo que
 /// la resolución necesita. Todo opcional: un tsconfig sin
 /// `compilerOptions` igual aporta su `extends`.
@@ -3341,7 +4751,9 @@ type TsPathsRaw = Vec<(String, Vec<String>)>;
 struct TsConf {
     base_url: Option<String>,
     paths: Option<TsPathsRaw>,
-    extends: Option<String>,
+    /// `extends` tal como lo escribe TypeScript: un string o una lista
+    /// (TS 5). En la lista manda el último que define cada campo.
+    extends: Vec<String>,
 }
 
 /// Configuración efectiva de ts/jsconfig para un llamante (T-RUST-19B):
@@ -3360,9 +4772,21 @@ struct TsEfectiva {
 /// paquete (`package.json`); la cadena `extends` se sigue con tope y sin
 /// ciclos. Sin tsconfig aplicable no hay nada que resolver (fail-open,
 /// igual que hoy).
+///
+/// T-RUST-19FH: la búsqueda sube desde la raíz medida hasta la carpeta
+/// del `mcview.toml` (`tope`), nunca más allá; sin toml el tope es la
+/// propia raíz. Por dentro todo se maneja en coordenadas relativas al
+/// tope («espacio») y solo al sondar contra los archivos conocidos se
+/// traduce de vuelta a la raíz medida: nada de fuera de ella entra al
+/// grafo.
 #[derive(Debug, Clone, Default)]
 struct TsCtx {
-    root: std::path::PathBuf,
+    /// Techo físico de la búsqueda: la carpeta del `mcview.toml` cuando
+    /// la raíz medida vive dentro de ella; si no, la raíz misma.
+    tope: std::path::PathBuf,
+    /// Prefijo de la raíz medida dentro del espacio del tope (`""` = la
+    /// raíz ES el tope; `"src"` si `root = "src"` bajo el toml).
+    prefijo: String,
     aplicable: BTreeMap<String, Option<String>>,
     archivos: BTreeMap<String, Option<TsConf>>,
     /// T-RUST-19AP: memo del `package.json` de ámbito (el ancestro más
@@ -3375,6 +4799,66 @@ struct TsCtx {
     /// dir → especificador → archivo resuelto (T-OPT-03): el mismo import
     /// repetido en miles de archivos se resuelve una vez.
     resoluciones: BTreeMap<String, BTreeMap<String, Option<String>>>,
+    /// T-RUST-19FN (devolución 1): memo por (dir del llamante,
+    /// especificador, nombre importado) de la resolución consciente
+    /// del nombre: el mismo especificador puede valer un archivo u
+    /// otro según el nombre, así que la clave suma el nombre a la de
+    /// `resoluciones`.
+    resoluciones_nombre: BTreeMap<(String, String, String), Option<String>>,
+    /// T-RUST-19FN (devolución 1): (especificador, nombre) cuya
+    /// elección de candidata compilada está en curso en esta
+    /// pila; una reentrada por una cadena de reexportes cíclica cae
+    /// a la elección sin nombre en vez de repetirse.
+    filtrando_19fn: BTreeSet<(String, String)>,
+    /// T-RUST-19FN (devolución 1): archivo → nombres de constantes de
+    /// módulo exportados en él (las `exports` de sus tablas de hechos:
+    /// una constante que no es función no es símbolo ni entra en
+    /// `named_exports`, pero sí puede ser el nombre importado).
+    /// Devolución 2: una constante exportada solo como `default`
+    /// siembra además la marca `default`.
+    const_exports_19fn: BTreeMap<String, BTreeSet<String>>,
+    /// T-RUST-19FA: memo por `package.json` (rel al tope) de los nombres
+    /// de dependencia declarados con versión no local (sin
+    /// `workspace:`/`file:`/`link:`/`portal:`) en alguno de los cuatro
+    /// campos de dependencias. `None`: manifiesto ausente, ilegible o
+    /// inválido (como hoy: sin certeza, sin fallar).
+    declaradas: BTreeMap<String, Option<BTreeSet<String>>>,
+    /// T-RUST-19FA: nombres de todos los `package.json` del proyecto
+    /// (escaneo del disco bajo el tope la primera vez que hace falta):
+    /// un paquete con nombre propio nunca es externo.
+    nombres_paquetes: Option<std::rc::Rc<BTreeSet<String>>>,
+    /// T-RUST-19FA: memo (dir del llamante, paquete) → externo cierto.
+    externos: BTreeMap<(String, String, bool), bool>,
+    /// T-RUST-19FJ: paquetes propios del proyecto por `name` (escaneo
+    /// del disco bajo el tope, una vez por construcción), con las
+    /// entradas declaradas listas para sondar. Dos `package.json` con
+    /// el mismo `name` conviven en la lista y la resolución queda
+    /// ambigua (sin destino).
+    paquetes: Option<std::rc::Rc<BTreeMap<String, Vec<PaquetePropio>>>>,
+    /// T-RUST-19FN: índice de colas de fuente por carpeta `src/` del
+    /// paquete (coordenadas de raíz): cola sin extensión → archivos
+    /// cuyo `src/`-relativo termina en esa cola, una vez por
+    /// construcción y por paquete (los de prueba fuera).
+    colas_src: BTreeMap<String, Rc<BTreeMap<String, Vec<String>>>>,
+    /// T-RUST-19FJ: archivo → importado → destinos ya seguidos por la
+    /// cadena de reexportes ([`destinos_por_cadena`]). Los símbolos y los
+    /// reexportes no cambian mientras se resuelve, y un barril grande se
+    /// consulta una vez por sitio que lo usa.
+    cadenas: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    /// T-RUST-19FK: (archivo, nombre) → el nombre lo define un símbolo
+    /// de nivel superior en ese archivo o en algún archivo alcanzado
+    /// siguiendo sus reexportaciones ([`nombre_definido_en_cadena`]).
+    definidos: BTreeMap<(String, String), bool>,
+}
+
+/// T-RUST-19FJ: un `package.json` propio del proyecto, ya destilado a lo
+/// que la resolución sondaría: su carpeta (en el espacio del tope) y las
+/// entradas crudas (relativas a esa carpeta, tal como las declara).
+#[derive(Debug, Clone)]
+struct PaquetePropio {
+    dir: String,
+    principal: Vec<String>,
+    subrutas: Vec<(String, Vec<String>)>,
 }
 
 /// T-RUST-19AP: los `imports` (`#…`) de un `package.json` ya parseados —
@@ -3436,7 +4920,10 @@ fn unir_rel(base: &str, rel: &str) -> String {
     for seg in crudo.split('/') {
         match seg {
             "" | "." => {}
-            ".." => {
+            // T-RUST-19FH: un `..` sin segmento que consumir se conserva
+            // (la ruta escapa del espacio): quien sondea o traduce fuera
+            // no debe caer en un homónimo de dentro por accidente.
+            ".." if partes.last().is_some_and(|p| *p != "..") => {
                 partes.pop();
             }
             otro => partes.push(otro),
@@ -3453,35 +4940,183 @@ fn padre_de(dir: &str) -> &str {
     dir.rfind('/').map(|i| &dir[..i]).unwrap_or("")
 }
 
+/// T-RUST-19FA: el nombre de paquete de un especificador pelado:
+/// `lodash/fp` → `lodash`, `@scope/pkg/sub` → `@scope/pkg`. Relativos
+/// (`./`, `../`, `.`), absolutos (`/`), de `imports` (`#…`) y los de
+/// scope vacío (`@/lib/x`, alias de tsconfig) no nombran un paquete:
+/// `None`, y con ello ninguna certeza de externo.
+fn paquete_de_spec(spec: &str) -> Option<String> {
+    if spec.is_empty()
+        || spec.starts_with('.')
+        || spec.starts_with('/')
+        || spec.starts_with('#')
+    {
+        return None;
+    }
+    if let Some(resto) = spec.strip_prefix('@') {
+        let (scope, pkg) = resto.split_once('/')?;
+        let pkg = pkg.split('/').next()?;
+        if scope.is_empty() || pkg.is_empty() {
+            return None;
+        }
+        return Some(format!("@{scope}/{pkg}"));
+    }
+    let primero = spec.split('/').next()?;
+    if primero.is_empty() {
+        None
+    } else {
+        Some(primero.to_owned())
+    }
+}
+
+/// T-RUST-19FA: `true` cuando el especificador nombra un módulo builtin
+/// de Node, con prefijo (`node:fs`, `node:fs/promises`) o pelado (`fs`,
+/// `fs/promises`, `path`…): certeza de externo sin mirar manifiestos.
+fn es_modulo_node(spec: &str) -> bool {
+    if let Some(resto) = spec.strip_prefix("node:") {
+        return !resto.is_empty();
+    }
+    match paquete_de_spec(spec) {
+        Some(p) => matches!(
+            p.as_str(),
+            "assert"
+                | "async_hooks"
+                | "buffer"
+                | "child_process"
+                | "cluster"
+                | "console"
+                | "constants"
+                | "crypto"
+                | "dgram"
+                | "diagnostics_channel"
+                | "dns"
+                | "domain"
+                | "events"
+                | "fs"
+                | "http"
+                | "http2"
+                | "https"
+                | "inspector"
+                | "module"
+                | "net"
+                | "os"
+                | "path"
+                | "perf_hooks"
+                | "process"
+                | "punycode"
+                | "querystring"
+                | "readline"
+                | "repl"
+                | "stream"
+                | "string_decoder"
+                | "sys"
+                | "timers"
+                | "tls"
+                | "trace_events"
+                | "tty"
+                | "url"
+                | "util"
+                | "v8"
+                | "vm"
+                | "wasi"
+                | "worker_threads"
+                | "zlib"
+        ),
+        None => false,
+    }
+}
+
 impl TsCtx {
-    fn nuevo(root: &std::path::Path) -> Self {
+    fn nuevo(root: &std::path::Path, config_dir: Option<&std::path::Path>) -> Self {
+        // T-RUST-19FH: el techo es la carpeta del toml solo si la raíz
+        // medida vive dentro de ella (léxico: ambas vienen absolutas y
+        // normalizadas de `Config::load`); en cualquier otro caso el
+        // techo es la raíz y no se sube nada.
+        let (tope, prefijo) = match config_dir
+            .and_then(|cd| root.strip_prefix(cd).ok().map(|rel| (cd, rel)))
+        {
+            Some((cd, rel)) => (
+                cd.to_path_buf(),
+                rel.components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/"),
+            ),
+            None => (root.to_path_buf(), String::new()),
+        };
         TsCtx {
-            root: root.to_path_buf(),
+            tope,
+            prefijo,
             aplicable: BTreeMap::new(),
             archivos: BTreeMap::new(),
             paquete: BTreeMap::new(),
             importaciones: BTreeMap::new(),
             efectivas: BTreeMap::new(),
             resoluciones: BTreeMap::new(),
+            resoluciones_nombre: BTreeMap::new(),
+            filtrando_19fn: BTreeSet::new(),
+            const_exports_19fn: BTreeMap::new(),
+            declaradas: BTreeMap::new(),
+            nombres_paquetes: None,
+            cadenas: BTreeMap::new(),
+            definidos: BTreeMap::new(),
+            externos: BTreeMap::new(),
+            paquetes: None,
+            colas_src: BTreeMap::new(),
         }
     }
 
+    /// T-RUST-19FH: una ruta relativa a la raíz medida, en coordenadas
+    /// del espacio del tope (con el prefijo de la raíz delante).
+    fn en_espacio(&self, rel_raiz: &str) -> String {
+        if self.prefijo.is_empty() {
+            rel_raiz.to_owned()
+        } else if rel_raiz.is_empty() {
+            self.prefijo.clone()
+        } else {
+            format!("{}/{rel_raiz}", self.prefijo)
+        }
+    }
+
+    /// T-RUST-19FH: inversa de [`TsCtx::en_espacio`]. `None` cuando el
+    /// candidato cae fuera de la raíz medida (sobre ella o escapando
+    /// del tope con `..`): fuera de la raíz nada entra al grafo.
+    fn a_raiz(&self, rel_espacio: &str) -> Option<String> {
+        if rel_espacio == ".." || rel_espacio.starts_with("../") {
+            return None;
+        }
+        if self.prefijo.is_empty() {
+            return Some(rel_espacio.to_owned());
+        }
+        if rel_espacio == self.prefijo {
+            return Some(String::new());
+        }
+        rel_espacio
+            .strip_prefix(&format!("{}/", self.prefijo))
+            .map(str::to_owned)
+    }
+
+    /// Ruta física de una ruta del espacio del tope.
+    fn ruta_espacio(&self, rel_espacio: &str) -> std::path::PathBuf {
+        self.tope.join(rel_espacio)
+    }
+
     /// T-RUST-19AP: el `package.json` de ámbito del llamante (el ancestro
-    /// más cercano con `package.json`, rel a root). Sin él no hay `imports`
+    /// más cercano con `package.json`, rel al tope). Sin él no hay `imports`
     /// que valgan (`None`: el llamante sigue por tsconfig, como hoy).
     fn paquete_de(&mut self, llamante: &str) -> Option<String> {
-        let dir = dir_de(llamante);
-        if let Some(hit) = self.paquete.get(dir) {
+        let dir = self.en_espacio(dir_de(llamante));
+        if let Some(hit) = self.paquete.get(&dir) {
             return hit.clone();
         }
-        let mut d = dir;
+        let mut d = dir.as_str();
         let hallado: Option<String> = loop {
             let pj = if d.is_empty() {
                 "package.json".to_owned()
             } else {
                 format!("{d}/package.json")
             };
-            if self.root.join(&pj).is_file() {
+            if self.ruta_espacio(&pj).is_file() {
                 break Some(pj);
             }
             if d.is_empty() {
@@ -3489,7 +5124,7 @@ impl TsCtx {
             }
             d = padre_de(d);
         };
-        self.paquete.insert(dir.to_owned(), hallado.clone());
+        self.paquete.insert(dir, hallado.clone());
         hallado
     }
 
@@ -3502,7 +5137,7 @@ impl TsCtx {
             return hit.clone();
         }
         let base = dir_de(pkg_rel).to_owned();
-        let parsed: Option<PaqueteImports> = std::fs::read_to_string(self.root.join(pkg_rel))
+        let parsed: Option<PaqueteImports> = std::fs::read_to_string(self.ruta_espacio(pkg_rel))
             .ok()
             .and_then(|txt| serde_json::from_str::<serde_json::Value>(&txt).ok())
             .and_then(|v| v.get("imports").cloned())
@@ -3539,6 +5174,532 @@ impl TsCtx {
         self.importaciones
             .insert(pkg_rel.to_owned(), parsed.clone());
         parsed
+    }
+
+    /// T-RUST-19FA: los nombres que el `package.json` dado declara en
+    /// `dependencies`/`devDependencies`/`peerDependencies`/
+    /// `optionalDependencies` con una versión que no es local
+    /// (`workspace:`/`file:`/`link:`/`portal:`), memoizado por manifiesto
+    /// como los `imports` de 19AP. Ausente, ilegible o inválido: `None`
+    /// (sin certeza, como hoy).
+    fn dependencias_declaradas(&mut self, pkg_rel: &str) -> Option<BTreeSet<String>> {
+        if let Some(hit) = self.declaradas.get(pkg_rel) {
+            return hit.clone();
+        }
+        let parsed: Option<BTreeSet<String>> = std::fs::read_to_string(self.ruta_espacio(pkg_rel))
+            .ok()
+            .and_then(|txt| serde_json::from_str::<serde_json::Value>(&txt).ok())
+            .map(|v| {
+                let mut nombres = BTreeSet::new();
+                for campo in [
+                    "dependencies",
+                    "devDependencies",
+                    "peerDependencies",
+                    "optionalDependencies",
+                ] {
+                    if let Some(obj) = v.get(campo).and_then(|d| d.as_object()) {
+                        for (nombre, version) in obj {
+                            if let Some(ver) = version.as_str().map(str::trim) {
+                                if !ver.is_empty()
+                                    && !["workspace:", "file:", "link:", "portal:"]
+                                        .iter()
+                                        .any(|p| ver.starts_with(p))
+                                {
+                                    nombres.insert(nombre.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+                nombres
+            });
+        self.declaradas.insert(pkg_rel.to_owned(), parsed.clone());
+        parsed
+    }
+
+    /// T-RUST-19FA: los `name` de todos los `package.json` bajo el tope
+    /// (T-RUST-19FH: la carpeta del toml, no solo la raíz medida; sin
+    /// toml el tope es la raíz, como antes). Disco, una sola vez por
+    /// construcción; fuera `node_modules`, `target` y carpetas ocultas.
+    /// Sale del disco —no de los hechos de esta construcción— para que
+    /// el grafo por partes dé lo mismo que el completo.
+    fn nombres_de_paquetes(&mut self) -> std::rc::Rc<BTreeSet<String>> {
+        if let Some(nombres) = &self.nombres_paquetes {
+            return std::rc::Rc::clone(nombres);
+        }
+        let mut nombres: BTreeSet<String> = BTreeSet::new();
+        let mut pila: Vec<std::path::PathBuf> = vec![self.tope.clone()];
+        while let Some(dir) = pila.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let nombre = entry.file_name().to_string_lossy().into_owned();
+                if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                    if nombre == "node_modules" || nombre == "target" || nombre.starts_with('.')
+                    {
+                        continue;
+                    }
+                    pila.push(entry.path());
+                } else if nombre == "package.json" {
+                    if let Ok(txt) = std::fs::read_to_string(entry.path()) {
+                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
+                            if let Some(n) = v.get("name").and_then(|n| n.as_str()) {
+                                nombres.insert(n.to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let nombres = std::rc::Rc::new(nombres);
+        self.nombres_paquetes = Some(std::rc::Rc::clone(&nombres));
+        nombres
+    }
+
+    /// T-RUST-19FJ: los `package.json` propios del proyecto por `name`
+    /// (escaneo del disco bajo el tope, una sola vez por construcción,
+    /// como [`Self::nombres_de_paquetes`]: fuera `node_modules`,
+    /// `target` y carpetas ocultas). De cada uno se guardan su carpeta
+    /// (espacio del tope) y las entradas crudas a sondar: las del
+    /// `exports` principal (o el objeto de condiciones) seguidas de
+    /// `main`/`module`/`types`, y las de cada subruta `./…` declarada.
+    ///
+    /// Se comparte con `Rc`: se consulta una vez por especificador y
+    /// copiar el mapa entero duplicaba el tiempo de construcción.
+    fn paquetes_propios(&mut self) -> std::rc::Rc<BTreeMap<String, Vec<PaquetePropio>>> {
+        if let Some(p) = &self.paquetes {
+            return std::rc::Rc::clone(p);
+        }
+        let mut mapa: BTreeMap<String, Vec<PaquetePropio>> = BTreeMap::new();
+        let mut pila: Vec<std::path::PathBuf> = vec![self.tope.clone()];
+        while let Some(dir) = pila.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let nombre = entry.file_name().to_string_lossy().into_owned();
+                if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                    if nombre == "node_modules" || nombre == "target" || nombre.starts_with('.')
+                    {
+                        continue;
+                    }
+                    pila.push(entry.path());
+                } else if nombre == "package.json" {
+                    let Ok(txt) = std::fs::read_to_string(entry.path()) else {
+                        continue;
+                    };
+                    let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) else {
+                        continue;
+                    };
+                    let Some(name) = v.get("name").and_then(|n| n.as_str()) else {
+                        continue;
+                    };
+                    if name.is_empty() {
+                        continue;
+                    }
+                    let dir_espacio = entry
+                        .path()
+                        .parent()
+                        .and_then(|p| p.strip_prefix(&self.tope).ok())
+                        .map(|rel| {
+                            rel.components()
+                                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                                .collect::<Vec<_>>()
+                                .join("/")
+                        })
+                        .unwrap_or_default();
+                    let mut principal: Vec<String> = Vec::new();
+                    let mut subrutas: Vec<(String, Vec<String>)> = Vec::new();
+                    if let Some(exp) = v.get("exports") {
+                        match exp {
+                            serde_json::Value::Object(m) if m.contains_key(".") => {
+                                aplanar_destino(m.get(".").unwrap(), &mut principal);
+                            }
+                            serde_json::Value::Object(_) => {
+                                let es_mapa_subrutas = exp
+                                    .as_object()
+                                    .map(|m| m.keys().any(|k| k.starts_with("./")))
+                                    .unwrap_or(false);
+                                if !es_mapa_subrutas {
+                                    aplanar_destino(exp, &mut principal);
+                                }
+                            }
+                            _ => aplanar_destino(exp, &mut principal),
+                        }
+                        if let Some(m) = exp.as_object() {
+                            for (clave, destino) in m {
+                                if clave.starts_with("./") {
+                                    let mut metas: Vec<String> = Vec::new();
+                                    aplanar_destino(destino, &mut metas);
+                                    if !metas.is_empty() {
+                                        subrutas.push((clave.clone(), metas));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    for campo in ["main", "module", "types"] {
+                        if let Some(s) = v.get(campo).and_then(|c| c.as_str()) {
+                            if !s.is_empty() && !principal.iter().any(|e| e == s) {
+                                principal.push(s.to_owned());
+                            }
+                        }
+                    }
+                    mapa.entry(name.to_owned()).or_default().push(PaquetePropio {
+                        dir: dir_espacio,
+                        principal,
+                        subrutas,
+                    });
+                }
+            }
+        }
+        let mapa = std::rc::Rc::new(mapa);
+        self.paquetes = Some(std::rc::Rc::clone(&mapa));
+        mapa
+    }
+
+    /// T-RUST-19FJ: el paquete propio único que nombra `spec` (sin
+    /// subruta si el especificador es el nombre pelado). `None` si no
+    /// nombra un paquete, si no es propio, o si dos `package.json`
+    /// comparten el `name` (ambiguo: sin destino).
+    fn paquete_propio_de(&mut self, spec: &str) -> Option<(PaquetePropio, String)> {
+        let nombre = paquete_de_spec(spec)?;
+        let subruta = spec[nombre.len()..].to_owned();
+        let mapa = self.paquetes_propios();
+        let mut pkgs = mapa.get(&nombre)?.iter();
+        let primero = pkgs.next()?.clone();
+        if pkgs.next().is_some() {
+            return None;
+        }
+        Some((primero, subruta))
+    }
+
+    /// T-RUST-19FJ: `true` cuando `spec` nombra un paquete propio (con
+    /// cualquier `name` repetido o no: nombrar un paquete propio nunca
+    /// es nombrar un externo, como en 19FA).
+    fn es_paquete_propio(&mut self, spec: &str) -> bool {
+        let Some(nombre) = paquete_de_spec(spec) else {
+            return false;
+        };
+        self.nombres_de_paquetes().contains(&nombre)
+    }
+
+    /// T-RUST-19FJ: sonda una entrada declarada (relativa a la carpeta
+    /// del paquete, espacio del tope) contra los archivos conocidos.
+    fn sondear_entrada_propia(
+        &self,
+        dir: &str,
+        entrada: &str,
+        archivos: &BTreeMap<String, Vec<String>>,
+    ) -> Option<String> {
+        if entrada.starts_with('/') {
+            return None;
+        }
+        let cand = unir_rel(dir, entrada);
+        let cand = self.a_raiz(&cand)?;
+        sondear_ts(&cand, archivos)
+    }
+
+    /// T-RUST-19FJ: las entradas declaradas que corresponden a `spec`
+    /// (el `exports` principal con `main`/`module`/`types`, o la
+    /// subruta exacta, o las metas de los patrones `*` que la cubren,
+    /// ya sustituidas), en el orden en que se sondarían.
+    fn entradas_declaradas(
+        &mut self,
+        spec: &str,
+    ) -> Option<(PaquetePropio, Vec<String>)> {
+        let (pkg, subruta) = self.paquete_propio_de(spec)?;
+        if subruta.is_empty() {
+            return Some((pkg.clone(), pkg.principal.clone()));
+        }
+        let clave = format!(".{subruta}");
+        for (k, metas) in &pkg.subrutas {
+            if k == &clave {
+                return Some((pkg.clone(), metas.clone()));
+            }
+        }
+        let mut metas: Vec<String> = Vec::new();
+        for (k, m) in &pkg.subrutas {
+            if let Some((pre, suf)) = k.split_once('*') {
+                if clave.len() >= pre.len() + suf.len()
+                    && clave.starts_with(pre)
+                    && clave.ends_with(suf)
+                {
+                    let medio = &clave[pre.len()..clave.len() - suf.len()];
+                    for e in m {
+                        let sust = e.replace('*', medio);
+                        if !metas.contains(&sust) {
+                            metas.push(sust);
+                        }
+                    }
+                }
+            }
+        }
+        Some((pkg, metas))
+    }
+
+    /// T-RUST-19FJ (paso 1 del orden del ticket): las entradas
+    /// declaradas (`exports`/`main`/`module`/`types`, o la subruta
+    /// declarada) que apuntan a un archivo que existe en el proyecto.
+    fn resolver_paquete_entradas(
+        &mut self,
+        spec: &str,
+        archivos: &BTreeMap<String, Vec<String>>,
+    ) -> Option<String> {
+        let (pkg, metas) = self.entradas_declaradas(spec)?;
+        for e in &metas {
+            if let Some(hit) = self.sondear_entrada_propia(&pkg.dir, e, archivos) {
+                return Some(hit);
+            }
+        }
+        None
+    }
+
+    /// T-RUST-19FJ (último paso del orden): sin entrada versionada ni
+    /// alias, `src/index.*` o `index.*` del paquete; con subruta, la
+    /// sonda directa de esa ruta dentro del paquete.
+    fn resolver_paquete_respaldo(
+        &mut self,
+        spec: &str,
+        archivos: &BTreeMap<String, Vec<String>>,
+    ) -> Option<String> {
+        let (pkg, subruta) = self.paquete_propio_de(spec)?;
+        if subruta.is_empty() {
+            for base in ["src/index", "index"] {
+                if let Some(hit) = self.sondear_entrada_propia(&pkg.dir, base, archivos) {
+                    return Some(hit);
+                }
+            }
+            None
+        } else {
+            let rel = subruta.trim_start_matches('/');
+            self.sondear_entrada_propia(&pkg.dir, rel, archivos)
+        }
+    }
+
+    /// T-RUST-19FN: sonda una candidata a fuente (relativa a la
+    /// carpeta del paquete) con las extensiones de fuente, también
+    /// como `index` de directorio — el `src/core.*` y el
+    /// `src/core/index.*` del ticket.
+    fn sondear_fuente_propia(
+        &self,
+        dir: &str,
+        entrada: &str,
+        archivos: &BTreeMap<String, Vec<String>>,
+    ) -> Option<String> {
+        if entrada.starts_with('/') {
+            return None;
+        }
+        let cand = unir_rel(dir, entrada);
+        let cand = self.a_raiz(&cand)?;
+        let mut cands = vec![cand.clone()];
+        for ext in TS_SONDEO_EXTS.iter().copied().chain([
+            ".json", ".d.ts", ".d.mts", ".d.cts",
+        ]) {
+            cands.push(format!("{cand}{ext}"));
+            cands.push(format!("{cand}/index{ext}"));
+        }
+        cands.extend(candidatos_compilados(&cand));
+        cands.into_iter().find(|c| archivos.contains_key(c))
+    }
+
+    /// T-RUST-19FN: el índice de colas de `src/` de un paquete,
+    /// armado una sola vez por construcción: cada archivo fuente
+    /// bajo ese `src/` (los de prueba no) aporta todas sus colas por
+    /// componente completo, sin la extensión de fuente.
+    fn indice_colas_src(
+        &mut self,
+        src_dir: &str,
+        archivos: &BTreeMap<String, Vec<String>>,
+    ) -> Rc<BTreeMap<String, Vec<String>>> {
+        if let Some(hit) = self.colas_src.get(src_dir) {
+            return Rc::clone(hit);
+        }
+        let prefijo = format!("{src_dir}/");
+        let mut indice: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for archivo in archivos.keys() {
+            let Some(rel) = archivo.strip_prefix(&prefijo) else {
+                continue;
+            };
+            if es_archivo_prueba_cola(rel) {
+                continue;
+            }
+            let pelado = ruta_sin_extension_fuente(rel);
+            let comps: Vec<&str> = pelado.split('/').collect();
+            for i in 0..comps.len() {
+                let cola = comps[i..].join("/");
+                let v = indice.entry(cola).or_default();
+                if !v.contains(archivo) {
+                    v.push(archivo.clone());
+                }
+            }
+        }
+        let indice = Rc::new(indice);
+        self.colas_src
+            .insert(src_dir.to_owned(), Rc::clone(&indice));
+        indice
+    }
+
+    /// T-RUST-19FN: ninguna entrada declarada apunta a un archivo
+    /// conocido (la salida compilada no está versionada): las
+    /// candidatas a fuente de esa salida dentro del mismo paquete,
+    /// todavía sin elegir. Devuelve los archivos del punto 1 en
+    /// orden de sonda (la carpeta de salida cambiada por `src/`, y
+    /// las carpetas del frente quitadas una a una) y, por cada
+    /// salida declarada, los archivos del punto 2 bajo `src/` cuya
+    /// ruta termina en la misma cola.
+    fn candidatas_compilada_19fn(
+        &mut self,
+        spec: &str,
+        archivos: &BTreeMap<String, Vec<String>>,
+    ) -> Option<(Vec<String>, Vec<Vec<String>>)> {
+        let (pkg, metas) = self.entradas_declaradas(spec)?;
+        let mut salidas: Vec<Vec<String>> = Vec::new();
+        for e in &metas {
+            if let Some(c) = componentes_salida_19fn(e) {
+                if !salidas.contains(&c) {
+                    salidas.push(c);
+                }
+            }
+        }
+        if salidas.is_empty() {
+            return None;
+        }
+        let mut punto1: Vec<String> = Vec::new();
+        for comps in &salidas {
+            let mut colas: Vec<Vec<String>> = Vec::new();
+            if comps.len() >= 2 {
+                for desde in 1..comps.len() {
+                    colas.push(comps[desde..].to_vec());
+                }
+            } else {
+                colas.push(comps.clone());
+            }
+            for cola in colas {
+                let rel = format!("src/{}", cola.join("/"));
+                if let Some(hit) = self.sondear_fuente_propia(&pkg.dir, &rel, archivos) {
+                    if !punto1.contains(&hit) {
+                        punto1.push(hit);
+                    }
+                }
+            }
+        }
+        let src_raiz = self.a_raiz(&unir_rel(&pkg.dir, "src"))?;
+        let indice = self.indice_colas_src(&src_raiz, archivos);
+        let mut punto2: Vec<Vec<String>> = Vec::new();
+        for comps in &salidas {
+            let cola: Vec<String> = if comps.len() >= 2 {
+                comps[1..].to_vec()
+            } else {
+                comps.clone()
+            };
+            let mut grupo: Vec<String> = Vec::new();
+            if let Some(cands) = indice.get(&cola.join("/")) {
+                for c in cands {
+                    if !grupo.contains(c) {
+                        grupo.push(c.clone());
+                    }
+                }
+            }
+            punto2.push(grupo);
+        }
+        Some((punto1, punto2))
+    }
+
+    /// T-RUST-19FN: la elección sin nombre importado (la que hace
+    /// `resolver_tsconfig`): el primer candidato del punto 1 o, si
+    /// no hay, el único del punto 2 de alguna salida declarada.
+    fn resolver_paquete_compilada(
+        &mut self,
+        spec: &str,
+        archivos: &BTreeMap<String, Vec<String>>,
+    ) -> Option<String> {
+        let (punto1, punto2) = self.candidatas_compilada_19fn(spec, archivos)?;
+        if let Some(hit) = punto1.first() {
+            return Some(hit.clone());
+        }
+        for grupo in &punto2 {
+            if grupo.len() == 1 {
+                return Some(grupo[0].clone());
+            }
+        }
+        None
+    }
+
+    /// T-RUST-19FA: `true` cuando algún patrón `paths` del tsconfig
+    /// aplicable cubre el especificador: es un alias (resuelto o no por
+    /// falta de archivo), nunca un paquete externo con certeza.
+    fn alias_cubre_spec(&mut self, llamante: &str, spec: &str) -> bool {
+        let Some(ef) = self.efectiva(llamante) else {
+            return false;
+        };
+        ef.patrones.iter().any(|(pre, suf, estrella, _)| {
+            if *estrella {
+                spec.len() >= pre.len() + suf.len()
+                    && spec.starts_with(pre.as_str())
+                    && spec.ends_with(suf.as_str())
+            } else {
+                spec == pre
+            }
+        })
+    }
+
+    /// T-RUST-19FA: `true` cuando `spec`, tal como lo escribe
+    /// `llamante`, es con certeza un paquete externo: un builtin de
+    /// Node, o un paquete que el `package.json` más cercano al archivo
+    /// (o un ancestro dentro del proyecto) declara con versión no local
+    /// y que ningún `package.json` del proyecto tiene por `name`. Todo
+    /// lo demás devuelve `false` y el llamante queda como hoy. El
+    /// resultado se memoiza por (dir del llamante, paquete) durante la
+    /// construcción; entre construcciones se relee el disco, igual que
+    /// los `imports` de 19AP.
+    fn es_externo_cierto(&mut self, llamante: &str, spec: &str) -> bool {
+        if es_modulo_node(spec) {
+            return !self.alias_cubre_spec(llamante, spec);
+        }
+        let Some(paquete) = paquete_de_spec(spec) else {
+            return false;
+        };
+        // T-RUST-19FH: los ancestros se recorren en el espacio del tope,
+        // así que un `package.json` sobre la raíz medida (hasta la
+        // carpeta del toml) también puede declarar el paquete.
+        let dir = self.en_espacio(dir_de(llamante));
+        // En un `.js`, un paquete que no es del proyecto es externo aunque
+        // ningún `package.json` lo declare: nada más puede nombrarlo.
+        let js = mcview_extract::is_javascript_path(llamante);
+        let clave = (dir.clone(), paquete.clone(), js);
+        if let Some(hit) = self.externos.get(&clave) {
+            return *hit;
+        }
+        let resultado = if self.alias_cubre_spec(llamante, spec) {
+            false
+        } else {
+            // Cualquiera de los ancestros dentro del proyecto (el más
+            // cercano al archivo incluido) puede declarar el paquete.
+            let mut declarado = false;
+            let mut d: &str = &dir;
+            loop {
+                let pj = if d.is_empty() {
+                    "package.json".to_owned()
+                } else {
+                    format!("{d}/package.json")
+                };
+                if let Some(deps) = self.dependencias_declaradas(&pj) {
+                    if deps.contains(&paquete) {
+                        declarado = true;
+                        break;
+                    }
+                }
+                if d.is_empty() {
+                    break;
+                }
+                d = padre_de(d);
+            }
+            (declarado || js) && !self.nombres_de_paquetes().contains(&paquete)
+        };
+        self.externos.insert(clave, resultado);
+        resultado
     }
 
     /// T-RUST-19AP: resuelve un especificador `#…` contra los `imports` del
@@ -3592,7 +5753,12 @@ impl TsCtx {
                 if !meta.starts_with("./") {
                     continue;
                 }
+                // T-RUST-19FH: el destino se calcula en el espacio del
+                // tope y solo vale si cae bajo la raíz medida.
                 let cand = unir_rel(&pats.base, &meta.replace('*', &medio));
+                let Some(cand) = self.a_raiz(&cand) else {
+                    continue;
+                };
                 if let Some(hit) = sondear_ts(&cand, archivos) {
                     return Some(hit);
                 }
@@ -3601,9 +5767,10 @@ impl TsCtx {
         None
     }
 
-    /// El tsconfig/jsconfig aplicable a un dir (rel a root): el más
+    /// El tsconfig/jsconfig aplicable a un dir (rel al tope): el más
     /// cercano subiendo desde él, sin pasar la raíz del paquete (el
-    /// ancestro más cercano con `package.json`; sin él, el root).
+    /// ancestro más cercano con `package.json`; sin él, el tope —
+    /// T-RUST-19FH: la carpeta del toml, o la raíz si no hay toml).
     fn tsconfig_para(&mut self, dir: &str) -> Option<String> {
         if let Some(hit) = self.aplicable.get(dir) {
             return hit.clone();
@@ -3617,7 +5784,7 @@ impl TsCtx {
                 } else {
                     format!("{d}/package.json")
                 };
-                if self.root.join(&pj).is_file() {
+                if self.ruta_espacio(&pj).is_file() {
                     raiz = d;
                     break;
                 }
@@ -3637,7 +5804,7 @@ impl TsCtx {
                     } else {
                         format!("{d}/{nombre}")
                     };
-                    if self.root.join(&cand).is_file() {
+                    if self.ruta_espacio(&cand).is_file() {
                         hallado = Some(cand);
                         break;
                     }
@@ -3656,48 +5823,42 @@ impl TsCtx {
     }
 
     fn leer_conf(&mut self, rel_conf: &str) -> Option<TsConf> {
+        // T-RUST-19FH: nada sale del espacio del tope (un `extends` que
+        // escapa con `..` no se lee, como uno colgante).
+        if rel_conf == ".." || rel_conf.starts_with("../") {
+            return None;
+        }
         if let Some(hit) = self.archivos.get(rel_conf) {
             return hit.clone();
         }
-        let conf = std::fs::read_to_string(self.root.join(rel_conf))
-            .ok()
-            .and_then(|txt| serde_json::from_str::<serde_json::Value>(&txt).ok())
-            .map(|v| {
-                let co = v.get("compilerOptions");
-                let base_url = co
-                    .and_then(|c| c.get("baseUrl"))
-                    .and_then(|b| b.as_str())
-                    .map(|s| s.to_owned());
-                let paths = co
-                    .and_then(|c| c.get("paths"))
-                    .and_then(|p| p.as_object())
-                    .map(|o| {
-                        o.iter()
-                            .map(|(k, val)| {
-                                let substs = val
-                                    .as_array()
-                                    .map(|a| {
-                                        a.iter()
-                                            .filter_map(|x| {
-                                                x.as_str().map(|s| s.to_owned())
-                                            })
-                                            .collect()
-                                    })
-                                    .unwrap_or_default();
-                                (k.clone(), substs)
-                            })
-                            .collect::<Vec<_>>()
-                    });
-                let extends = v
-                    .get("extends")
-                    .and_then(|e| e.as_str())
-                    .map(|s| s.to_owned());
-                TsConf {
-                    base_url,
-                    paths,
-                    extends,
+        // JSONC como TypeScript (T-RUST-19FE): comentarios, comas finales
+        // y BOM se aceptan limpiando con el criterio único de
+        // `mcview_facts::sin_comentarios_jsonc`. Si el archivo existe y aun
+        // así no se puede leer, se avisa una vez y sus alias no aplican;
+        // uno que no existe (un `extends` colgante) calla, como siempre.
+        let ruta = self.ruta_espacio(rel_conf);
+        let conf = match std::fs::read_to_string(&ruta) {
+            Ok(txt) => {
+                let parsed = serde_json::from_str::<serde_json::Value>(&txt)
+                    .or_else(|_| {
+                        serde_json::from_str::<serde_json::Value>(
+                            &mcview_facts::sin_comentarios_jsonc(&txt),
+                        )
+                    })
+                    .map(|v| ts_conf_de(&v))
+                    .ok();
+                if parsed.is_none() {
+                    avisar_tsconfig_ilegible(rel_conf, &ruta);
                 }
-            });
+                parsed
+            }
+            Err(_) => {
+                if ruta.is_file() {
+                    avisar_tsconfig_ilegible(rel_conf, &ruta);
+                }
+                None
+            }
+        };
         self.archivos.insert(rel_conf.to_owned(), conf.clone());
         conf
     }
@@ -3705,7 +5866,8 @@ impl TsCtx {
     /// Configuración efectiva por dir, memoizada (T-OPT-03): depende solo
     /// del dir del llamante, así que se arma una vez y se comparte.
     fn efectiva(&mut self, llamante: &str) -> Option<Rc<TsEfectiva>> {
-        let dir = dir_de(llamante).to_owned();
+        // T-RUST-19FH: la configuración se arma en coordenadas del tope.
+        let dir = self.en_espacio(dir_de(llamante));
         if let Some(hit) = self.efectivas.get(&dir) {
             return hit.clone();
         }
@@ -3717,19 +5879,29 @@ impl TsCtx {
     /// Configuración efectiva: los `paths` del tsconfig más cercano que los
     /// defina (la hija hereda los de la base) y el `baseUrl` más cercano;
     /// los substitutos resuelven contra el `baseUrl` (o el dir del tsconfig
-    /// que aporta los `paths`). Ciclos y `extends` de paquete cortan la
-    /// cadena sin loop (fail-open).
+    /// que aporta los `paths`). Con `extends` como lista (TS 5) manda el
+    /// propio archivo y, tras él, el último de la lista que defina cada
+    /// campo (T-RUST-19FE). Ciclos y `extends` de paquete cortan la cadena
+    /// sin loop (fail-open).
     fn efectiva_sin_memo(&mut self, dir: &str) -> Option<TsEfectiva> {
-        let mut conf_rel = self.tsconfig_para(dir)?;
+        let inicial = self.tsconfig_para(dir)?;
         let mut visitados: BTreeSet<String> = BTreeSet::new();
         let mut paths: Option<(String, TsPathsRaw)> = None;
         let mut base: Option<(String, String)> = None;
-        for _ in 0..10 {
+        // Pila en orden de prioridad: se apilan los `extends` en el orden
+        // escrito y sale primero el último (el que manda tras el propio).
+        let mut pila: Vec<String> = vec![inicial];
+        let mut procesados = 0usize;
+        while let Some(conf_rel) = pila.pop() {
             if !visitados.insert(conf_rel.clone()) {
+                continue;
+            }
+            procesados += 1;
+            if procesados > 10 {
                 break;
             }
             let Some(conf) = self.leer_conf(&conf_rel) else {
-                break;
+                continue;
             };
             let conf_dir = dir_de(&conf_rel).to_owned();
             if paths.is_none() {
@@ -3745,20 +5917,19 @@ impl TsCtx {
             if paths.is_some() && base.is_some() {
                 break;
             }
-            let Some(ext) = conf.extends.clone() else {
-                break;
-            };
-            if !(ext.starts_with("./") || ext.starts_with("../")) {
-                break;
-            }
-            let mut sig = unir_rel(&conf_dir, &ext);
-            if !sig.ends_with(".json") {
-                let con_ext = format!("{sig}.json");
-                if self.root.join(&con_ext).is_file() {
-                    sig = con_ext;
+            for ext in &conf.extends {
+                if !(ext.starts_with("./") || ext.starts_with("../")) {
+                    continue;
                 }
+                let mut sig = unir_rel(&conf_dir, ext);
+                if !sig.ends_with(".json") {
+                    let con_ext = format!("{sig}.json");
+                    if self.ruta_espacio(&con_ext).is_file() {
+                        sig = con_ext;
+                    }
+                }
+                pila.push(sig);
             }
-            conf_rel = sig;
         }
         let (dir_p, pats) = match paths {
             Some((d, p)) => (d, p),
@@ -3835,6 +6006,34 @@ impl TsCtx {
                 return Some(hit);
             }
         }
+        // T-RUST-19FJ: un especificador que nombra un paquete propio
+        // resuelve a un archivo de ese paquete, en este orden: las
+        // entradas declaradas que existen en el repositorio; el alias
+        // de tsconfig (cuando la entrada apunta a algo compilado no
+        // versionado); la fuente de la salida compilada dentro del
+        // paquete (T-RUST-19FN); y `src/index.*`/`index.*` (o la
+        // subruta sonda). El alias conserva su orden sobre los dos
+        // últimos pasos.
+        if let Some(hit) = self.resolver_paquete_entradas(spec, archivos) {
+            return Some(hit);
+        }
+        if let Some(hit) = self.resolver_alias_ts(llamante, spec, archivos) {
+            return Some(hit);
+        }
+        if let Some(hit) = self.resolver_paquete_compilada(spec, archivos) {
+            return Some(hit);
+        }
+        self.resolver_paquete_respaldo(spec, archivos)
+    }
+
+    /// El alias de tsconfig pelado (`paths`/`baseUrl`), como hasta el
+    /// 19FJ: sin calce o sin archivo, `None`.
+    fn resolver_alias_ts(
+        &mut self,
+        llamante: &str,
+        spec: &str,
+        archivos: &BTreeMap<String, Vec<String>>,
+    ) -> Option<String> {
         let ef = self.efectiva(llamante)?;
         for (pre, suf, estrella, substs) in &ef.patrones {
             let (ok, medio) = if *estrella {
@@ -3855,7 +6054,14 @@ impl TsCtx {
                 continue;
             }
             for s in substs {
+                // T-RUST-19FH: el substituto se calcula desde el dir de
+                // su tsconfig (espacio del tope) y solo vale bajo la
+                // raíz medida; un alias que apunta fuera no resuelve a
+                // un homónimo de dentro.
                 let cand = unir_rel(&ef.base, &s.replace('*', medio));
+                let Some(cand) = self.a_raiz(&cand) else {
+                    continue;
+                };
                 if let Some(hit) = sondear_ts(&cand, archivos) {
                     return Some(hit);
                 }
@@ -3863,6 +6069,7 @@ impl TsCtx {
         }
         // `baseUrl` pelado: `import "lib/a"` con `baseUrl: "src"`.
         let cand = unir_rel(&ef.base, spec);
+        let cand = self.a_raiz(&cand)?;
         sondear_ts(&cand, archivos)
     }
 }
@@ -3870,13 +6077,91 @@ impl TsCtx {
 /// Sondea un candidato contra los archivos conocidos: exacto, con cada
 /// extensión TS o como `index` de directorio.
 fn sondear_ts(cand: &str, archivos: &BTreeMap<String, Vec<String>>) -> Option<String> {
-    let mut cands = vec![cand.to_owned()];
+    // T-RUST-19FS (trampa): la fuente de un sufijo compilado (`./x.js` →
+    // `./x.ts`) manda sobre el nombre exacto; el resto del sondeo sigue en
+    // el orden de `TS_SONDEO_EXTS` (TypeScript antes que JavaScript).
+    let mut cands = candidatos_compilados(cand);
+    cands.push(cand.to_owned());
     for ext in TS_SONDEO_EXTS {
         cands.push(format!("{cand}{ext}"));
         cands.push(format!("{cand}/index{ext}"));
     }
-    cands.extend(candidatos_compilados(cand));
     cands.into_iter().find(|c| archivos.contains_key(c))
+}
+
+/// T-RUST-19FN: extensiones de salida compilada que se quitan al
+/// buscar la fuente de una entrada declarada, y de fuente al indexar
+/// las colas de `src/` (las largas primero: `.d.ts` antes que `.ts`).
+const EXT_SALIDA_19FN: &[&str] = &[".d.ts", ".d.mts", ".d.cts", ".js", ".mjs", ".cjs"];
+const EXT_FUENTE_19FN: &[&str] = &[
+    ".d.ts", ".d.mts", ".d.cts", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
+    ".json",
+];
+
+fn quitar_extension<'a>(nombre: &'a str, exts: &[&str]) -> &'a str {
+    for e in exts {
+        if let Some(base) = nombre.strip_suffix(e) {
+            if !base.is_empty() {
+                return base;
+            }
+        }
+    }
+    nombre
+}
+
+/// T-RUST-19FN: los componentes de una entrada declarada sin la
+/// extensión de salida (`dist/core.js` → `[dist, core]`); `None`
+/// si escapa del paquete o no nombra ningún archivo.
+fn componentes_salida_19fn(entrada: &str) -> Option<Vec<String>> {
+    if entrada.starts_with('/') {
+        return None;
+    }
+    let unido = unir_rel("", entrada);
+    if unido.is_empty() || unido == ".." || unido.starts_with("../") {
+        return None;
+    }
+    let mut comps: Vec<String> = unido
+        .split('/')
+        .filter(|s| !s.is_empty() && *s != ".")
+        .map(str::to_owned)
+        .collect();
+    if comps.is_empty() || comps.iter().any(|c| c == "..") {
+        return None;
+    }
+    let ultimo = comps.last_mut()?;
+    let pelado = quitar_extension(ultimo, EXT_SALIDA_19FN).to_owned();
+    if pelado.is_empty() {
+        return None;
+    }
+    *ultimo = pelado;
+    Some(comps)
+}
+
+/// T-RUST-19FN: `true` si la ruta (relativa al `src/` del paquete)
+/// es de un archivo de prueba y por tanto no es candidata del
+/// punto 2: carpetas de test habituales o `*.test.*`/`*.spec.*`.
+fn es_archivo_prueba_cola(rel_src: &str) -> bool {
+    if rel_src.split('/').any(|s| {
+        matches!(s, "test" | "tests" | "__tests__" | "spec" | "specs" | "e2e")
+    }) {
+        return true;
+    }
+    let base = rel_src.rsplit('/').next().unwrap_or(rel_src).to_lowercase();
+    if base.contains(".test.") || base.contains(".spec.") {
+        return true;
+    }
+    let stem = base.rsplit_once('.').map(|(s, _)| s).unwrap_or(&base);
+    stem.ends_with("_test")
+}
+
+/// T-RUST-19FN: la ruta sin la extensión de fuente del último
+/// componente (`exports/control.ts` → `exports/control`).
+fn ruta_sin_extension_fuente(rel: &str) -> String {
+    let mut comps: Vec<String> = rel.split('/').map(str::to_owned).collect();
+    if let Some(ultimo) = comps.last_mut() {
+        *ultimo = quitar_extension(ultimo, EXT_FUENTE_19FN).to_owned();
+    }
+    comps.join("/")
 }
 
 /// Tope de la cadena de reexports (T-RUST-19C retorno 1): un import que
@@ -3886,14 +6171,298 @@ const TOPE_REEXPORT: usize = 10;
 
 /// Resuelve un `spec` de reexport/import al archivo conocido: relativo
 /// léxico o por tsconfig, con el memo de `TsCtx` cuando está. `ts` solo se
-/// re-presta (no se consume).
+/// re-presta (no se consume). Con `nombre` (el importado que se busca en
+/// el destino) la elección aplica el filtro por nombre de T-RUST-19FN
+/// (devolución 1); sin él, la elección de siempre.
 fn resolver_spec_ts(
     rel: &str,
     spec: &str,
     g: &Graph,
     ts: &mut Option<&mut TsCtx>,
+    nombre: Option<&str>,
 ) -> Option<String> {
-    resolver_espec(rel, spec, &g.by_file, (*ts).as_deref_mut())
+    match nombre {
+        Some(n) => resolver_con_nombre_19fn(rel, spec, g, ts, n),
+        None => resolver_espec(rel, spec, &g.by_file, ts.as_deref_mut()),
+    }
+}
+
+/// T-RUST-19FN (devolución 1): resuelve `spec` para el nombre importado
+/// `nombre`, con el mismo orden que `resolver_tsconfig` (entradas
+/// declaradas existentes, alias de tsconfig, fuente de la salida
+/// compilada dentro del paquete, respaldo), pero exigiendo al paso
+/// compilado que el archivo elegido exporte el nombre: el primer
+/// candidato del punto 1 que lo exporta; si ninguno, el único archivo
+/// del punto 2 que lo exporta; si no hay ninguno o hay más de uno, ese
+/// nombre queda como sin entrada resuelta (sigue el respaldo y, sin
+/// archivo, el llamante cae al pase por nombre, como en `main`). Los
+/// especificadores relativos y el nombre `*` (el módulo entero)
+/// conservan la elección sin nombre de siempre.
+fn resolver_con_nombre_19fn(
+    rel: &str,
+    spec: &str,
+    g: &Graph,
+    ts: &mut Option<&mut TsCtx>,
+    nombre: &str,
+) -> Option<String> {
+    if spec.starts_with("./") || spec.starts_with("../") {
+        return resolver_espec(rel, spec, &g.by_file, ts.as_deref_mut());
+    }
+    let clave = (dir_de(rel).to_owned(), spec.to_owned(), nombre.to_owned());
+    {
+        let t = ts.as_deref_mut()?;
+        if let Some(hit) = t.resoluciones_nombre.get(&clave) {
+            return hit.clone();
+        }
+    }
+    enum Paso19fn {
+        Directo(Option<String>),
+        Compilada(Vec<String>, Vec<String>),
+    }
+    let paso = {
+        let t = ts.as_deref_mut()?;
+        let por_imports = if spec.starts_with('#') {
+            t.resolver_imports(rel, spec, &g.by_file)
+        } else {
+            None
+        };
+        if let Some(hit) = por_imports {
+            Paso19fn::Directo(Some(hit))
+        } else if let Some(hit) = t.resolver_paquete_entradas(spec, &g.by_file) {
+            Paso19fn::Directo(Some(hit))
+        } else if let Some(hit) = t.resolver_alias_ts(rel, spec, &g.by_file) {
+            Paso19fn::Directo(Some(hit))
+        } else {
+            match t.candidatas_compilada_19fn(spec, &g.by_file) {
+                None => Paso19fn::Directo(t.resolver_paquete_respaldo(spec, &g.by_file)),
+                Some((punto1, grupos)) => {
+                    let mut punto2: Vec<String> = Vec::new();
+                    for grupo in grupos {
+                        for f in grupo {
+                            if !punto2.contains(&f) {
+                                punto2.push(f);
+                            }
+                        }
+                    }
+                    Paso19fn::Compilada(punto1, punto2)
+                }
+            }
+        }
+    };
+    let respaldo = |ts: &mut Option<&mut TsCtx>| -> Option<String> {
+        ts.as_deref_mut()
+            .and_then(|t| t.resolver_paquete_respaldo(spec, &g.by_file))
+    };
+    let out = match paso {
+        Paso19fn::Directo(o) => o,
+        Paso19fn::Compilada(punto1, punto2) => {
+            if nombre == "*" {
+                if let Some(hit) = punto1.first() {
+                    Some(hit.clone())
+                } else if punto2.len() == 1 {
+                    Some(punto2[0].clone())
+                } else {
+                    respaldo(ts)
+                }
+            } else {
+                let en_curso = ts.as_deref_mut().is_some_and(|t| {
+                    t.filtrando_19fn
+                        .contains(&(clave.1.clone(), clave.2.clone()))
+                });
+                if en_curso {
+                    if let Some(hit) = punto1.first() {
+                        Some(hit.clone())
+                    } else if punto2.len() == 1 {
+                        Some(punto2[0].clone())
+                    } else {
+                        respaldo(ts)
+                    }
+                } else {
+                    if let Some(t) = ts.as_deref_mut() {
+                        t.filtrando_19fn.insert((clave.1.clone(), clave.2.clone()));
+                    }
+                    let elegido = punto1
+                        .iter()
+                        .find(|f| {
+                            exporta_el_nombre_19fn(g, ts, f, nombre, 0, &mut BTreeSet::new())
+                        })
+                        .cloned()
+                        .or_else(|| {
+                            let exportan: Vec<String> = punto2
+                                .iter()
+                                .filter(|f| {
+                                    exporta_el_nombre_19fn(
+                                        g,
+                                        ts,
+                                        f,
+                                        nombre,
+                                        0,
+                                        &mut BTreeSet::new(),
+                                    )
+                                })
+                                .cloned()
+                                .collect();
+                            if exportan.len() == 1 {
+                                exportan.into_iter().next()
+                            } else {
+                                None
+                            }
+                        });
+                    if let Some(t) = ts.as_deref_mut() {
+                        t.filtrando_19fn.remove(&(clave.1.clone(), clave.2.clone()));
+                    }
+                    match elegido {
+                        Some(hit) => Some(hit),
+                        None => respaldo(ts),
+                    }
+                }
+            }
+        }
+    };
+    if let Some(t) = ts.as_deref_mut() {
+        t.resoluciones_nombre.insert(clave, out.clone());
+    }
+    out
+}
+
+/// T-RUST-19FN (devolución 1): `true` cuando `archivo` exporta
+/// `nombre` —él mismo o por sus reexportes—, siguiendo la cadena con
+/// el tope de 19C y sin revisitar pares. `default` vale por el export
+/// default (directo o reexportado); `*` (el módulo entero) vale
+/// cuando el archivo exporta algo o reexporta. Sin listas de export
+/// en el archivo (fuera de los módulos ES) vale el símbolo directo,
+/// como en la cadena de 19C.
+fn exporta_el_nombre_19fn(
+    g: &Graph,
+    ts: &mut Option<&mut TsCtx>,
+    archivo: &str,
+    nombre: &str,
+    prof: usize,
+    vistos: &mut BTreeSet<(String, String)>,
+) -> bool {
+    if prof > TOPE_REEXPORT || !vistos.insert((archivo.to_owned(), nombre.to_owned())) {
+        return false;
+    }
+    if nombre == "*" {
+        if g.named_exports
+            .get(archivo)
+            .is_some_and(|v| !v.is_empty())
+            || g.default_exports.get(archivo).is_some_and(|v| !v.is_empty())
+            || ts.as_deref().is_some_and(|t| {
+                t.const_exports_19fn
+                    .get(archivo)
+                    .is_some_and(|set| !set.is_empty())
+            })
+        {
+            return true;
+        }
+        return g
+            .reexports
+            .get(archivo)
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .any(|(exp, orig, spec)| {
+                let sig_nombre = if exp == "*" || orig == "*" {
+                    "*"
+                } else {
+                    orig.as_str()
+                };
+                resolver_spec_ts(archivo, spec, g, ts, Some(sig_nombre))
+                    .is_some_and(|sig| {
+                        exporta_el_nombre_19fn(g, ts, &sig, sig_nombre, prof + 1, vistos)
+                    })
+            });
+    }
+    if nombre == "default" {
+        if !directos_por_default(g, archivo).is_empty() {
+            return true;
+        }
+        if ts.as_deref().is_some_and(|t| {
+            let (Some(defs), Some(cs)) = (
+                g.default_exports.get(archivo),
+                t.const_exports_19fn.get(archivo),
+            ) else {
+                return false;
+            };
+            !defs.is_empty()
+                && (cs.contains("default") || defs.iter().any(|d| cs.contains(d)))
+        }) {
+            return true;
+        }
+        if let Some(local) = g.export_aliases.get(archivo).and_then(|m| m.get("default")) {
+            if !directos_por_nombre(g, archivo, local).is_empty() {
+                return true;
+            }
+        }
+        return g
+            .reexports
+            .get(archivo)
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .filter(|(exp, _, _)| exp == "default" || exp == "*")
+            .any(|(exp, orig, spec)| {
+                let sig_nombre = if exp == "*" {
+                    "default"
+                } else if orig == "*" {
+                    "*"
+                } else {
+                    orig.as_str()
+                };
+                resolver_spec_ts(archivo, spec, g, ts, Some(sig_nombre))
+                    .is_some_and(|sig| {
+                        exporta_el_nombre_19fn(g, ts, &sig, sig_nombre, prof + 1, vistos)
+                    })
+            });
+    }
+    if let Some(local) = g.export_aliases.get(archivo).and_then(|m| m.get(nombre)) {
+        if g.named_exports
+            .get(archivo)
+            .is_some_and(|v| v.iter().any(|e| e == local))
+            || !directos_por_nombre(g, archivo, local).is_empty()
+        {
+            return true;
+        }
+    }
+    if g.named_exports
+        .get(archivo)
+        .is_some_and(|v| v.iter().any(|e| e == nombre))
+    {
+        return true;
+    }
+    if ts.as_deref().is_some_and(|t| {
+        t.const_exports_19fn
+            .get(archivo)
+            .is_some_and(|set| set.contains(nombre))
+    }) {
+        return true;
+    }
+    let sin_listas = !g.named_exports.contains_key(archivo)
+        && !g.default_exports.contains_key(archivo)
+        && !g.es_modules.contains(archivo);
+    if sin_listas && !directos_por_nombre(g, archivo, nombre).is_empty() {
+        return true;
+    }
+    for (exp, orig, spec) in g.reexports.get(archivo).cloned().unwrap_or_default() {
+        let siguiente = if exp == "*" {
+            nombre.to_owned()
+        } else if exp == nombre {
+            if orig == "*" {
+                "*".to_owned()
+            } else {
+                orig.clone()
+            }
+        } else {
+            continue;
+        };
+        if let Some(sig) = resolver_spec_ts(archivo, &spec, g, ts, Some(&siguiente)) {
+            if exporta_el_nombre_19fn(g, ts, &sig, &siguiente, prof + 1, vistos) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Resuelve `spec` con el memo de `TsCtx` (T-OPT-03); sin contexto, el
@@ -3917,10 +6486,12 @@ fn resolver_espec(
 fn directos_por_nombre(g: &Graph, archivo: &str, nombre: &str) -> Vec<String> {
     g.by_file
         .get(archivo)
-        .cloned()
-        .unwrap_or_default()
         .into_iter()
-        .filter(|sid| g.symbols.get(sid).is_some_and(|s| s.name == nombre))
+        .flatten()
+        .filter(|sid| g.symbols.get(*sid).is_some_and(|s| s.name == nombre))
+        // Un método no se nombra suelto ni se importa.
+        .filter(|sid| !g.dueno.contains_key(*sid))
+        .cloned()
         .collect()
 }
 
@@ -3935,7 +6506,7 @@ fn directos_por_default(g: &Graph, archivo: &str) -> Vec<String> {
             g.by_file.get(archivo)?.iter().find_map(|sid| {
                 g.symbols
                     .get(sid)
-                    .is_some_and(|s| s.name == nombre)
+                    .is_some_and(|s| s.name == nombre && !g.dueno.contains_key(sid))
                     .then(|| sid.clone())
             })
         })
@@ -3963,12 +6534,423 @@ fn es_archivo_convenio(rel: &str) -> bool {
     )
 }
 
+/// T-RUST-19EY: a qué declaración de constante llega un nombre
+/// exportado, siguiendo la cadena de reexports (alias, `default`,
+/// `export *`) hasta el archivo que la declara. El buscado puede ser el
+/// nombre local de la tabla o cualquiera de sus nombres exportados.
+/// Con tope y sin revisitar pares (un ciclo termina en `None`).
+#[allow(clippy::too_many_arguments)]
+fn const_destino_19ey(
+    g: &Graph,
+    tablas: &BTreeMap<String, BTreeMap<String, &mcview_facts::ConstTable>>,
+    ts: &mut Option<&mut TsCtx>,
+    archivo: &str,
+    buscado: &str,
+    prof: usize,
+    vistos: &mut BTreeSet<(String, String)>,
+) -> Option<(String, String)> {
+    if prof > TOPE_REEXPORT {
+        return None;
+    }
+    if !vistos.insert((archivo.to_owned(), buscado.to_owned())) {
+        return None;
+    }
+    if let Some(mapa) = tablas.get(archivo) {
+        if let Some(t) = mapa.get(buscado) {
+            return Some((archivo.to_owned(), t.name.clone()));
+        }
+        for t in mapa.values() {
+            if t.exports.iter().any(|e| e == buscado) {
+                return Some((archivo.to_owned(), t.name.clone()));
+            }
+        }
+    }
+    if buscado == "default" {
+        if let Some(nombres) = g.default_exports.get(archivo) {
+            if let Some(mapa) = tablas.get(archivo) {
+                for nm in nombres {
+                    if let Some(t) = mapa.get(nm) {
+                        return Some((archivo.to_owned(), t.name.clone()));
+                    }
+                }
+            }
+        }
+    }
+    if buscado == "*" {
+        return None;
+    }
+    let reexps = g.reexports.get(archivo).cloned().unwrap_or_default();
+    for (exp, orig, spec) in reexps {
+        let nuevo = if exp == "*" {
+            buscado.to_owned()
+        } else if exp == buscado {
+            orig.clone()
+        } else {
+            continue;
+        };
+        if nuevo == "*" {
+            continue;
+        }
+        let Some(sig) = resolver_spec_ts(archivo, &spec, g, ts, Some(nuevo.as_str())) else {
+            continue;
+        };
+        if let Some(hit) = const_destino_19ey(g, tablas, ts, &sig, &nuevo, prof + 1, vistos) {
+            return Some(hit);
+        }
+    }
+    None
+}
+
+/// T-RUST-19EY: lo que nombra un miembro de una tabla en su archivo
+/// definidor: otra constante (cadena) o símbolos directos.
+enum MiembroResuelto {
+    Constante(String, String),
+    Simbolos(Vec<String>),
+}
+
+/// T-RUST-19EY: resuelve un miembro tal como está escrito en `archivo`
+/// (definidor de la tabla): namespace por especificador, nombre pelado
+/// contra tabla local o importada (un import que no resuelve a un
+/// archivo del proyecto —un paquete— no nombra a ningún homónimo
+/// propio), y por último símbolo del mismo
+/// archivo (con caída global solo fuera de módulos ES, como `refer`).
+#[allow(clippy::too_many_arguments)]
+fn resolver_miembro_19ey(
+    g: &Graph,
+    idx: &ResolveIndex,
+    tablas: &BTreeMap<String, BTreeMap<String, &mcview_facts::ConstTable>>,
+    imports: &BTreeMap<String, BTreeMap<String, (String, String)>>,
+    ts: &mut Option<&mut TsCtx>,
+    archivo: &str,
+    miembro: &mcview_facts::ConstMember,
+) -> MiembroResuelto {
+    let por_nombre_global = |nombre: &str| -> Vec<String> {
+        g.by_name
+            .get(nombre)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|sid| {
+                g.top_level.contains(sid)
+                    && g.symbols
+                        .get(sid)
+                        .is_some_and(|s| misma_familia(&s.file, "typescript"))
+            })
+            .collect()
+    };
+    if !miembro.spec.is_empty() {
+        let Some(sig) = resolver_spec_ts(archivo, &miembro.spec, g, ts, Some(miembro.name.as_str()))
+        else {
+            return MiembroResuelto::Simbolos(Vec::new());
+        };
+        if let Some(dest) =
+            const_destino_19ey(g, tablas, ts, &sig, &miembro.name, 0, &mut BTreeSet::new())
+        {
+            return MiembroResuelto::Constante(dest.0, dest.1);
+        }
+        return MiembroResuelto::Simbolos(destinos_por_cadena(
+            g, idx, ts, &sig, &miembro.name,
+        ));
+    }
+    if tablas
+        .get(archivo)
+        .is_some_and(|m| m.contains_key(&miembro.name))
+    {
+        return MiembroResuelto::Constante(archivo.to_owned(), miembro.name.clone());
+    }
+    if let Some((importado, spec)) = imports
+        .get(archivo)
+        .and_then(|m| m.get(&miembro.name))
+        .cloned()
+    {
+        if let Some(sig) = resolver_spec_ts(archivo, &spec, g, ts, Some(importado.as_str())) {
+            if let Some(dest) =
+                const_destino_19ey(g, tablas, ts, &sig, &importado, 0, &mut BTreeSet::new())
+            {
+                return MiembroResuelto::Constante(dest.0, dest.1);
+            }
+            return MiembroResuelto::Simbolos(destinos_por_cadena(
+                g, idx, ts, &sig, &importado,
+            ));
+        }
+        return MiembroResuelto::Simbolos(Vec::new());
+    }
+    let directos = directos_por_nombre(g, archivo, &miembro.name);
+    if !directos.is_empty() || g.es_modules.contains(archivo) {
+        return MiembroResuelto::Simbolos(directos);
+    }
+    let mut globales = por_nombre_global(&miembro.name);
+    if mcview_extract::is_javascript_path(archivo) {
+        // Un script `.js` solo ve ambientales y topes de otros scripts.
+        globales.retain(|sid| {
+            g.symbols.get(sid).is_some_and(|s| {
+                !g.es_modules.contains(&s.file)
+                    || g.ambient.contains(&(s.file.clone(), s.name.clone()))
+            })
+        });
+    }
+    MiembroResuelto::Simbolos(globales)
+}
+
+/// T-RUST-19EY: símbolos que una constante alcanza, siguiendo la cadena
+/// de constantes que nombran sus miembros (`A = {f}`, `B = {a: A}`).
+/// `vistos` corta los ciclos entre constantes.
+#[allow(clippy::too_many_arguments)]
+fn expandir_constante_19ey(
+    g: &Graph,
+    idx: &ResolveIndex,
+    tablas: &BTreeMap<String, BTreeMap<String, &mcview_facts::ConstTable>>,
+    imports: &BTreeMap<String, BTreeMap<String, (String, String)>>,
+    ts: &mut Option<&mut TsCtx>,
+    archivo: &str,
+    nombre: &str,
+    vistos: &mut BTreeSet<(String, String)>,
+    destino: &mut BTreeSet<String>,
+) {
+    if !vistos.insert((archivo.to_owned(), nombre.to_owned())) {
+        return;
+    }
+    let Some(tabla) = tablas
+        .get(archivo)
+        .and_then(|m| m.get(nombre))
+        .copied()
+    else {
+        return;
+    };
+    for miembro in &tabla.members {
+        match resolver_miembro_19ey(g, idx, tablas, imports, ts, archivo, miembro) {
+            MiembroResuelto::Constante(f, n) => {
+                expandir_constante_19ey(g, idx, tablas, imports, ts, &f, &n, vistos, destino)
+            }
+            MiembroResuelto::Simbolos(ids) => destino.extend(ids),
+        }
+    }
+}
+
+/// T-RUST-19EY: la pasada de constantes. Por cada uso en ejecución de
+/// un nombre plausible (`const_uses` de los hechos) resuelve la
+/// constante —propia, importada o por namespace— y expande su cadena
+/// hasta los símbolos que nombra, anotando un `ViaUse` por destino. En
+/// paralelo deja la línea real de cada miembro directo por
+/// (archivo, destino). Sin aristas ni raíces: la ficha no se mueve de
+/// sitio en el grafo, solo gana el campo `via`.
+fn enlazar_constantes_19ey(
+    g: &mut Graph,
+    idx: &ResolveIndex,
+    facts_by_file: &BTreeMap<String, FileFacts>,
+    ts: &mut Option<&mut TsCtx>,
+) {
+    let mut tablas: BTreeMap<String, BTreeMap<String, &mcview_facts::ConstTable>> =
+        BTreeMap::new();
+    let mut imports: BTreeMap<String, BTreeMap<String, (String, String)>> = BTreeMap::new();
+    for (rel, facts) in facts_by_file {
+        if !facts.const_tables.is_empty() {
+            let mapa = tablas.entry(rel.clone()).or_default();
+            for t in &facts.const_tables {
+                mapa.entry(t.name.clone()).or_insert(t);
+            }
+        }
+        if !facts.imports.is_empty() {
+            imports.insert(
+                rel.clone(),
+                facts
+                    .imports
+                    .iter()
+                    .map(|(k, b)| (k.clone(), (b.imported.clone(), b.spec.clone())))
+                    .collect(),
+            );
+        }
+    }
+    if tablas.is_empty() {
+        return;
+    }
+    // Línea real de cada miembro directo, por archivo definidor.
+    let mut member_lines: BTreeMap<String, BTreeMap<String, u32>> = BTreeMap::new();
+    // T-RUST-19FL (punto A): un miembro que llega a otra constante de
+    // otro archivo (`accion` nombra a `conSesion`, que vive en base)
+    // deja además una fila de módulo en el archivo definidor de la
+    // constante intermedia, a la línea del miembro: ese archivo
+    // también depende del destino, aunque nadie use después la
+    // constante exterior. La expansión se recuerda por constante.
+    let mut via_uses: BTreeMap<String, Vec<ViaUse>> = BTreeMap::new();
+    let mut expandidas: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+    for (rel, mapa) in &tablas {
+        for tabla in mapa.values() {
+            for miembro in &tabla.members {
+                match resolver_miembro_19ey(g, idx, &tablas, &imports, ts, rel, miembro) {
+                    MiembroResuelto::Simbolos(ids) => {
+                        for sid in ids {
+                            let entrada = member_lines.entry(rel.to_owned()).or_default();
+                            let cur = entrada.entry(sid).or_insert(miembro.line);
+                            if miembro.line < *cur {
+                                *cur = miembro.line;
+                            }
+                        }
+                    }
+                    MiembroResuelto::Constante(f, n) => {
+                        if f != *rel {
+                            let targets = expandidas
+                                .entry((f.clone(), n.clone()))
+                                .or_insert_with_key(|(df, dn)| {
+                                    let mut targets: BTreeSet<String> = BTreeSet::new();
+                                    let mut vistos: BTreeSet<(String, String)> =
+                                        BTreeSet::new();
+                                    expandir_constante_19ey(
+                                        g,
+                                        idx,
+                                        &tablas,
+                                        &imports,
+                                        ts,
+                                        df,
+                                        dn,
+                                        &mut vistos,
+                                        &mut targets,
+                                    );
+                                    targets
+                                });
+                            for sid in targets.iter() {
+                                let fila = ViaUse {
+                                    origin: String::new(),
+                                    symbol: String::new(),
+                                    file: rel.clone(),
+                                    line: miembro.line,
+                                    via: miembro.name.clone(),
+                                };
+                                let lista = via_uses.entry(sid.clone()).or_default();
+                                if !lista.contains(&fila) {
+                                    lista.push(fila);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    g.const_member_lines = member_lines;
+    // Usos: identidad de la constante según el import o el namespace
+    // del archivo que la usa; el dueño sale del índice (sus locales
+    // tapan al nombre, como en cualquier sitio léxico).
+    // T-RUST-19FJ: una constante exportada por un paquete propio se usa
+    // en cientos de sitios; su definición y su expansión se buscan una
+    // vez por (archivo, nombre).
+    let mut definidas: BTreeMap<(String, String), Option<(String, String)>> = BTreeMap::new();
+    let mut definir = |g: &Graph, ts: &mut Option<&mut TsCtx>, sig: String, nombre: &str| {
+        definidas
+            .entry((sig, nombre.to_owned()))
+            .or_insert_with_key(|(sig, nombre)| {
+                const_destino_19ey(g, &tablas, ts, sig, nombre, 0, &mut BTreeSet::new())
+            })
+            .clone()
+    };
+    for (rel, facts) in facts_by_file {
+        for uso in &facts.const_uses {
+            let owner = idx.owner(rel, uso.line as i64);
+            if uso.spec.is_empty() {
+                if let Some(o) = owner {
+                    if idx
+                        .locales(o)
+                        .is_some_and(|ligados| ligados.contains(&uso.name))
+                    {
+                        continue;
+                    }
+                }
+            }
+            let destino_const = if !uso.spec.is_empty() {
+                resolver_spec_ts(rel, &uso.spec, g, ts, Some(uso.name.as_str())).and_then(|sig| {
+                    definir(g, ts, sig, &uso.name)
+                })
+            } else if tablas.get(rel).is_some_and(|m| m.contains_key(&uso.name)) {
+                Some((rel.clone(), uso.name.clone()))
+            } else if let Some((importado, spec)) =
+                imports.get(rel).and_then(|m| m.get(&uso.name)).cloned()
+            {
+                resolver_spec_ts(rel, &spec, g, ts, Some(importado.as_str())).and_then(|sig| {
+                    definir(g, ts, sig, &importado)
+                })
+            } else {
+                None
+            };
+            let Some((dfile, dname)) = destino_const else {
+                continue;
+            };
+            let targets = expandidas
+                .entry((dfile, dname))
+                .or_insert_with_key(|(dfile, dname)| {
+                    let mut targets: BTreeSet<String> = BTreeSet::new();
+                    let mut vistos: BTreeSet<(String, String)> = BTreeSet::new();
+                    expandir_constante_19ey(
+                        g,
+                        idx,
+                        &tablas,
+                        &imports,
+                        ts,
+                        dfile,
+                        dname,
+                        &mut vistos,
+                        &mut targets,
+                    );
+                    targets
+                });
+            let (origin, symbol) = match owner {
+                Some(o) => (idx.sym_key(o).to_owned(), idx.name(o).to_owned()),
+                None => (String::new(), String::new()),
+            };
+            for sid in targets.iter() {
+                let fila = ViaUse {
+                    origin: origin.clone(),
+                    symbol: symbol.clone(),
+                    file: rel.clone(),
+                    line: uso.line,
+                    via: uso.name.clone(),
+                };
+                let lista = via_uses.entry(sid.clone()).or_default();
+                if !lista.contains(&fila) {
+                    lista.push(fila);
+                }
+            }
+        }
+    }
+    for lista in via_uses.values_mut() {
+        lista.sort();
+        lista.dedup();
+    }
+    g.via_uses = via_uses;
+}
+
 /// Sigue la cadena de reexports desde `primero` buscando `importado`
 /// (T-RUST-19C retorno 1): explícitos con alias y `default`, `export *`
 /// (todos los nombrados, nunca default) y `export * as ns`. Con tope de
 /// profundidad y sin ciclos. Vacío cuando el barrel no lo reexporta: el
 /// llamante no debe caer al pase global (fail-closed).
+///
+/// Con contexto, el resultado se recuerda por (archivo, importado).
 fn destinos_por_cadena(
+    g: &Graph,
+    idx: &ResolveIndex,
+    ts: &mut Option<&mut TsCtx>,
+    primero: &str,
+    importado: &str,
+) -> Vec<String> {
+    if let Some(hit) = ts
+        .as_deref()
+        .and_then(|c| c.cadenas.get(primero))
+        .and_then(|m| m.get(importado))
+    {
+        return hit.clone();
+    }
+    let destinos = seguir_cadena(g, idx, ts, primero, importado);
+    if let Some(c) = ts.as_deref_mut() {
+        c.cadenas
+            .entry(primero.to_owned())
+            .or_default()
+            .insert(importado.to_owned(), destinos.clone());
+    }
+    destinos
+}
+
+/// El recorrido de [`destinos_por_cadena`], sin memoria.
+fn seguir_cadena(
     g: &Graph,
     idx: &ResolveIndex,
     ts: &mut Option<&mut TsCtx>,
@@ -3994,7 +6976,7 @@ fn destinos_por_cadena(
             if let Some(lst) = g.by_file.get(&arch) {
                 for sid in lst {
                     if let Some(s) = g.symbols.get(sid) {
-                        if idx.es_exportado(&arch, &s.name) {
+                        if idx.es_exportado(&arch, &s.name) && !g.dueno.contains_key(sid) {
                             destinos.insert(sid.clone());
                         }
                     }
@@ -4002,16 +6984,15 @@ fn destinos_por_cadena(
             }
             let reexps = g.reexports.get(&arch).cloned().unwrap_or_default();
             for (exp, orig, spec) in reexps {
-                let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts) else {
+                let siguiente = if exp == "*" || orig == "*" {
+                    "*"
+                } else {
+                    orig.as_str()
+                };
+                let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts, Some(siguiente)) else {
                     continue;
                 };
-                if exp == "*" {
-                    cola.push_back((sig, "*".to_owned(), prof + 1));
-                } else if orig == "*" {
-                    cola.push_back((sig, "*".to_owned(), prof + 1));
-                } else {
-                    cola.push_back((sig, orig, prof + 1));
-                }
+                cola.push_back((sig, siguiente.to_owned(), prof + 1));
             }
             continue;
         }
@@ -4028,13 +7009,13 @@ fn destinos_por_cadena(
                 }
                 if orig == "*" {
                     // `export * as default from`: el espacio vale como módulo.
-                    let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts) else {
+                    let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts, Some("*")) else {
                         continue;
                     };
                     cola.push_back((sig, "*".to_owned(), prof + 1));
                     continue;
                 }
-                let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts) else {
+                let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts, Some(orig.as_str())) else {
                     continue;
                 };
                 cola.push_back((sig, orig, prof + 1));
@@ -4042,7 +7023,20 @@ fn destinos_por_cadena(
             // `export * from` nunca reexporta default: no se sigue.
             continue;
         }
-        // Nombrado.
+        // Nombrado. T-RUST-19FF (punto 3): `export { a as b }` en el
+        // propio archivo — el importado `b` nombra al símbolo local `a`.
+        if let Some(local) = g
+            .export_aliases
+            .get(&arch)
+            .and_then(|m| m.get(&buscado))
+            .cloned()
+        {
+            let directos = directos_por_nombre(g, &arch, &local);
+            if !directos.is_empty() {
+                destinos.extend(directos);
+                continue;
+            }
+        }
         let directos = directos_por_nombre(g, &arch, &buscado);
         if !directos.is_empty() {
             destinos.extend(directos);
@@ -4052,12 +7046,14 @@ fn destinos_por_cadena(
         for (exp, orig, spec) in reexps {
             if exp == "*" {
                 // `export * from`: mismo nombre en el blanco.
-                let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts) else {
+                let Some(sig) =
+                    resolver_spec_ts(&arch, &spec, g, ts, Some(buscado.as_str())) else {
                     continue;
                 };
                 cola.push_back((sig, buscado.clone(), prof + 1));
             } else if exp == buscado {
-                let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts) else {
+                let siguiente = if orig == "*" { "*" } else { orig.as_str() };
+                let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts, Some(siguiente)) else {
                     continue;
                 };
                 if orig == "*" {
@@ -4071,6 +7067,182 @@ fn destinos_por_cadena(
         }
     }
     destinos.into_iter().collect()
+}
+
+/// The file `buscado` stands for when the chain from `primero` exports it as
+/// a whole module (`export * as buscado from "./x"`). `None` when it is
+/// anything else, or defined on the way.
+fn espacio_por_cadena(
+    g: &Graph,
+    ts: &mut Option<&mut TsCtx>,
+    primero: &str,
+    buscado: &str,
+) -> Option<String> {
+    let mut vistos: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut pila = vec![(primero.to_owned(), buscado.to_owned(), 0)];
+    while let Some((arch, nombre, prof)) = pila.pop() {
+        if prof > TOPE_REEXPORT || !vistos.insert((arch.clone(), nombre.clone())) {
+            continue;
+        }
+        if !directos_por_nombre(g, &arch, &nombre).is_empty() {
+            return None;
+        }
+        for (exp, orig, spec) in g.reexports.get(&arch).cloned().unwrap_or_default() {
+            let espacio = exp == nombre && orig == "*";
+            if !espacio && exp != nombre && (exp != "*" || nombre == "default") {
+                continue;
+            }
+            let sigue = if exp == "*" { nombre.clone() } else { orig };
+            if let Some(sig) = resolver_spec_ts(&arch, &spec, g, ts, Some(&sigue)) {
+                if espacio {
+                    return Some(sig);
+                }
+                pila.push((sig, sigue, prof + 1));
+            }
+        }
+    }
+    None
+}
+
+/// T-RUST-19FG (punto 4): `true` cuando el nombre `nombre` no lo define
+/// ningún archivo propio de la cadena que sale de `primero` (un barril
+/// con `export *` a otros archivos propios, siguiendo estrellas y
+/// reexportaciones explícitas del nombre hasta el tope de 19C) y la
+/// única fuente que queda es un paquete externo con certeza (19FA):
+/// un `export * from` o una reexportación explícita a ese paquete. Si
+/// un archivo propio define el nombre, gana el propio (`false`). Ante
+/// la duda —una fuente que no resuelve y no es externa con certeza,
+/// un `export * as ns`, el tope de cadena— `false`: como hoy.
+fn barrel_solo_externo(
+    g: &Graph,
+    ts: &mut Option<&mut TsCtx>,
+    primero: &str,
+    nombre: &str,
+) -> bool {
+    use std::collections::VecDeque;
+    let mut vistos: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut cola: VecDeque<(String, String, usize)> = VecDeque::new();
+    cola.push_back((primero.to_owned(), nombre.to_owned(), 0));
+    let mut hay_externo = false;
+    while let Some((arch, buscado, prof)) = cola.pop_front() {
+        if prof > TOPE_REEXPORT {
+            return false;
+        }
+        if !vistos.insert((arch.clone(), buscado.clone())) {
+            continue;
+        }
+        if !directos_por_nombre(g, &arch, &buscado).is_empty() {
+            return false;
+        }
+        for (exp, orig, spec) in g.reexports.get(&arch).cloned().unwrap_or_default() {
+            let es_fuente = exp == "*" || exp == buscado;
+            if !es_fuente {
+                continue;
+            }
+            if exp == buscado && orig == "*" {
+                return false;
+            }
+            let siguiente = if exp == "*" {
+                buscado.clone()
+            } else {
+                orig.clone()
+            };
+            match resolver_spec_ts(&arch, &spec, g, ts, Some(siguiente.as_str())) {
+                Some(sig) => {
+                    cola.push_back((sig, siguiente, prof + 1));
+                }
+                None => {
+                    let ext = ts
+                        .as_deref_mut()
+                        .is_some_and(|t| t.es_externo_cierto(&arch, &spec));
+                    if ext {
+                        hay_externo = true;
+                    } else {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    hay_externo
+}
+
+/// T-RUST-19FK (punto 3): `true` cuando `nombre` lo define un símbolo
+/// de nivel superior del archivo `primero` o de algún archivo que la
+/// cadena de reexportaciones de ese archivo alcanza (estrella,
+/// explícita o por namespace: `export * as ns`), siguiendo las
+/// reexportaciones con tope y sin ciclos. Es la prueba de que un
+/// receptor marcado con ese especificador sí lleva al destino
+/// (`ns.f()`, también por una cadena de namespace); si ningún
+/// archivo de la cadena define el nombre, el receptor es un valor
+/// importado (objeto, enum, instancia) y el acceso no es firme para
+/// el homónimo de otro archivo. Ante la duda —la cadena supera el
+/// tope— `true`: como hasta hoy. Memoizado en el contexto.
+fn nombre_definido_en_cadena(
+    g: &Graph,
+    ts: &mut Option<&mut TsCtx>,
+    primero: &str,
+    nombre: &str,
+) -> bool {
+    let clave = (primero.to_owned(), nombre.to_owned());
+    if let Some(hit) = ts.as_deref().and_then(|c| c.definidos.get(&clave)) {
+        return *hit;
+    }
+    let definido = {
+        use std::collections::VecDeque;
+        // T-RUST-19FK retorno (caso 2): el nombre buscado viaja por la
+        // cadena y un reexporte con alias (`export { f as efe } from
+        // "…"`) lo traduce al nombre original en el archivo destino.
+        // El resto de los reexportes se sigue como hasta hoy (estrella
+        // y namespace conservan el nombre buscado).
+        let mut vistos: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut cola: VecDeque<(String, String, usize)> = VecDeque::new();
+        cola.push_back((primero.to_owned(), nombre.to_owned(), 0));
+        let mut hallado = false;
+        while let Some((arch, buscado, prof)) = cola.pop_front() {
+            if prof > TOPE_REEXPORT {
+                hallado = true;
+                break;
+            }
+            if !vistos.insert((arch.clone(), buscado.clone())) {
+                continue;
+            }
+            let por_alias = g
+                .export_aliases
+                .get(&arch)
+                .and_then(|m| m.get(&buscado))
+                .is_some_and(|local| {
+                    directos_por_nombre(g, &arch, local)
+                        .iter()
+                        .any(|sid| g.top_level.contains(sid))
+                });
+            if por_alias
+                || directos_por_nombre(g, &arch, &buscado)
+                    .iter()
+                    .any(|sid| g.top_level.contains(sid))
+            {
+                hallado = true;
+                break;
+            }
+            for (exp, orig, spec) in g.reexports.get(&arch).cloned().unwrap_or_default() {
+                let siguiente = if exp == buscado && orig != "*" {
+                    orig.clone()
+                } else {
+                    buscado.clone()
+                };
+                let Some(sig) =
+                    resolver_spec_ts(&arch, &spec, g, ts, Some(siguiente.as_str())) else {
+                    continue;
+                };
+                cola.push_back((sig, siguiente, prof + 1));
+            }
+        }
+        hallado
+    };
+    if let Some(c) = ts.as_deref_mut() {
+        c.definidos.insert(clave, definido);
+    }
+    definido
 }
 
 /// Arista de import estático no relativo (T-RUST-19B): el especificador ya
@@ -4103,7 +7275,8 @@ fn refer_ts_estatico(
     if importado == "*" {
         return false;
     }
-    let Some(archivo) = ts.resolver(rel, spec, &g.by_file) else {
+    let mut ts_opt: Option<&mut TsCtx> = Some(&mut *ts);
+    let Some(archivo) = resolver_spec_ts(rel, spec, g, &mut ts_opt, Some(importado)) else {
         return false;
     };
     if lexico {
@@ -4113,9 +7286,7 @@ fn refer_ts_estatico(
             }
         }
     }
-    let mut ts_opt: Option<&mut TsCtx> = Some(ts);
-    // Re-préstamo para la cadena (el resolver ya consumió uno).
-    // `ts` sigue vivo en el llamante vía reborrow del `&mut`.
+    // `ts_opt` sigue vivo en el llamante vía reborrow del `&mut`.
     let destinos = sym_ids(
         idx,
         destinos_por_cadena(g, idx, &mut ts_opt, &archivo, importado),
@@ -4176,10 +7347,10 @@ fn refer_ts_dinamico(
     if literal.is_empty() {
         return;
     }
-    let Some(archivo) = resolver_espec(rel, literal, &g.by_file, (*ts).as_deref_mut()) else {
+    let buscado = if name.is_empty() { "default" } else { name };
+    let Some(archivo) = resolver_spec_ts(rel, literal, g, ts, Some(buscado)) else {
         return;
     };
-    let buscado = if name.is_empty() { "default" } else { name };
     let destinos = sym_ids(idx, destinos_por_cadena(g, idx, ts, &archivo, buscado));
     emitir_ts_resuelto(out, rel, line, fuerza, name, &destinos, es_llamada);
 }
@@ -4195,6 +7366,15 @@ struct TsFiltro {
     es_modulo: bool,
     importado: bool,
     lexico: bool,
+    /// T-RUST-19FA: el nombre viene de un paquete externo con certeza
+    /// (`TsCtx::es_externo_cierto`): solo sobreviven los destinos del
+    /// mismo archivo (una función local homónima sigue recibiendo sus
+    /// usos); ningún símbolo de otro archivo recibe el sitio.
+    externo: bool,
+    /// Miembro de un valor cualquiera en un `.js` (`valor.nombre`): un
+    /// valor no lleva a la variable suelta de otro script. La excepción,
+    /// el objeto global (`window.nombre`), la descarta el llamante.
+    miembro_js: bool,
 }
 
 /// T-RUST-19C: el pase global por nombre de la fila TypeScript (reglas 0
@@ -4221,6 +7401,26 @@ fn filtrar_ts(
 ) -> Vec<SymId> {
     let rel_id = idx.file_sym(rel);
     let mut mismos: Vec<SymId> = Vec::new();
+    // Un nombre suelto nunca es un método.
+    let libres: Vec<SymId>;
+    let targets = if f.lexico && targets.iter().any(|&t| idx.es_metodo(t)) {
+        libres = targets.iter().copied().filter(|&t| !idx.es_metodo(t)).collect();
+        &libres[..]
+    } else {
+        targets
+    };
+    // T-RUST-19FA: paquete externo con certeza — el sitio no llega a
+    // ningún símbolo de otro archivo, ni firme ni ambiguo; los del
+    // propio archivo quedan como hoy.
+    if f.externo {
+        mismos.extend(
+            targets
+                .iter()
+                .copied()
+                .filter(|&t| idx.file_of(t) == rel_id),
+        );
+        return mismos;
+    }
     if f.importado {
         let mut fuera: Vec<SymId> = Vec::new();
         for &t in targets {
@@ -4229,6 +7429,12 @@ fn filtrar_ts(
             } else {
                 fuera.push(t);
             }
+        }
+        // El módulo no se conoce: el nombre no lleva a lo que otro archivo
+        // no exporta. Descartar a los demás no vuelve cierto al que queda.
+        let exportados = fuera.iter().filter(|&&t| idx.importable(t)).count();
+        if exportados != 1 {
+            fuera.retain(|&t| idx.importable(t));
         }
         mismos.extend(fuera);
         return mismos;
@@ -4239,13 +7445,22 @@ fn filtrar_ts(
             .copied()
             .filter(|&t| idx.file_of(t) == rel_id),
     );
+    // En JavaScript, un nombre suelto declarado en el nivel superior del
+    // propio archivo es ese: ningún homónimo de otro archivo compite.
+    if f.lexico
+        && mcview_extract::is_javascript_path(rel)
+        && mismos.iter().any(|&t| idx.top_level(t))
+    {
+        return mismos;
+    }
     let banderas = ResolveIndex::banderas(name.chars().count() == 1, f.es_modulo, f.lexico);
     let externos = idx.candidatos_externos(clave, targets, banderas);
     mismos.extend(
         externos
             .iter()
             .copied()
-            .filter(|&t| idx.file_of(t) != rel_id),
+            .filter(|&t| idx.file_of(t) != rel_id)
+            .filter(|&t| !(f.miembro_js && idx.es_suelto_de_script(t))),
     );
     mismos
 }
@@ -4281,7 +7496,7 @@ fn refer_ts_importado(
             }
         }
     }
-    let Some(archivo) = resolver_espec(rel, spec, &g.by_file, ts.as_deref_mut()) else {
+    let Some(archivo) = resolver_spec_ts(rel, spec, g, &mut ts, Some(importado)) else {
         return false;
     };
     let destinos = sym_ids(
@@ -4290,6 +7505,234 @@ fn refer_ts_importado(
     );
     emitir_ts_resuelto(out, rel, line, fuerza, name, &destinos, es_llamada);
     true
+}
+
+/// T-RUST-19FJ: archivos (rel a root) de un módulo Python escrito como
+/// especificador punteado. Relativo (con puntos iniciales): la ruta
+/// exacta desde el paquete del llamante, con o sin `__init__.py` — el
+/// paquete de un archivo es su carpeta, y el de un `__init__.py`, su
+/// propia carpeta. Absoluto: los archivos cuyo sufijo de ruta es ese
+/// módulo (raíz de imports en una subcarpeta incluida: `src/pk/impl.py`
+/// casa con `pk.impl`).
+fn archivos_modulo_py(
+    spec: &str,
+    desde: &str,
+    sufijo: &BTreeMap<String, Vec<String>>,
+    existe: &dyn Fn(&str) -> bool,
+) -> Vec<String> {
+    let puntos = spec.chars().take_while(|c| *c == '.').count();
+    if puntos == 0 {
+        return sufijo.get(spec).cloned().unwrap_or_default();
+    }
+    let dir = dir_de(desde);
+    let mut segs: Vec<&str> = if dir.is_empty() {
+        Vec::new()
+    } else {
+        dir.split('/').collect()
+    };
+    let cortar = puntos - 1;
+    if cortar > segs.len() {
+        return Vec::new();
+    }
+    segs.truncate(segs.len() - cortar);
+    let resto = &spec[puntos..];
+    if !resto.is_empty() {
+        segs.extend(resto.split('.'));
+    }
+    let ruta = segs.join("/");
+    let mut out: Vec<String> = Vec::new();
+    for cand in [
+        if ruta.is_empty() {
+            "__init__.py".to_owned()
+        } else {
+            format!("{ruta}.py")
+        },
+        if ruta.is_empty() {
+            "__init__.py".to_owned()
+        } else {
+            format!("{ruta}/__init__.py")
+        },
+    ] {
+        if existe(&cand) && !out.contains(&cand) {
+            out.push(cand);
+        }
+    }
+    out
+}
+
+/// T-RUST-19FJ: a qué declaración de nivel de módulo llega `nombre`
+/// buscado en `archivo`, siguiendo la cadena de reexportes de nivel de
+/// módulo (`from … import … as nombre`, `from … import *`) hasta quien
+/// lo declara. Con visited (un ciclo de reexportes termina en vacío, sin
+/// pánico) y sin inventar: un archivo que no declara ni reexporta el
+/// nombre no aporta destino.
+fn destino_py(
+    g: &Graph,
+    enlaces: &BTreeMap<String, Vec<mcview_facts::PyImport>>,
+    sufijo: &BTreeMap<String, Vec<String>>,
+    archivo: &str,
+    nombre: &str,
+    vistos: &mut BTreeSet<(String, String)>,
+) -> Vec<String> {
+    if !vistos.insert((archivo.to_owned(), nombre.to_owned())) {
+        return Vec::new();
+    }
+    let directos: Vec<String> = g
+        .by_file
+        .get(archivo)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|sid| {
+            g.top_level.contains(sid)
+                && g.symbols.get(sid).is_some_and(|s| s.name == nombre)
+        })
+        .collect();
+    if !directos.is_empty() {
+        return directos;
+    }
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    if let Some(ligs) = enlaces.get(archivo) {
+        for l in ligs {
+            if l.local == nombre && l.imported != "*" {
+                for f in archivos_modulo_py(&l.spec, archivo, sufijo, &|a| g.by_file.contains_key(a)) {
+                    out.extend(destino_py(g, enlaces, sufijo, &f, &l.imported, vistos));
+                }
+            }
+        }
+        for l in ligs {
+            if l.imported == "*" {
+                for f in archivos_modulo_py(&l.spec, archivo, sufijo, &|a| g.by_file.contains_key(a)) {
+                    out.extend(destino_py(g, enlaces, sufijo, &f, nombre, vistos));
+                }
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// T-RUST-19FJ: destinos de los enlaces de un sitio marcado
+/// (`(especificador, importado)`; importado `"*"` busca el propio nombre
+/// del sitio) y si algún módulo resolvió a un archivo del proyecto. Sin
+/// destino con módulo resuelto, el llamante no inventa arista.
+fn resolver_ligaduras_py(
+    g: &Graph,
+    enlaces: &BTreeMap<String, Vec<mcview_facts::PyImport>>,
+    sufijo: &BTreeMap<String, Vec<String>>,
+    desde: &str,
+    buscado: &str,
+    ligaduras: &[(String, String)],
+) -> (Vec<String>, bool) {
+    let mut destinos: BTreeSet<String> = BTreeSet::new();
+    let mut resuelto = false;
+    for (spec, importado) in ligaduras {
+        let archivos = archivos_modulo_py(spec, desde, sufijo, &|a| g.by_file.contains_key(a));
+        if archivos.is_empty() {
+            continue;
+        }
+        resuelto = true;
+        let nombre = if importado == "*" {
+            buscado
+        } else {
+            importado.as_str()
+        };
+        for f in &archivos {
+            let mut vistos = BTreeSet::new();
+            destinos.extend(destino_py(g, enlaces, sufijo, f, nombre, &mut vistos));
+        }
+    }
+    (destinos.into_iter().collect(), resuelto)
+}
+
+/// T-RUST-19FJ: un acceso `modulo.miembro` sobre un módulo absoluto
+/// propio (`m.f()`, `impl.f()`, `pk.dom.impl.f()`): la ruta del sitio
+/// lleva el módulo ligado más los atributos intermedios, y el miembro
+/// es el nombre del sitio. El prefijo de módulo más largo que resuelve
+/// a un archivo manda cuando no hay intermedios — con destino (firme si
+/// es único) o sin él (el módulo existe pero no declara el miembro: sin
+/// arista). Un miembro compuesto (`modulo.Clase.metodo`) no se toca:
+/// devuelve `false` y sigue el pase de siempre. `true` = sitio consumido.
+#[allow(clippy::too_many_arguments)]
+fn resolver_atributo_py(
+    g: &Graph,
+    idx: &ResolveIndex,
+    out: &mut BuildOut<'_>,
+    enlaces: &BTreeMap<String, Vec<mcview_facts::PyImport>>,
+    sufijo: &BTreeMap<String, Vec<String>>,
+    rel: &str,
+    name: &str,
+    line: i64,
+    fuerza: f64,
+    es_llamada: bool,
+    route: &str,
+) -> bool {
+    let segs: Vec<&str> = route.split('.').collect();
+    for k in (1..=segs.len()).rev() {
+        let pref = segs[..k].join(".");
+        let Some(archivos) = sufijo.get(&pref) else {
+            continue;
+        };
+        if k < segs.len() {
+            return false;
+        }
+        let mut destinos: BTreeSet<String> = BTreeSet::new();
+        for f in archivos {
+            let mut vistos = BTreeSet::new();
+            destinos.extend(destino_py(g, enlaces, sufijo, f, name, &mut vistos));
+        }
+        if !destinos.is_empty() {
+            let destinos = sym_ids(idx, destinos.into_iter().collect());
+            emitir_ts_resuelto(out, rel, line, fuerza, name, &destinos, es_llamada);
+        }
+        return true;
+    }
+    false
+}
+
+/// T-RUST-19FJ: la misma resolución para un acceso sobre un módulo
+/// ligado por import relativo, cuya ruta completa viaja en el sitio
+/// (`.impl.f`, `..x.Clase`): el prefijo relativo más largo que resuelve
+/// a un archivo manda, como en [`resolver_atributo_py`].
+#[allow(clippy::too_many_arguments)]
+fn resolver_atributo_py_rel(
+    g: &Graph,
+    idx: &ResolveIndex,
+    out: &mut BuildOut<'_>,
+    enlaces: &BTreeMap<String, Vec<mcview_facts::PyImport>>,
+    sufijo: &BTreeMap<String, Vec<String>>,
+    rel: &str,
+    name: &str,
+    line: i64,
+    fuerza: f64,
+    es_llamada: bool,
+    route: &str,
+) -> bool {
+    let puntos = route.chars().take_while(|c| *c == '.').count();
+    if puntos == 0 {
+        return false;
+    }
+    let segs: Vec<&str> = route[puntos..].split('.').collect();
+    for k in (1..=segs.len()).rev() {
+        let spec = format!("{}{}", ".".repeat(puntos), segs[..k].join("."));
+        let archivos = archivos_modulo_py(&spec, rel, sufijo, &|a| g.by_file.contains_key(a));
+        if archivos.is_empty() {
+            continue;
+        }
+        if k < segs.len() {
+            return false;
+        }
+        let mut destinos: BTreeSet<String> = BTreeSet::new();
+        for f in &archivos {
+            let mut vistos = BTreeSet::new();
+            destinos.extend(destino_py(g, enlaces, sufijo, f, name, &mut vistos));
+        }
+        if !destinos.is_empty() {
+            let destinos = sym_ids(idx, destinos.into_iter().collect());
+            emitir_ts_resuelto(out, rel, line, fuerza, name, &destinos, es_llamada);
+        }
+        return true;
+    }
+    false
 }
 
 /// T-RUST-19DB: arista de un sitio `globals()["nombre"]` de Python. Solo el
@@ -4362,16 +7805,18 @@ fn refer(
     rs_uses: &BTreeSet<String>,
     rs_glob: bool,
     ts: Option<&TsFiltro>,
+    debil_si_libre: bool,
     es_macro: bool,
     origin: &str,
     sintetica: Option<(String, String)>,
     es_llamada: bool,
+    alias_tipos: &TypeAliasIndex,
 ) {
     if let Some(ctx) = rs_ctx {
         let path = ctx.normalizar_ruta(path);
         refer_rust(
             g, idx, out, rel, line, name, fuerza, lexico, &path, alias, ctx, rs_uses, rs_glob,
-            es_macro, origin, sintetica, es_llamada,
+            es_macro, origin, sintetica, es_llamada, alias_tipos,
         );
         return;
     }
@@ -4379,7 +7824,7 @@ fn refer(
     // receptor tipado; la etiqueta sale de la misma decisión de abajo.
     let snap = out.snap_site(idx.owner(rel, line), line, name, lexico, es_llamada);
     refer_sin_rust(
-        g, idx, out, rel, line, name, fuerza, lexico, path, alias, ts,
+        g, idx, out, rel, line, name, fuerza, lexico, path, alias, ts, debil_si_libre,
     );
     out.finish_site(snap, "unresolved", None);
 }
@@ -4397,13 +7842,16 @@ fn refer_sin_rust(
     path: &str,
     alias: Option<&BTreeMap<String, String>>,
     ts: Option<&TsFiltro>,
+    debil_si_libre: bool,
 ) {
     // El alias es fallback, nunca override: solo si el nombre directo no resolvió.
-    let (clave, targets) = match idx.by_name_targets(name) {
+    // T-RUST-19FR: el pase ofrece solo candidatos de la familia del sitio.
+    let fam_sitio = mcview_extract::language_family_for_path(rel);
+    let (clave, targets) = match idx.by_name_targets(name, fam_sitio) {
         Some(hit) => hit,
         None => match alias
             .and_then(|a| a.get(name))
-            .and_then(|real| idx.by_name_targets(real))
+            .and_then(|real| idx.by_name_targets(real, fam_sitio))
         {
             Some(hit) => hit,
             None => return,
@@ -4414,7 +7862,12 @@ fn refer_sin_rust(
     }
 
     let source = idx.owner(rel, line);
-    if let Some(src) = source {
+    // Python: una función interna es un local, pero es también un símbolo.
+    let interna = (lexico && fam_sitio == Some("python"))
+        .then(|| idx.interna(rel, line, targets))
+        .flatten();
+    let targets = interna.as_ref().map_or(targets, std::slice::from_ref);
+    if let Some(src) = source.filter(|_| interna.is_none()) {
         // El recorte por local es para lecturas simples: una ruta calificada
         // por trait/tipo es despacho, no la lectura del local (arriba).
         if lexico && !despacho_calificado(path, name) {
@@ -4424,9 +7877,20 @@ fn refer_sin_rust(
         }
     }
 
-    // T-RUST-19C: la fila TypeScript filtra el pase global (reglas 0 y 2);
-    // el resto de lenguajes entra intacto.
-    let filtrados: Option<Vec<SymId>> = ts.map(|f| filtrar_ts(idx, rel, name, clave, targets, f));
+    // La función interna de más arriba ya es la que el sitio alcanza.
+    let nombrable = |t: SymId| interna.is_some() || idx.nombrable_suelto(t, rel, line);
+    // T-RUST-19C: la fila TypeScript filtra el pase global (reglas 0 y 2).
+    // En Python, un nombre suelto declarado en el nivel superior del propio
+    // archivo es ese: ningún homónimo de otro archivo compite.
+    let filtrados: Option<Vec<SymId>> = match ts {
+        Some(f) => Some(filtrar_ts(idx, rel, name, clave, targets, f)),
+        None if lexico && fam_sitio == Some("python") => {
+            let propio = |t: &SymId| idx.file(*t) == rel && idx.top_level(*t);
+            let propios: Vec<SymId> = targets.iter().copied().filter(propio).collect();
+            (!propios.is_empty()).then_some(propios)
+        }
+        None => None,
+    };
     let targets: &[SymId] = match &filtrados {
         Some(v) => {
             if v.is_empty() {
@@ -4436,7 +7900,31 @@ fn refer_sin_rust(
         }
         None => targets,
     };
-    let unambiguous = targets.len() == 1;
+    // T-RUST-19FG (punto 2): `valor.nombre` sobre un valor de origen
+    // desconocido no es uso firme de una función libre: una función de
+    // módulo no se alcanza por un valor cualquiera. Queda ambiguo
+    // (`by-name-only`, sin arista firme), igual que los casos sin
+    // certeza. Los métodos conservan su resolución (no son libres) y
+    // un receptor conocido (módulo, tabla) conserva la firmeza.
+    // `debil_si_libre` lo calcula el llamante por lenguaje: en TS, la
+    // ausencia de receptor de módulo conocido; en Python, la marca
+    // explícita de valor desconocido del extractor.
+    // T-RUST-19FK: la misma regla cubre clase, tipo y constante de
+    // nivel superior como destino, y el llamante la pide también
+    // cuando el receptor marcado no lleva al destino (punto 3:
+    // receptor importado que no es módulo). Sigue sin tocar a los
+    // métodos: un miembro sí se alcanza por su receptor.
+    // En TypeScript un método solo se afirma por el tipo de su receptor.
+    let debil_libre = !lexico
+        && targets.len() == 1
+        && (debil_si_libre && idx.es_objetivo_tras_punto(targets[0])
+            || ts.is_some() && idx.es_metodo(targets[0]));
+    // Python: el nombre viene de un paquete de fuera, o solo hay un método
+    // que este sitio no puede nombrar. Queda como duda.
+    let ajeno_py = lexico
+        && fam_sitio == Some("python")
+        && (debil_si_libre || targets.iter().any(|&t| !nombrable(t)));
+    let unambiguous = targets.len() == 1 && !debil_libre && !ajeno_py;
     let cuota = fuerza / targets.len() as f64;
     let metodo_nativo = !lexico && is_builtin_method(name);
     out.begin_site(
@@ -4788,6 +8276,11 @@ fn destinos_en_dir(
             if dir_de(&s.file) != dir {
                 continue;
             }
+            // T-RUST-19FR: un homónimo de otro lenguaje en el mismo
+            // directorio no es un destino Go.
+            if !misma_familia(&s.file, "go") {
+                continue;
+            }
             if !llamante_es_test && s.file.ends_with("_test.go") {
                 continue;
             }
@@ -4799,6 +8292,33 @@ fn destinos_en_dir(
     }
     out.sort();
     out
+}
+
+/// Emite el uso de un método cuyo receptor tiene tipo conocido, igual en
+/// todos los lenguajes.
+#[allow(clippy::too_many_arguments)]
+fn emitir_receptor(
+    idx: &ResolveIndex,
+    out: &mut BuildOut<'_>,
+    rel: &str,
+    linea: i64,
+    nombre: &str,
+    fuerza: f64,
+    es_llamada: bool,
+    d: &receptor::Destino,
+) {
+    let dueno = idx.owner(rel, linea);
+    let snap = out.snap_site(dueno, linea, nombre, false, es_llamada);
+    let destinos = sym_ids(idx, d.metodos.clone());
+    if !destinos.is_empty() {
+        let cuota = fuerza / destinos.len() as f64;
+        let firme = idx.one_destination(&destinos);
+        out.begin_site(nombre, d.origen, Some(d.tipo.clone()));
+        out.emit_symbol_edges(
+            dueno, rel, linea, &destinos, &[], cuota, cuota, firme, false,
+        );
+    }
+    out.finish_site(snap, "unresolved", None);
 }
 
 /// Emite la arista Go ya resuelta (dueño u `module_refs` a nivel de
@@ -4813,6 +8333,7 @@ fn emitir_go(
     destinos: Vec<String>,
     nativo: bool,
     por_paquete: bool,
+    debil: bool,
     nombre_sitio: &str,
 ) {
     if destinos.is_empty() {
@@ -4820,14 +8341,17 @@ fn emitir_go(
     }
     let destinos = sym_ids(idx, destinos);
     let cuota = fuerza / destinos.len() as f64;
-    let uni = destinos.len() == 1;
+    let uni = idx.one_destination(&destinos);
+    // T-RUST-19FG: un destino único que es función libre alcanzada por
+    // un receptor desconocido no es firme, aunque haya uno solo.
+    let firme = uni && !nativo && !debil;
     // T-RUST-19BE: resuelto dentro de un paquete/import concreto frente
     // al pase global por nombre.
     out.begin_site(
         nombre_sitio,
-        if por_paquete {
+        if por_paquete && !debil {
             "qualified-path"
-        } else if uni && !nativo {
+        } else if firme {
             // 19BE rework: a single firm destination is not the weak
             // `by-name-only` split; the name has one definition here.
             "unique-name"
@@ -4844,15 +8368,17 @@ fn emitir_go(
         &[],
         cuota,
         cuota,
-        uni && !nativo,
+        firme,
         false,
     );
 }
 
 /// Resolución Go acotada por paquete (T-RUST-19AM):
 /// * `pkg.F` con `pkg` importado resuelve al paquete del import
-///   (ruta del módulo + directorio) y solo a lo exportado; sin dir
-///   conocido cae al pase por nombre (fail-open, como hoy).
+///   (ruta del módulo + directorio) y solo a lo exportado; un paquete
+///   fuera del módulo con `go.mod` presente es externo con certeza
+///   (T-RUST-19FG) y no atribuye nada; sin dir conocido cae al pase
+///   por nombre (fail-open, como hoy).
 /// * `x.M` con receptor no importado resuelve por tipo obvio cuando el
 ///   mismo paquete lo desambigua y si no por nombre, como los otros
 ///   lenguajes (aproximación documentada: sin hechos de tipos de
@@ -4875,11 +8401,12 @@ fn refer_go(
     lexico: bool,
     camino: &str,
     es_llamada: bool,
+    ajeno: bool,
 ) {
     // T-RUST-19BE: foto de entrada/salida del sitio.
     let snap = out.snap_site(idx.owner(rel, linea), linea, nombre, lexico, es_llamada);
     refer_go_inner(
-        g, idx, out, rel, facts, go, linea, nombre, fuerza, lexico, camino,
+        g, idx, out, rel, facts, go, linea, nombre, fuerza, lexico, camino, ajeno,
     );
     out.finish_site(snap, "unresolved", None);
 }
@@ -4897,6 +8424,7 @@ fn refer_go_inner(
     fuerza: f64,
     lexico: bool,
     camino: &str,
+    ajeno: bool,
 ) {
     if lexico {
         if let Some(src) = idx.owner(rel, linea) {
@@ -4909,25 +8437,63 @@ fn refer_go_inner(
     let llamante_es_test = rel.ends_with("_test.go");
     let mut import_dir: BTreeMap<&str, String> = BTreeMap::new();
     let mut punto: Vec<String> = Vec::new();
+    // T-RUST-19FG (punto 1, Go): un import cuyo paquete no cae bajo la
+    // ruta del módulo del `go.mod` es un paquete externo con certeza
+    // (estándar o de terceros: sin símbolos en el árbol). Sin `go.mod`
+    // no hay certeza y se mantiene el fail-open de hoy.
+    let mut import_externo: BTreeSet<&str> = BTreeSet::new();
     for (local, (_importado, spec)) in &facts.imports {
         if local == "_" {
             continue;
         }
-        let Some(d) = go.dir_de_spec(spec) else {
-            continue;
-        };
-        if local == "." {
-            punto.push(d);
-        } else {
-            import_dir.insert(local.as_str(), d);
+        match go.dir_de_spec(spec) {
+            Some(d) => {
+                if local == "." {
+                    punto.push(d);
+                } else {
+                    import_dir.insert(local.as_str(), d);
+                }
+            }
+            None => {
+                if go.modulo.is_some() && local != "." {
+                    import_externo.insert(local.as_str());
+                }
+            }
         }
     }
+    // T-RUST-19FG trampa: un local con el mismo nombre que el paquete
+    // importado tapa al paquete en su ámbito (`json := …` hace que
+    // `json.Marshal` sea un acceso sobre un valor, no el paquete).
+    let tapado_op = |op: &str| {
+        idx.owner(rel, linea)
+            .and_then(|src| idx.locales(src))
+            .is_some_and(|ligado| ligado.contains(op))
+    };
+    // T-RUST-19FR: el pase global Go solo ofrece candidatos Go.
+    let por_nombre_go = |nombre: &str| -> Vec<String> {
+        g.by_name
+            .get(nombre)
+            .map(|ids| {
+                ids.iter()
+                    .filter(|sid| {
+                        g.symbols
+                            .get(*sid)
+                            .is_some_and(|s| misma_familia(&s.file, "go"))
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
     // T-RUST-19BE: `por_paquete` marca si un paquete/import concreto
     // acotó el destino (qualified-path) o mandó el pase global.
-    let (destinos, por_paquete): (Vec<String>, bool) = if camino.is_empty() {
+    // T-RUST-19FG: `desconocido` marca el acceso sobre un receptor de
+    // origen desconocido (no un paquete importado): si todos sus
+    // destinos son funciones libres, la arista queda ambigua.
+    let (destinos, por_paquete, desconocido): (Vec<String>, bool, bool) = if camino.is_empty() {
         let mismos = destinos_en_dir(g, &dir, nombre, false, llamante_es_test);
         if !mismos.is_empty() {
-            (mismos, true)
+            (mismos, true, false)
         } else {
             let mut pts = Vec::new();
             for d in &punto {
@@ -4935,11 +8501,11 @@ fn refer_go_inner(
             }
             if !pts.is_empty() {
                 pts.sort();
-                (pts, true)
+                (pts, true, false)
             } else if go.modulo.is_none() {
-                (g.by_name.get(nombre).cloned().unwrap_or_default(), false)
+                (por_nombre_go(nombre), false, false)
             } else {
-                (Vec::new(), false)
+                (Vec::new(), false, false)
             }
         }
     } else {
@@ -4948,29 +8514,56 @@ fn refer_go_inner(
             .and_then(|p| p.strip_suffix('.'));
         match operando {
             Some(op) if !op.is_empty() && !op.contains('.') => {
-                if let Some(d) = import_dir.get(op) {
-                    (destinos_en_dir(g, d, nombre, true, llamante_es_test), true)
+                if !tapado_op(op) && import_externo.contains(op) {
+                    // Paquete externo con certeza: el miembro no es
+                    // uso de ningún símbolo propio.
+                    (Vec::new(), true, false)
+                } else if !tapado_op(op) && import_dir.get(op).is_some() {
+                    let d = import_dir.get(op).expect("recién mirado").clone();
+                    (destinos_en_dir(g, &d, nombre, true, llamante_es_test), true, false)
                 } else {
                     // Receptor con tipo no obvio: por nombre con el
                     // paquete propio primero (como los otros lenguajes).
                     let mismos = destinos_en_dir(g, &dir, nombre, false, llamante_es_test);
                     if !mismos.is_empty() {
-                        (mismos, true)
+                        (mismos, true, true)
                     } else {
-                        (g.by_name.get(nombre).cloned().unwrap_or_default(), false)
+                        (por_nombre_go(nombre), false, true)
                     }
                 }
             }
             _ => {
                 let mismos = destinos_en_dir(g, &dir, nombre, false, llamante_es_test);
                 if !mismos.is_empty() {
-                    (mismos, true)
+                    (mismos, true, true)
                 } else {
-                    (g.by_name.get(nombre).cloned().unwrap_or_default(), false)
+                    (por_nombre_go(nombre), false, true)
                 }
             }
         }
     };
+    // `F()` y `pkg.F()` nunca nombran un método, y `x.F` nunca una función
+    // suelta: si hay de los dos, sobran los que la forma no puede nombrar.
+    let quiere_metodo = desconocido;
+    let calzan: Vec<String> = destinos
+        .iter()
+        .filter(|sid| g.dueno.contains_key(*sid) == quiere_metodo)
+        .cloned()
+        .collect();
+    let destinos = if calzan.is_empty() { destinos } else { calzan };
+    // T-RUST-19FG (punto 2, Go): `valor.nombre` con receptor
+    // desconocido y destinos que son todos funciones libres queda
+    // ambiguo; un método entre los destinos conserva lo de hoy.
+    let debil = ajeno
+        || desconocido
+            && !destinos.is_empty()
+            && destinos.iter().all(|sid| {
+                g.symbols.get(sid).is_some_and(|s| {
+                    s.kind == "function"
+                        && g.top_level.contains(sid)
+                        && !g.dueno.contains_key(sid)
+                })
+            });
     emitir_go(
         idx,
         out,
@@ -4980,6 +8573,7 @@ fn refer_go_inner(
         destinos,
         !lexico && is_builtin_method(nombre),
         por_paquete,
+        debil,
         nombre,
     );
 }
@@ -5088,6 +8682,10 @@ fn enlazar_embebidos_go(g: &mut Graph, go: &mut GoCtx) {
     let mut tipos: BTreeMap<(String, String), String> = BTreeMap::new();
     let mut metodos: BTreeMap<(String, String), Vec<(i64, String)>> = BTreeMap::new();
     for (sid, s) in &g.symbols {
+        // T-RUST-19FR: solo tipos Go (familia desconocida pasa).
+        if !misma_familia(&s.file, "go") {
+            continue;
+        }
         let dir = dir_de(&s.file).to_owned();
         if s.kind == "type" {
             tipos.insert((dir, s.name.clone()), sid.clone());
@@ -5095,6 +8693,9 @@ fn enlazar_embebidos_go(g: &mut Graph, go: &mut GoCtx) {
     }
     for (sid, dueno) in &g.dueno {
         if let Some(s) = g.symbols.get(sid) {
+            if !misma_familia(&s.file, "go") {
+                continue;
+            }
             metodos
                 .entry((dir_de(&s.file).to_owned(), dueno.clone()))
                 .or_default()
@@ -5625,11 +9226,7 @@ mod tests {
         // declarado en el `[dependencies]` del llamante no crea arista —
         // ni débil (`_rs_crate_ok` en `rs.py`). Al declararlo, la arista
         // aparece y es débil (nombre pelado sin `use` ni ruta: ambiguo).
-        let root = std::env::temp_dir().join(format!(
-            "mcview-graph-07f-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = crate::tmp_test::fixture("graph-07f");
         for (dir, name) in [("aa", "aa"), ("bb", "bb")] {
             let d = root.join("crates").join(dir);
             std::fs::create_dir_all(&d).expect("tempdir crates");
@@ -5649,7 +9246,7 @@ mod tests {
         map.insert("crates/bb/src/lib.rs".to_string(), fb);
         let mut cfg = test_config();
         cfg.language = "rust".to_string();
-        cfg.root = root.clone();
+        cfg.root = root.to_path_buf();
         let caller = "crates/aa/src/lib.rs:1:caller";
         let target = "crates/bb/src/lib.rs:1:target_bb";
 

@@ -104,7 +104,7 @@ fn default_name(path: &str) -> String {
 /// The receiver's owner type: the first parameter's type with `*`,
 /// qualification and generic arguments stripped (`*Server` → `Server`,
 /// `pkg.T[X]` → `T`).
-fn receiver_owner(recv: Node, src: &str) -> String {
+pub(crate) fn receiver_owner(recv: Node, src: &str) -> String {
     let param = children_of(recv)
         .into_iter()
         .find(|c| c.kind() == "parameter_declaration");
@@ -144,7 +144,7 @@ const PREDECLARADOS_GO: &[&str] = &[
     "uint", "uint16", "uint32", "uint64", "uint8", "uintptr",
 ];
 
-fn es_predeclarado_go(name: &str) -> bool {
+pub(crate) fn es_predeclarado_go(name: &str) -> bool {
     PREDECLARADOS_GO.binary_search(&name).is_ok()
 }
 
@@ -1421,6 +1421,8 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
         }
     }
 
+    let tipos = crate::go_receptores::tipos_go(root, src, &imports);
+
     Some(FileFacts {
         symbols,
         locales,
@@ -1432,6 +1434,7 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
         blocks: Vec::new(),
         default_exports: Vec::new(),
         named_exports,
+        export_aliases: BTreeMap::new(),
         strings: Vec::new(),
         is_module: false,
         imports,
@@ -1444,9 +1447,14 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
         waits: Vec::new(),
         suspense: Vec::new(),
         directive: String::new(),
-        decl_fields: Vec::new(),
+        decl_fields: tipos.decl_fields,
         pattern_receivers: Vec::new(),
-        deferred_receivers: Vec::new(),
-        fn_returns: Vec::new(),
+        deferred_receivers: tipos.deferred_receivers,
+        fn_returns: tipos.fn_returns,
+        type_aliases: Vec::new(),
+        const_tables: Vec::new(),
+        const_uses: Vec::new(),
+        py_imports: Vec::new(),
+        types: Default::default(),
     })
 }

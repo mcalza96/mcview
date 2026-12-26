@@ -74,7 +74,7 @@
 //! all, absolute cross-crate calls included.
 
 use crate::children_of;
-use mcview_facts::{blank_strings_and_comments, BlockEntry, CfgCond, DeclField, DecoratorEntry, DeferredReceiver, FileFacts, FnReturn, ImplMethod, is_macro_noise, LocaleScope, macro_bare_calls, MacroUse, MethodOwner, PatternReceiver, ReceiverStep, RefSite, SkeletonEntry, StringLit, SymbolFact};
+use mcview_facts::{blank_strings_and_comments, BlockEntry, CfgCond, DeclField, DecoratorEntry, DeferredReceiver, FileFacts, FnReturn, ImplMethod, is_macro_noise, LocaleScope, macro_bare_calls, MacroUse, MethodOwner, PatternReceiver, ReceiverStep, RefSite, SkeletonEntry, StringLit, SymbolFact, TypeAlias};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::{Node, Point};
 
@@ -344,6 +344,92 @@ fn closure_shadowed(
     false
 }
 
+/// T-RUST-19EU: nombres que liga una función con la posición desde la que
+/// ligan (parámetros: desde su patrón; `let`: desde el fin de su
+/// declaración, así el lado derecho de `let x = x()` todavía nombra al
+/// símbolo; `for`/brazo de `match`: desde el cuerpo). Sin bajar a
+/// funciones, clausuras ni módulos anidados, como `own_bound`.
+fn bound_positions(fn_node: Node, src: &str) -> BTreeMap<String, usize> {
+    fn registrar(out: &mut BTreeMap<String, usize>, pat: Node, desde: usize, src: &str) {
+        let mut nombres = BTreeSet::new();
+        pattern_names(pat, src, &mut nombres);
+        for nombre in nombres {
+            let entrada = out.entry(nombre).or_insert(desde);
+            if desde < *entrada {
+                *entrada = desde;
+            }
+        }
+    }
+    let mut out: BTreeMap<String, usize> = BTreeMap::new();
+    if let Some(params) = fn_node.child_by_field_name("parameters") {
+        for p in children_of(params) {
+            match p.kind() {
+                "self_parameter" => {
+                    out.entry("self".to_owned())
+                        .or_insert_with(|| p.end_byte());
+                }
+                "parameter" => {
+                    if let Some(pat) = p.child_by_field_name("pattern") {
+                        let desde = pat.end_byte();
+                        registrar(&mut out, pat, desde, src);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut stack: Vec<Node> = children_of(fn_node);
+    while let Some(n) = stack.pop() {
+        match n.kind() {
+            "function_item"
+            | "function_signature_item"
+            | "closure_expression"
+            | "mod_item"
+            | "impl_item"
+            | "trait_item" => continue,
+            "let_declaration" | "let_condition" => {
+                if let Some(pat) = n.child_by_field_name("pattern") {
+                    let desde = n.end_byte();
+                    registrar(&mut out, pat, desde, src);
+                }
+            }
+            "for_expression" | "match_arm" => {
+                if let Some(pat) = n.child_by_field_name("pattern") {
+                    let desde = n
+                        .child_by_field_name("body")
+                        .map(|b| b.start_byte())
+                        .unwrap_or_else(|| pat.end_byte());
+                    registrar(&mut out, pat, desde, src);
+                }
+            }
+            _ => {}
+        }
+        stack.extend(children_of(n));
+    }
+    out
+}
+
+/// T-RUST-19EU: si el nombre pelado `name` en `node` ya lo ligó la función
+/// envolvente en ese punto (parámetro o `let` anterior). El grafo recorta
+/// esos sitios por `locales`, pero un nombre pelado que resolvió a una
+/// ruta calificada (mismo archivo o `use`) ya no se distinguía de una ruta
+/// escrita: el extractor deja el sitio pelado (`path` vacío) y el recorte
+/// del grafo lo descarta como siempre. Una ruta escrita (`a::f()`, dos o
+/// más segmentos) no pasa por acá, y el lado derecho de un `let` tampoco
+/// (`let x = x()` todavía llama al símbolo).
+fn ligado_en_fn(
+    node: Node,
+    name: &str,
+    parents: &HashMap<usize, Node>,
+    fn_bound_pos: &HashMap<usize, BTreeMap<String, usize>>,
+) -> bool {
+    let pos = node.start_byte();
+    enclosing_fn(node, parents)
+        .and_then(|f| fn_bound_pos.get(&f.id()))
+        .and_then(|b| b.get(name))
+        .is_some_and(|&desde| pos >= desde)
+}
+
 /// Whether a call's function is a bare identifier (through turbofish and
 /// parentheses), as opposed to a path (`x::m()`) or a method (`y.x()`),
 /// which keep counting even when a closure binds the name (19EF Do 4).
@@ -400,7 +486,7 @@ fn constructed_type(node: Node, src: &str) -> Option<String> {
 /// Segments of a path node, outermost first: `super::real::cita` →
 /// `["super", "real", "cita"]`. `None` only for non-paths (generics live
 /// on the parent `generic_function`, never here).
-fn path_segments(node: Node, src: &str) -> Option<Vec<String>> {
+pub(crate) fn path_segments(node: Node, src: &str) -> Option<Vec<String>> {
     match node.kind() {
         "identifier" | "type_identifier" | "self" | "super" | "crate" => {
             Some(vec![text(node, src).to_owned()])
@@ -726,7 +812,7 @@ fn qualifier_of(segs: &[String]) -> Option<(String, Vec<String>)> {
 /// Prelude type names that never name a same-file symbol unless the file
 /// defines them itself: a bare `Option`/`Result` type use must not
 /// weak-match a user type of the same name in a sibling file.
-const PRELUDE_TYPES: &[&str] = &["String", "Vec", "Box", "Option", "Result"];
+pub(crate) const PRELUDE_TYPES: &[&str] = &["String", "Vec", "Box", "Option", "Result"];
 
 /// Whether a type-position identifier is a use of a named type
 /// (T-RUST-04Q3 (a)): field types, parameter/return/let annotations,
@@ -1489,6 +1575,29 @@ fn receiver_local_type(
     let name = text(v, src);
     let ty = env.get(name)?.clone();
     Some((ty, env_origin.get(name).copied().unwrap_or("annotation")))
+}
+
+/// The type of a receiver written as a value: the unit struct in
+/// `backend::Memory.open()` or the enum in `Mode::Fast.label()`. A name in
+/// capitals (`LIMIT.get()`) is a constant and says nothing about its type.
+fn receiver_unit_value(call: Node, src: &str) -> Option<Vec<String>> {
+    let func = call.child_by_field_name("function")?;
+    if func.kind() != "field_expression" {
+        return None;
+    }
+    let v = transparent_base(func.child_by_field_name("value")?, src)?;
+    if !matches!(v.kind(), "identifier" | "scoped_identifier") {
+        return None;
+    }
+    let segs = path_segments(v, src)?;
+    let last = segs.last()?;
+    if !starts_upper(last) || !last.chars().any(|c| c.is_ascii_lowercase()) {
+        return None;
+    }
+    if matches!(segs[0].as_str(), "Self" | "std" | "core" | "alloc") {
+        return None;
+    }
+    struct_type_segs(&segs)
 }
 
 /// T-RUST-19DK: la base de un receptor a través de paréntesis, referencias y
@@ -3065,7 +3174,12 @@ fn macro_bare_idents(token_text: &str) -> Vec<(usize, String)> {
         let word = &clean[i..j];
         let prev_imm = if i == 0 { b'\0' } else { bytes[i - 1] };
         let next_imm = if j >= bytes.len() { b'\0' } else { bytes[j] };
-        if !is_macro_noise(word)
+        // `x.name` without a call is a field, never the function of that name.
+        let campo = prev_imm == b'.'
+            && (i < 2 || bytes[i - 2] != b'.')
+            && next_sig(bytes, j) != Some(b'(');
+        if !campo
+            && !is_macro_noise(word)
             && !prev_is_path_sep(bytes, i)
             && next_sig(bytes, j) != Some(b':')
             && next_imm != b'!'
@@ -3173,6 +3287,12 @@ fn use_argument(node: Node) -> Option<Node> {
 /// fail-open for them through its own glob flag.
 fn use_bindings(arg: Node, prefix: &[String], src: &str, out: &mut Vec<(String, Vec<String>)>) {
     match arg.kind() {
+        // `use a::b::{self, C};` binds the module `b` itself.
+        "self" => {
+            if let Some(last) = prefix.last() {
+                out.push((last.clone(), prefix.to_vec()));
+            }
+        }
         "identifier" => {
             let t = text(arg, src).to_owned();
             if !t.is_empty() {
@@ -3198,6 +3318,10 @@ fn use_bindings(arg: Node, prefix: &[String], src: &str, out: &mut Vec<(String, 
                 if let Some(segs) = path_segments(p, src) {
                     let mut full = prefix.to_vec();
                     full.extend(segs);
+                    // `{self as m}` names the prefix, not a child `self`.
+                    if full.len() > 1 && full.last().is_some_and(|s| s == "self") {
+                        full.pop();
+                    }
                     out.push((text(a, src).to_owned(), full));
                 }
             }
@@ -3242,7 +3366,7 @@ fn use_bindings(arg: Node, prefix: &[String], src: &str, out: &mut Vec<(String, 
 /// is kept as written (external crate). `None` = not resolvable
 /// per-file (bare unknown names, `Self::`, `super::` past the root):
 /// the consumer falls back to the bare name.
-fn resolve_path(
+pub(crate) fn resolve_path(
     caller: &[String],
     own_crate: Option<&str>,
     use_map: &BTreeMap<String, Vec<String>>,
@@ -4465,6 +4589,12 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         .iter()
         .map(|&n| (n.id(), own_bound(n, src)))
         .collect();
+    // T-RUST-19EU: las mismas ligaduras con su posición, para no pelar el
+    // lado derecho de un `let x = x()` (ver `bound_positions`).
+    let fn_bound_pos: HashMap<usize, BTreeMap<String, usize>> = function_nodes
+        .iter()
+        .map(|&n| (n.id(), bound_positions(n, src)))
+        .collect();
 
     // T-RUST-19M: métodos dentro de `impl Trait for Tipo`, en orden de
     // walk. T-RUST-19AE (d): también los tipos y consts asociados
@@ -4611,6 +4741,80 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
             .map(|p| p.join("::"))
             .unwrap_or_default()
     };
+
+    // T-RUST-19EP retorno: alias de tipo de nivel de módulo y el tipo
+    // de su lado derecho ya desenvuelto (`Bolsa<i32>` → `Bolsa`, `&Bolsa`
+    // → `Bolsa`), con su ruta resuelta en el contexto del definidor.
+    // Los asociados de un `impl`/`trait` no viajan: no son el tipo de
+    // ningún receptor.
+    let mut type_aliases: Vec<TypeAlias> = Vec::new();
+    for ((&n, sym), _test) in symbol_nodes
+        .iter()
+        .zip(symbols.iter())
+        .zip(symbol_test.iter())
+    {
+        if n.kind() != "type_item" {
+            continue;
+        }
+        let Some(mut rhs) = n.child_by_field_name("type") else {
+            continue;
+        };
+        let mut asociado = false;
+        let mut cur = n;
+        while let Some(p) = parent_in(cur, &parents) {
+            if matches!(p.kind(), "impl_item" | "trait_item") {
+                asociado = true;
+                break;
+            }
+            if matches!(p.kind(), "source_file" | "mod_item") {
+                break;
+            }
+            cur = p;
+        }
+        if asociado {
+            continue;
+        }
+        loop {
+            match rhs.kind() {
+                "generic_type" | "reference_type" => {
+                    let Some(siguiente) = rhs.child_by_field_name("type") else {
+                        break;
+                    };
+                    rhs = siguiente;
+                }
+                "parenthesized_type" => {
+                    let Some(siguiente) =
+                        children_of(rhs).into_iter().find(|c| c.is_named())
+                    else {
+                        break;
+                    };
+                    rhs = siguiente;
+                }
+                _ => break,
+            }
+        }
+        let Some(segs) = path_segments(rhs, src) else {
+            continue;
+        };
+        let Some(target_name) = segs.last().cloned() else {
+            continue;
+        };
+        if target_name.is_empty() || target_name == "_" || target_name == "Self" {
+            continue;
+        }
+        let target_path = resolve_site(rhs, Some(segs));
+        type_aliases.push(TypeAlias {
+            line: sym.line,
+            name: sym.name.clone(),
+            module: sym.module.clone(),
+            target_name: target_name.clone(),
+            target_path: if target_path.is_empty() {
+                target_name
+            } else {
+                target_path
+            },
+        });
+    }
 
     // Same-file struct fields, for trait-indicated receivers through
     // `self.f.m()` / `ctx.f.m()` chains (T-RUST-04Q3 (c)).
@@ -4921,6 +5125,10 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                 let name = func.and_then(|f| callee_name(f, src));
                 let mut segs = func.and_then(|f| call_path_segments(f, src));
                 let written_path = segs.is_some();
+                // T-RUST-19EU: nombre pelado tal como se escribió (un
+                // segmento); la síntesis por receptor de abajo pisa `segs`
+                // solo cuando no había ruta escrita.
+                let pelado = segs.as_ref().is_some_and(|s| s.len() == 1);
                 if let Some(name) = name {
                     // T-RUST-19EF: llamar por el nombre pelado a la variable
                     // que la clausura liga (`|x| x()`) no es uso del símbolo
@@ -5015,6 +5223,24 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                             }
                         }
                         if segs.is_none() {
+                            if let Some(mut full) = receiver_unit_value(n, src) {
+                                let tipo = full.last().cloned().unwrap_or_default();
+                                if full.len() > 1
+                                    || project_type(
+                                        &tipo,
+                                        None,
+                                        &same_file,
+                                        &use_map,
+                                        own_crate.as_deref(),
+                                    )
+                                {
+                                    full.push(name.clone());
+                                    segs = Some(full);
+                                    origin = "constructor".to_owned();
+                                }
+                            }
+                        }
+                        if segs.is_none() {
                             if let Some(tr) = method_receiver_trait(
                                 n,
                                 src,
@@ -5068,7 +5294,14 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         } else {
                             None
                         };
-                        let path = resolve_site(n, segs);
+                        let mut path = resolve_site(n, segs);
+                        // T-RUST-19EU: el pelado que liga la función es la
+                        // variable, no el símbolo homónimo al que su ruta
+                        // resolvió (mismo archivo/`use`): viaja pelado y el
+                        // recorte por locales del grafo lo descarta.
+                        if pelado && ligado_en_fn(n, &name, &parents, &fn_bound_pos) {
+                            path = String::new();
+                        }
                         // T-RUST-04Q4: una llamada por receptor (`obj.m()`)
                         // no es una lectura léxica de un local —como el
                         // atributo en la fila Python, `lexico=false`—: un
@@ -5484,6 +5717,11 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                     }
                 }
             }
+            // `'name`, as a lifetime or as a loop label, is not a use of the
+            // function `name`.
+            "identifier"
+                if parent_in(n, &parents)
+                    .is_some_and(|p| matches!(p.kind(), "lifetime" | "label")) => {}
             "identifier" => {
                 // T-RUST-04Q2 T0: a name in expression position (`for x
                 // in CONST`, `.unwrap_or(CONST)`) is a use of the
@@ -5529,7 +5767,14 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         if !variable_ligada {
                             let segs = segs.or_else(|| Some(vec![name.clone()]));
                             let qualifier = segs.as_ref().and_then(|s| qualifier_of(s));
-                            let path = resolve_site(n, segs);
+                            let mut path = resolve_site(n, segs);
+                            // T-RUST-19EU: igual que la llamada pelada: si
+                            // la función liga el nombre, la lectura es la
+                            // variable y viaja sin ruta para que el recorte
+                            // por locales la descarte.
+                            if pelado && ligado_en_fn(n, &name, &parents, &fn_bound_pos) {
+                                path = String::new();
+                            }
                             ref_sites.push(RefSite {
                                 is_call: false,
                                 line: line_of(n),
@@ -5669,6 +5914,18 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         });
     }
 
+    let types = crate::rust_receptores::tipos_rust(
+        root,
+        src,
+        crate::rust_receptores::Vista {
+            base: &file_base,
+            own_crate: own_crate.as_deref(),
+            use_map: &use_map,
+            mod_decls: &mod_decls,
+            same_file: &same_file,
+            con_glob: nodes.iter().any(|n| n.kind() == "use_wildcard"),
+        },
+    );
     Some(FileFacts {
         symbols,
         locales,
@@ -5683,6 +5940,8 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         // T-RUST-18T retorno: solo TS registra named-exports (los hechos de
         // Python/Rust no llevan señal de export nombrado).
         named_exports: Vec::new(),
+        // T-RUST-19FF: solo la fila TypeScript registra alias de export.
+        export_aliases: BTreeMap::new(),
         strings,
         // T-RUST-19C: solo la fila TypeScript distingue módulos, enlaces
         // de import y ambientes.
@@ -5707,6 +5966,11 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         // T-RUST-19BD: receptores diferidos y retornos declarados.
         deferred_receivers,
         fn_returns,
+        type_aliases,
+        const_tables: Vec::new(),
+        const_uses: Vec::new(),
+        py_imports: Vec::new(),
+        types,
     })
 }
 

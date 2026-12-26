@@ -28,6 +28,97 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
             }
         }
     }
+    // T-RUST-19EV: a symbol target starts with the symbol itself — its
+    // file and line, its state and who uses it — firm uses first, the
+    // same-file ones apart, ambiguous ones counted apart. The sections
+    // after this block still describe the file (point 3), and say so.
+    if !r.symbol_targets.is_empty() {
+        const TOPE_USOS: usize = 8;
+        fn uso_linea(u: &mcview_views::orient::SymbolUse) -> String {
+            let quien = if u.module_ref {
+                "(module-level)".to_owned()
+            } else {
+                display(&u.symbol)
+            };
+            let marca = if u.product { "[product]" } else { "[test]" };
+            // T-RUST-19EY: uso indirecto por constante, en la misma fila.
+            let via = if u.via.is_empty() {
+                String::new()
+            } else {
+                format!(" (via {})", display(&u.via))
+            };
+            if u.line > 0 {
+                format!("← {quien}  {}:{} {marca}{via}", display(&u.file), u.line)
+            } else {
+                format!("← {quien}  {} {marca}{via}", display(&u.file))
+            }
+        }
+        for st in &r.symbol_targets {
+            println!("\n  ── THE SYMBOL ─────────────────────────────────────────────────");
+            println!(
+                "    {}  {}  {}",
+                display(&st.symbol),
+                display(&format!("{}:{}", st.file, st.line)),
+                st.state
+            );
+            let same: Vec<&mcview_views::orient::SymbolUse> =
+                st.uses.iter().filter(|u| u.same_file).collect();
+            let external: Vec<&mcview_views::orient::SymbolUse> =
+                st.uses.iter().filter(|u| !u.same_file).collect();
+            if st.uses.is_empty() && st.ambiguous_uses.is_empty() {
+                println!("    firm uses: none — nobody uses this symbol.");
+            } else if st.uses.is_empty() {
+                println!("    firm uses: none — only the ambiguous ones below.");
+            } else {
+                let extra = if same.is_empty() {
+                    String::new()
+                } else {
+                    format!("; {} of them in the same file, shown apart below", same.len())
+                };
+                println!(
+                    "    firm uses: {} files ({} in production){extra}",
+                    st.firm_users, st.firm_users_production
+                );
+                for u in external.iter().take(TOPE_USOS) {
+                    println!("      {}", uso_linea(u));
+                }
+                if external.len() > TOPE_USOS {
+                    println!(
+                        "      … and {} more firm uses (full list in --json)",
+                        external.len() - TOPE_USOS
+                    );
+                }
+                if !same.is_empty() {
+                    println!("    same file:");
+                    for u in same.iter().take(TOPE_USOS) {
+                        println!("      {}", uso_linea(u));
+                    }
+                    if same.len() > TOPE_USOS {
+                        println!(
+                            "      … and {} more same-file uses (full list in --json)",
+                            same.len() - TOPE_USOS
+                        );
+                    }
+                }
+            }
+            if !st.ambiguous_uses.is_empty() {
+                println!(
+                    "    ambiguous ({}): weak evidence only, not counted as firm:",
+                    st.ambiguous_uses.len()
+                );
+                for u in st.ambiguous_uses.iter().take(TOPE_USOS) {
+                    println!("      {}", uso_linea(u));
+                }
+                if st.ambiguous_uses.len() > TOPE_USOS {
+                    println!(
+                        "      … and {} more ambiguous (full list in --json)",
+                        st.ambiguous_uses.len() - TOPE_USOS
+                    );
+                }
+            }
+        }
+        println!("\n  (the rest of this brief describes the file, not only this symbol)");
+    }
     println!(
         "  {} files · {} symbols · {:.2}% of the project's mass\n",
         r.files.len(),
@@ -477,9 +568,272 @@ fn print_procedencia(
     }
 }
 
+/// One impact row in text (T-RUST-19EZ, since 0.7.0): who arrives,
+/// where, and the next step toward the target, with its distance.
+fn impacto_linea(r: &mcview_views::orient::ImpactRow) -> String {
+    let quien = if r.module_ref {
+        "(module-level)".to_owned()
+    } else {
+        display(&r.symbol)
+    };
+    let via = if r.via.is_empty() {
+        String::new()
+    } else {
+        format!(" (via {})", display(&r.via))
+    };
+    let mismo = if r.same_file { " (same file)" } else { "" };
+    let donde = if r.line > 0 {
+        format!("{}:{}", display(&r.file), r.line)
+    } else {
+        display(&r.file)
+    };
+    // T-RUST-19FC (since 0.7.0): the proof of this step — the real
+    // use line and its text, when the row carries one.
+    let prueba = if r.uses_text.is_empty() {
+        String::new()
+    } else if r.uses_line > 0 {
+        format!(
+            " — {}:{}: \"{}\"",
+            display(&r.file),
+            r.uses_line,
+            display(&r.uses_text)
+        )
+    } else {
+        format!(" — \"{}\"", display(&r.uses_text))
+    };
+    format!(
+        "← {quien}  {donde}{via}{mismo} → uses {} (distance {}){prueba}",
+        display(&r.uses),
+        r.distance
+    )
+}
+
+/// The `evidence` block in text (T-RUST-19FC, since 0.7.0): steps
+/// followed by class, and the ambiguous uses of the whole chain
+/// with the ones already in listed files. Where the doubts that
+/// fall outside the list can be looked at stays in `not assured`
+/// right below; this line does not repeat it.
+fn impacto_evidence_linea(imp: &mcview_views::orient::SymbolImpact) -> String {
+    let ev = &imp.evidence;
+    let mut partes = format!("{} direct steps", ev.direct_steps);
+    if ev.via_steps > 0 {
+        partes.push_str(&format!(", {} via module-level constants", ev.via_steps));
+    }
+    if ev.module_steps > 0 {
+        partes.push_str(&format!(", {} module-level", ev.module_steps));
+    }
+    format!(
+        "  evidence: {partes}; {} ambiguous uses ({} in listed files)",
+        ev.ambiguous_uses, ev.ambiguous_in_listed_files
+    )
+}
+
+/// Files reached only through a type that the text output names.
+const MAX_TYPE_ONLY: usize = 10;
+
+/// `--orient <file>::<symbol> --impact` in text (T-RUST-19EZ, since
+/// 0.7.0): only the symbol header and the chain — product first, the
+/// rest apart with its own total, every row (no cap, except for what is
+/// reached only through a type), and a
+/// `not assured` section only when there is something to warn about.
+fn print_impact(
+    impacts: &[mcview_views::orient::SymbolImpact],
+    scope: Option<&mcview_views::orient::ImpactScope>,
+) {
+    // T-RUST-19FB (since 0.7.0): the measured scope, once per
+    // answer, before any per-symbol chain.
+    if let Some(scope) = scope {
+        println!("\n  scope: root {}", display(&scope.root));
+        if scope.files_by_language.is_empty() {
+            println!("    files by language: none");
+        } else {
+            let por_lenguaje: Vec<String> = scope
+                .files_by_language
+                .iter()
+                .map(|(lang, n)| format!("{lang} {n}"))
+                .collect();
+            println!("    files by language: {}", por_lenguaje.join(", "));
+        }
+        // T-RUST-19FS (punto 3): the JavaScript files left unread for
+        // exceeding 256 KB are counted next to the per-language files.
+        if scope.js_omitted > 0 {
+            println!(
+                "    JavaScript files not read (> 256 KB): {}",
+                scope.js_omitted
+            );
+        }
+        if scope.tests_declared {
+            println!("    tests: declared in [areas]");
+        } else {
+            println!("    tests: {}", display(&scope.note));
+        }
+    }
+    for imp in impacts {
+        println!(
+            "\n  IMPACT — {}   {}:{}   {}",
+            display(&imp.symbol),
+            display(&imp.file),
+            imp.line,
+            imp.state
+        );
+        // T-RUST-19FB (since 0.7.0): every reached product file,
+        // paths only, right after the symbol header.
+        if imp.product_files.is_empty() {
+            println!("  product files: (none)");
+        } else {
+            println!("  product files:");
+            for f in &imp.product_files {
+                println!("    {}", display(f));
+            }
+        }
+        if imp.product.is_empty() && imp.other.is_empty() && imp.type_only.is_none() {
+            println!(
+                "  no firm uses — nothing reaches this symbol with firm evidence; \
+                 that alone does not prove it is safe to delete."
+            );
+        } else {
+            println!("  product: {} files", imp.product_total);
+            for r in &imp.product {
+                println!("    {}", impacto_linea(r));
+            }
+            println!("  other: {} files", imp.other_total);
+            for r in &imp.other {
+                println!("    {}", impacto_linea(r));
+            }
+        }
+        if let Some(t) = &imp.type_only {
+            println!(
+                "  only through a type: {} product files, {} other — they use the type or \
+                 trait, but no use of this function was seen there; check before counting them:",
+                t.product_total, t.other_total
+            );
+            // A widely used type would bury the files that do use the
+            // function: the nearest ones here, all of them in `--json`.
+            for r in t.product.iter().chain(&t.other).take(MAX_TYPE_ONLY) {
+                println!("    {}", impacto_linea(r));
+            }
+            let resto = (t.product_total + t.other_total).saturating_sub(MAX_TYPE_ONLY);
+            if resto > 0 {
+                println!("    … and {resto} more files (`--json` lists them)");
+            }
+        }
+        println!("{}", impacto_evidence_linea(imp));
+        if imp.ambiguous.is_some() || !imp.module_terminated.is_empty() {
+            println!("  not assured:");
+            if let Some(dudas) = &imp.ambiguous {
+                println!(
+                    "    {} ambiguous uses, not followed, in {} files not listed above:",
+                    dudas.uses_total, dudas.files_total
+                );
+                for d in &dudas.files {
+                    let quien = if d.symbol.is_empty() {
+                        "(module-level)".to_owned()
+                    } else {
+                        display(&d.symbol)
+                    };
+                    let donde = if d.line > 0 {
+                        format!("{}:{}", display(&d.file), d.line)
+                    } else {
+                        display(&d.file)
+                    };
+                    let cuantos =
+                        if d.uses > 1 { format!(" ({} uses)", d.uses) } else { String::new() };
+                    println!("      ? {quien}  {donde}{cuantos}");
+                }
+                if dudas.files_total > dudas.files.len() {
+                    println!("      … and {} more files", dudas.files_total - dudas.files.len());
+                }
+            }
+            for end in &imp.module_terminated {
+                let donde = if end.line > 0 {
+                    format!("{}:{}", display(&end.file), end.line)
+                } else {
+                    display(&end.file)
+                };
+                let importers: Vec<String> =
+                    end.importers.iter().map(|f| display(f)).collect();
+                let resto = end.importers_total - end.importers.len();
+                let mas = if resto > 0 { format!(" … and {resto} more") } else { String::new() };
+                println!(
+                    "    branch ends at a module-level use in {donde} (uses {}); \
+                     {} files not listed above import it: {}{mas}",
+                    display(&end.uses),
+                    end.importers_total,
+                    importers.join(", ")
+                );
+            }
+        }
+    }
+}
+
+/// `--orient <file>::<symbol> --impact` (T-RUST-19EZ, since 0.7.0):
+/// the impact chain alone, in text or JSON, with the same error
+/// shapes `--orient` gives (unresolved target exits 2).
+fn run_impact(ctx: &mut Ctx) {
+    let target = ctx.args.orient.clone().expect("orient target present");
+    let as_json = ctx.args.json;
+    match ctx.index.impact(&target) {
+        Err(mcview_views::orient::OrientError::Resolve {
+            error,
+            modules,
+            coincidencias,
+        }) => {
+            if as_json {
+                let out = serde_json::json!({
+                    "error": error,
+                    "modules": modules,
+                    "coincidencias": coincidencias,
+                });
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json_for_display(out)).unwrap()
+                );
+            } else {
+                print_orient_error(&mut std::io::stderr(), &error, &modules, &coincidencias);
+            }
+            std::process::exit(2);
+        }
+        Err(mcview_views::orient::OrientError::Message { error }) => {
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json_for_display(
+                        serde_json::json!({"error": error})
+                    ))
+                    .unwrap()
+                );
+            } else {
+                eprintln!("mcview: {}", mcview_views::display_message(&error));
+            }
+            std::process::exit(2);
+        }
+        Ok(impacts) => {
+            let scope = ctx.index.impact_scope();
+            if as_json {
+                let out = serde_json::json!({
+                    "target": target,
+                    "kind": "symbol",
+                    "impact": impacts,
+                    "scope": scope,
+                });
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json_for_display(out)).unwrap()
+                );
+            } else {
+                print_impact(&impacts, Some(&scope));
+            }
+        }
+    }
+}
+
 pub(crate) fn run(ctx: &mut Ctx) {
     let args = &ctx.args;
     let Some(target) = &args.orient else { return };
+    if args.impact {
+        run_impact(ctx);
+        return;
+    }
     let index = &mut ctx.index;
     let cfg_path = ctx.cfg_path.clone();
     match index.orient_with(target, !args.no_twins) {
@@ -578,21 +932,12 @@ pub(crate) fn run(ctx: &mut Ctx) {
             }
             if args.html {
                 if let Some(fd) = &flow_data {
-                    let files_set: BTreeSet<String> =
-                        brief.files.iter().cloned().collect();
-                    let seq = mcview_views::flow::mermaid_sequence(
-                        &fd.outcome,
-                        &brief.target,
-                        9,
-                    );
-                    let map = mcview_views::flow::mermaid(
-                        &fd.outcome,
-                        &brief.target,
-                        &fd.usan,
-                        &fd.depende,
-                        &mcview_views::flow::internal_parts(&files_set, 5),
-                    );
-                    let comando = std::env::args().collect::<Vec<_>>().join(" ");
+                    // The page names the tool, never the binary's path.
+                    let mut comando = "mcview".to_owned();
+                    for arg in std::env::args().skip(1) {
+                        comando.push(' ');
+                        comando.push_str(&arg);
+                    }
                     let bf = mcview_views::page::BriefFlow {
                         flow: &fd.outcome,
                         usan: &fd.usan,
@@ -601,7 +946,7 @@ pub(crate) fn run(ctx: &mut Ctx) {
                     };
                     println!(
                         "{}",
-                        mcview_views::page::render(&brief, Some(bf), &seq, &map, &comando)
+                        mcview_views::page::render(&brief, Some(bf), &comando)
                     );
                     return;
                 }

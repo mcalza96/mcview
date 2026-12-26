@@ -72,6 +72,9 @@ on purpose, regenerate it and name the file in the commit message, with the reas
 MCVIEW_BLESS=1 cargo test -p <crate> --test <test>
 ```
 
+The `views` tests link as one program (`crates/views/tests/it/`), so there
+`<test>` is the module filter instead: `cargo test -p mcview-views --test it <module>`.
+
 If you did not expect it to change, that is a result worth looking at, not a file to update.
 
 ## Using AI tools

@@ -52,18 +52,124 @@ pub fn is_git_tree(dir: &Path) -> bool {
     dir.join(".git").symlink_metadata().is_ok()
 }
 
+/// T-SEG-05, la única regla para un archivo fuente alcanzado por un
+/// enlace: se lee solo si su destino real queda dentro de la raíz del
+/// proyecto. `es_enlace` lo dice quien camina (`file_type` o el
+/// `symlink_metadata` que ya pagó por la huella), así un archivo común
+/// no paga ni un stat ni un `canonicalize` extra, y `root_canon` se
+/// calcula una vez por caminata. Sin raíz real o sin destino real
+/// (enlace roto) no hay prueba de estar dentro: no vale.
+pub fn enlace_archivo_dentro(root_canon: Option<&Path>, path: &Path, es_enlace: bool) -> bool {
+    if !es_enlace {
+        return true;
+    }
+    let (Some(root), Some(real)) = (root_canon, canon(path)) else {
+        return false;
+    };
+    real.starts_with(root)
+}
+
+/// T-SEG-05: el aviso que cuenta los archivos omitidos por la regla de
+/// arriba, una línea por caminata que omitió alguno.
+pub fn avisar_enlaces_omitidos(omitidos: usize) {
+    if omitidos > 0 {
+        eprintln!(
+            "warning: {omitidos} source file(s) omitted: symbolic link target missing or outside the project root"
+        );
+    }
+}
+
+/// T-SEG-04: whether this process met a symbolic link inside `.mcview`.
+/// The rule only records it here; whoever presents to the user (the CLI)
+/// prints the one-line warning. The hook never does.
+static STATE_LINK_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Takes (and clears) the «a link inside `.mcview` was not followed» flag.
+pub fn take_state_link_seen() -> bool {
+    STATE_LINK_SEEN.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// T-SEG-04, la única regla de estado: una ruta bajo `.mcview/` es
+/// válida solo si ningún componente, desde `.mcview` hasta el último
+/// (archivo incluido), es un enlace simbólico. En Windows `is_symlink`
+/// cubre también el punto de unión y no confunde una carpeta de
+/// OneDrive. Un componente que todavía no existe no invalida: lo creará `create_dir_all` como carpeta real. Fuera de `.mcview/`
+/// la regla no mira (un proyecto alcanzado por un enlace funciona
+/// igual). Al fallar, deja el aviso registrado para la CLI.
+pub fn state_path_ok(path: &Path) -> bool {
+    let Some(mcview) = path
+        .ancestors()
+        .find(|a| a.file_name().is_some_and(|n| n == ".mcview"))
+    else {
+        return true;
+    };
+    let Ok(rel) = path.strip_prefix(mcview) else {
+        return true;
+    };
+    let mut actual = mcview.to_path_buf();
+    let mut prefijos = vec![actual.clone()];
+    for c in rel.components() {
+        actual.push(c.as_os_str());
+        prefijos.push(actual.clone());
+    }
+    for p in &prefijos {
+        if let Ok(m) = std::fs::symlink_metadata(p) {
+            if m.file_type().is_symlink() {
+                STATE_LINK_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Crea una carpeta de estado bajo `.mcview/`, dejando en `.mcview/` un
 /// `.gitignore` con `*` si no lo hay: git ignora el estado local sin que
 /// se toque el `.gitignore` del usuario (T-ONB-03). `.mcview` se poda al
 /// caminar el árbol, así que ese archivo no entra en ninguna huella.
+///
+/// T-RUST-19ER: si la raíz del proyecto (el padre de `.mcview`) ya no
+/// existe, no crea nada y devuelve `NotFound`. Un proyecto borrado con
+/// el índice abierto no debe resucitar como carpeta fantasma con
+/// `.mcview/...` adentro cuando algo guarda al cerrar. Si la raíz
+/// existe y falta `.mcview`, se crea como siempre. Esta es la única
+/// regla: todo el que escribe bajo `.mcview` pasa por aquí.
+///
+/// T-SEG-04: si algún componente desde `.mcview` hasta `dir` es un
+/// enlace, no crea nada y devuelve error: el llamador trabaja sin
+/// caché, sin escribir ni borrar nada.
 pub fn create_state_dir(dir: &Path) -> std::io::Result<()> {
+    let mcview = dir
+        .ancestors()
+        .find(|a| a.file_name().is_some_and(|n| n == ".mcview"));
+    if let Some(root) = mcview.and_then(|m| m.parent()) {
+        // Una raíz vacía es un `.mcview` relativo: su padre es el cwd,
+        // que existe por definición del proceso.
+        if !root.as_os_str().is_empty() && !root.is_dir() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("la raíz del proyecto ya no existe: {}", root.display()),
+            ));
+        }
+    }
+    if !state_path_ok(dir) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "a symbolic link inside .mcview is not followed: {}",
+                dir.display()
+            ),
+        ));
+    }
     std::fs::create_dir_all(dir)?;
-    if let Some(mcview) = dir.ancestors().find(|a| a.file_name().is_some_and(|n| n == ".mcview")) {
+    if let Some(mcview) = mcview {
         let path = mcview.join(".gitignore");
         // Sin él todavía: `create_new` nunca pisa el que ya esté.
-        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
-            use std::io::Write;
-            let _ = f.write_all(b"*\n");
+        if state_path_ok(&path) {
+            if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
+                use std::io::Write;
+                let _ = f.write_all(b"*\n");
+            }
         }
     }
     Ok(())
@@ -101,6 +207,12 @@ pub struct Config {
     pub name: String,
     /// Absolute, lexically normalised (project root of `project.root`).
     pub root: PathBuf,
+    /// Carpeta del `mcview.toml` del que salió esta config (T-RUST-19FH),
+    /// absoluta y normalizada; `None` en configs armadas a mano o sin
+    /// toml (raíz implícita). La búsqueda de configuración TS
+    /// (`tsconfig.json`/`jsconfig.json`/`package.json`) puede subir desde
+    /// `root` hasta aquí —nunca más allá—; sin toml no sube nada.
+    pub config_dir: Option<PathBuf>,
     /// `"python"` (default) | `"typescript"`.
     pub language: String,
     pub root_decorators: BTreeSet<String>,
@@ -137,6 +249,11 @@ pub struct Config {
     /// nombre con barra final, ruta) y su una sola regla viven en
     /// [`crate::exclude`]; usa [`Config::dir_excludes`] para podar.
     pub ignored_dirs: BTreeSet<String>,
+    /// Lo que `[exclude].dirs` declara, tal cual (T-RUST-19FP): una
+    /// entrada declarada poda siempre, aunque git siga la carpeta; sin
+    /// esta distinción, declarar `build` se fundiría con la fija
+    /// condicional del mismo nombre.
+    pub declared_exclude_dirs: Vec<String>,
     pub areas: BTreeMap<String, Vec<String>>,
     pub modules: BTreeMap<String, Vec<String>>,
     pub crosscutting_modules: Vec<String>,
@@ -179,6 +296,7 @@ impl Default for Config {
         Config {
             name: String::new(),
             root: PathBuf::new(),
+            config_dir: None,
             language: String::new(),
             root_decorators: BTreeSet::new(),
             route_methods: BTreeSet::new(),
@@ -191,6 +309,7 @@ impl Default for Config {
             external_dirs: Vec::new(),
             excluded_patterns: Vec::new(),
             ignored_dirs: BTreeSet::new(),
+            declared_exclude_dirs: Vec::new(),
             areas: BTreeMap::new(),
             modules: BTreeMap::new(),
             crosscutting_modules: Vec::new(),
@@ -386,27 +505,41 @@ impl Config {
         // ajena haría leer (y escribir) fuera del árbol clonado. Se compara
         // la ruta real (un enlace del repo que lleva fuera no pasa, y una
         // ruta absoluta que llega al mismo árbol por un enlace sí); si
-        // alguna no existe, la escrita. Un toml fuera de todo árbol git no
-        // llegó con un clon: es de quien lo escribió y puede apuntar al
-        // proyecto donde esté.
-        if let Some(tope) = base.ancestors().find(|a| a.join(".git").exists()) {
-            let dentro = match (canon(&root), canon(tope)) {
-                (Some(real), Some(tope_real)) => real.starts_with(tope_real),
-                _ => root.starts_with(tope),
-            };
-            if !dentro {
-                return Err(format!(
+        // alguna no existe, la escrita.
+        // T-SEG-05: sin repositorio git el tope es la carpeta del propio
+        // `mcview.toml` (un ZIP descomprimido tampoco puede apuntar
+        // `root` a otra carpeta ni escribir su `.mcview/` ahí): `root`
+        // tiene que quedar dentro de esa carpeta.
+        let (tope, en_git) = match base.ancestors().find(|a| a.join(".git").exists()) {
+            Some(git) => (git.to_path_buf(), true),
+            None => (base.clone(), false),
+        };
+        let dentro = match (canon(&root), canon(&tope)) {
+            (Some(real), Some(tope_real)) => real.starts_with(tope_real),
+            _ => root.starts_with(&tope),
+        };
+        if !dentro {
+            return Err(if en_git {
+                format!(
                     "{}: project.root {:?} resolves outside the repository ({})",
                     toml_path.display(),
                     root_raw,
                     tope.display()
-                ));
-            }
+                )
+            } else {
+                format!(
+                    "{}: project.root {:?} resolves outside the folder containing mcview.toml ({}); point project.root inside that folder (for example \".\" or a subfolder such as \"src\")",
+                    toml_path.display(),
+                    root_raw,
+                    tope.display()
+                )
+            });
         }
 
+        let declared_exclude_dirs = strings(exclude.and_then(|e| e.get("dirs")));
         let mut ignored_dirs: BTreeSet<String> =
             DEFAULT_IGNORED.iter().map(|s| s.to_string()).collect();
-        ignored_dirs.extend(strings(exclude.and_then(|e| e.get("dirs"))));
+        ignored_dirs.extend(declared_exclude_dirs.iter().cloned());
 
         let locks = match doc.get("locks") {
             Some(toml::Value::Array(items)) => items.clone(),
@@ -437,6 +570,7 @@ impl Config {
         Ok(Config {
             name,
             root,
+            config_dir: Some(base),
             language: project
                 .and_then(|p| p.get("language"))
                 .and_then(toml::Value::as_str)
@@ -463,6 +597,7 @@ impl Config {
             },
             excluded_patterns: strings(exclude.and_then(|e| e.get("patterns"))),
             ignored_dirs,
+            declared_exclude_dirs,
             areas: string_map(doc.get("areas")),
             modules: string_map(doc.get("modules")),
             crosscutting_modules: strings(doc.get("crosscutting_modules")),
@@ -583,12 +718,25 @@ impl Config {
     /// del proyecto no avisan si faltan, las entradas declaradas sí
     /// (T-RUST-19DT).
     pub fn dir_excludes(&self) -> DirExcludes {
+        // Declarada manda sobre la fija del mismo nombre (T-RUST-19FP):
+        // `build` declarado en el toml poda siempre, aunque git lo siga.
+        // La igualdad es por regla ya interpretada, así `build` y
+        // `build/` cuentan como la misma declaración. Las configs
+        // armadas a mano (sin `declared_exclude_dirs`) conservan la
+        // lectura de siempre: lo que no es un default, declara.
+        let declaradas: Vec<crate::exclude::DirRule> = self
+            .declared_exclude_dirs
+            .iter()
+            .map(|d| crate::exclude::DirRule::parse(d))
+            .collect();
         let mut out = DirExcludes::new();
+        out.set_root(&self.root);
         for entry in &self.ignored_dirs {
-            if DEFAULT_IGNORED.contains(&entry.as_str()) {
-                out.builtin(entry);
-            } else {
+            let regla = crate::exclude::DirRule::parse(entry);
+            if declaradas.contains(&regla) || !DEFAULT_IGNORED.contains(&entry.as_str()) {
                 out.declare(entry);
+            } else {
+                out.builtin(entry);
             }
         }
         out
@@ -659,4 +807,133 @@ pub fn discover(name: Option<&str>, src: Option<&Path>) -> Option<PathBuf> {
         current = dir.parent();
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn raiz_temp(tag: &str) -> crate::tmp_test::Dir {
+        let dir = crate::tmp_test::fixture(tag);
+        dir
+    }
+
+    #[test]
+    fn create_state_dir_no_resucita_una_raiz_borrada() {
+        // T-RUST-19ER: la raíz ya no existe ⇒ no se crea ninguna carpeta.
+        let root = raiz_temp("borrada");
+        let dir = root.join(".mcview").join("cache");
+        std::fs::remove_dir_all(&root).expect("borrar la raíz");
+        let err = create_state_dir(&dir);
+        assert!(
+            err.is_err(),
+            "sin raíz no hay estado que crear: {err:?}"
+        );
+        assert!(!root.exists(), "la raíz borrada no resucita: {}", root.display());
+    }
+
+    /// T-SEG-04: un enlace en cualquier componente desde `.mcview`
+    /// hasta el último invalida la ruta; sin enlace (o sin `.mcview`,
+    /// como un proyecto alcanzado por un enlace) es válida.
+    #[test]
+    fn state_path_ok_rechaza_enlaces_desde_mcview_hacia_adentro() {
+        let root = raiz_temp("seg04");
+        let fuera = raiz_temp("seg04-fuera");
+        std::fs::write(fuera.join("x.txt"), "externo").expect("externo");
+        #[cfg(unix)]
+        let enlace = |target: &Path, link: &Path| std::os::unix::fs::symlink(target, link);
+        #[cfg(windows)]
+        let enlace = |target: &Path, link: &Path| {
+            if target.is_dir() {
+                std::os::windows::fs::symlink_dir(target, link)
+            } else {
+                std::os::windows::fs::symlink_file(target, link)
+            }
+        };
+        #[cfg(not(any(unix, windows)))]
+        let enlace = |_target: &Path, _link: &Path| {
+            Err::<(), _>(std::io::ErrorKind::Unsupported.into())
+        };
+        // `.mcview` mismo enlace.
+        match enlace(&fuera, &root.join(".mcview")) {
+            Ok(()) => {}
+            Err(e) => {
+                eprintln!("skipped: cannot create a symbolic link on this system ({e})");
+                return;
+            }
+        }
+        assert!(!state_path_ok(&root.join(".mcview")));
+        assert!(!state_path_ok(&root.join(".mcview/cache")));
+        assert!(create_state_dir(&root.join(".mcview/cache")).is_err());
+        assert_eq!(
+            std::fs::read_to_string(fuera.join("x.txt")).expect("externo"),
+            "externo"
+        );
+        assert!(!fuera.join("cache").exists(), "no creó nada al otro lado");
+        // Archivo final enlace, con `.mcview` real.
+        let _ = std::fs::remove_file(root.join(".mcview"));
+        std::fs::create_dir_all(root.join(".mcview/cache")).expect("carpetas");
+        match enlace(&fuera.join("x.txt"), &root.join(".mcview/cache/pack.frm")) {
+            Ok(()) => assert!(!state_path_ok(&root.join(".mcview/cache/pack.frm"))),
+            Err(e) => eprintln!("skipped file link ({e})"),
+        }
+        // Sin `.mcview` en la ruta, la regla no mira.
+        assert!(state_path_ok(&fuera.join("x.txt")));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&fuera);
+    }
+
+    /// T-SEG-05: sin `.git`, `project.root` fuera de la carpeta del toml
+    /// (relativo con `../` o absoluto) no carga, y el error dice qué
+    /// cambiar; dentro de esa carpeta (`.` o una subcarpeta) sí.
+    #[test]
+    fn load_root_sin_git_fuera_de_la_carpeta_se_rechaza() {
+        let base = raiz_temp("seg05-root");
+        let proyecto = base.join("proyecto");
+        let fuera = base.join("outside");
+        std::fs::create_dir_all(proyecto.join("src")).expect("src");
+        std::fs::create_dir_all(&fuera).expect("outside");
+        let toml = proyecto.join("mcview.toml");
+        let escribe = |root: &str| {
+            std::fs::write(
+                &toml,
+                format!("[project]\nname = \"seg05\"\nroot = \"{root}\"\nlanguage = \"python\"\n"),
+            )
+            .expect("toml");
+        };
+        for root in ["../outside", &fuera.to_string_lossy().replace('\\', "/")] {
+            escribe(root);
+            let err = Config::load(&toml).expect_err("root fuera de la carpeta del toml");
+            assert!(
+                err.contains("outside the folder containing mcview.toml"),
+                "el error lo dice: {err}"
+            );
+            assert!(
+                err.contains("point project.root inside that folder"),
+                "el error dice qué cambiar: {err}"
+            );
+        }
+        for root in [".", "src"] {
+            escribe(root);
+            let cfg = Config::load(&toml).expect("root dentro de la carpeta del toml");
+            assert!(cfg.root.starts_with(&proyecto), "root dentro: {:?}", cfg.root);
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn create_state_dir_crea_mcview_cuando_la_raiz_existe() {
+        // T-RUST-19ER: raíz presente sin `.mcview` ⇒ se crea como siempre,
+        // con su `.gitignore` de estado.
+        let root = raiz_temp("presente");
+        let dir = root.join(".mcview").join("cache");
+        create_state_dir(&dir).expect("crear estado");
+        assert!(dir.is_dir(), "la carpeta de estado existe");
+        let gitignore = root.join(".mcview").join(".gitignore");
+        assert_eq!(
+            std::fs::read_to_string(&gitignore).expect(".gitignore de estado"),
+            "*\n"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

@@ -314,6 +314,47 @@ pub(crate) fn is_aux(rel: &str, src_root: &str) -> bool {
     })
 }
 
+/// Archivos sueltos en la RAÍZ del proyecto que son configuración, no
+/// código que obligue a ampliar la raíz (T-RUST-19FD): `setup.py` ya
+/// cuenta como manifiesto en `reclamo_por_manifiesto` (no como fuente
+/// del proyecto) y `*.config.*` (`next.config.ts`, `vite.config.ts`…)
+/// es la convención con que las herramientas JS nombran su
+/// configuración. Solo en la raíz y solo esos dos patrones ya
+/// reconocidos: un `main.py` suelto que importa de `app/` cuenta como
+/// código igual que antes, y un `*.config.ts` bajo una carpeta cuenta
+/// como código medido si la raíz es `.`. El resto de lo que no cuenta
+/// ya lo dice [`is_aux`] (tests —`conftest.py` incluido—, ejemplos,
+/// auxiliares) y el detector de generados.
+pub(crate) fn es_config_raiz(rel: &str) -> bool {
+    !rel.contains('/') && (rel == "setup.py" || rel.contains(".config."))
+}
+
+/// Si `rel` es código que se mediría desde `.` y por tanto obliga a no
+/// estrechar la raíz a `cand` cuando vive fuera (T-RUST-19FD): todo lo
+/// que el recorrido ya trata aparte no cuenta —tests, ejemplos,
+/// herramientas (`scripts/` y demás AUX_DIRS, salvo `scripts/` bajo la
+/// propia candidata), generado (ruta, cabecera o `.gitattributes`, la
+/// misma regla de [`crate::init::common::Lector::fin`])— y la
+/// configuración suelta de la raíz ([`es_config_raiz`]). El código
+/// externo ni entra en las listas: el paseo lo aparta antes de contar.
+pub(crate) fn cuenta_para_raiz(
+    root: &Path,
+    rel: &str,
+    cand: &str,
+    attrs: &mcview_facts::generated::AttrRules,
+) -> bool {
+    if is_aux(rel, cand) || es_config_raiz(rel) {
+        return false;
+    }
+    !mcview_facts::generated::is_generated_with(
+        root,
+        rel,
+        attrs,
+        mcview_facts::generated::DEFAULT_GENERATED_DIRS,
+        mcview_facts::generated::DEFAULT_GENERATED_FILES,
+    )
+}
+
 pub(crate) fn join_rel(a: &str, b: &str) -> String {
     if b.starts_with('/') || a.is_empty() {
         b.to_string()
@@ -368,8 +409,18 @@ pub(crate) struct WalkDir {
 /// desciende a carpetas ocultas como `.github/`: ahí viven tests
 /// (`.github/agentic/tests`) y scripts que invocan los workflows. Solo
 /// `DEFAULT_IGNORED` (`.git`, `.venv`, …) poda el recorrido.
+/// T-RUST-19FP: la poda es la regla única de `DirExcludes` —una
+/// `build`/`out`/`coverage` con fuentes seguidas por git no se poda y
+/// dentro solo cuentan los archivos seguidos—, armada acá con las
+/// fijas del proyecto, porque la detección aún no tiene config.
 pub(crate) fn walk(root: &Path) -> Vec<WalkDir> {
-    fn rec(dir: &Path, rel: &str, name: &str, out: &mut Vec<WalkDir>) {
+    fn rec(
+        dir: &Path,
+        rel: &str,
+        name: &str,
+        excludes: &mut mcview_facts::DirExcludes,
+        out: &mut Vec<WalkDir>,
+    ) {
         let rd = match std::fs::read_dir(dir) {
             Ok(r) => r,
             Err(_) => return,
@@ -380,7 +431,12 @@ pub(crate) fn walk(root: &Path) -> Vec<WalkDir> {
             let fname = entry.file_name().to_string_lossy().into_owned();
             let ft = entry.file_type().ok();
             if ft.is_some_and(|t| t.is_dir()) {
-                if DEFAULT_IGNORED.contains(&fname.as_str()) {
+                let child_rel = if rel == "." {
+                    fname.clone()
+                } else {
+                    format!("{rel}/{fname}")
+                };
+                if excludes.is_excluded(&child_rel) {
                     continue;
                 }
                 // Issue #163: a build or cache output (Cargo's `target/`,
@@ -392,11 +448,6 @@ pub(crate) fn walk(root: &Path) -> Vec<WalkDir> {
                 if entry.path().join("CACHEDIR.TAG").is_file() {
                     continue;
                 }
-                let child_rel = if rel == "." {
-                    fname.clone()
-                } else {
-                    format!("{rel}/{fname}")
-                };
                 subdirs.push((entry.path(), child_rel, fname));
             } else if ft.map_or(true, |t| t.is_symlink()) && entry.path().is_dir() {
                 // Enlace simbólico a directorio: `os.walk` lo lista en
@@ -405,7 +456,16 @@ pub(crate) fn walk(root: &Path) -> Vec<WalkDir> {
                 // archivo regular se ahorra el `stat` (T-OPT-11).
                 continue;
             } else {
-                files.push(fname);
+                // T-RUST-19FP: dentro de una rescatada solo lo seguido
+                // cuenta; el resto de archivos entra como siempre.
+                let file_rel = if rel == "." {
+                    fname.clone()
+                } else {
+                    format!("{rel}/{fname}")
+                };
+                if excludes.allows_file(&file_rel) {
+                    files.push(fname);
+                }
             }
         }
         out.push(WalkDir {
@@ -414,15 +474,20 @@ pub(crate) fn walk(root: &Path) -> Vec<WalkDir> {
             files,
         });
         for (p, r, n) in subdirs {
-            rec(&p, &r, &n, out);
+            rec(&p, &r, &n, excludes, out);
         }
+    }
+    let mut excludes = mcview_facts::DirExcludes::new();
+    excludes.set_root(root);
+    for d in DEFAULT_IGNORED {
+        excludes.builtin(d);
     }
     let mut out = Vec::new();
     let root_name = root
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| ".".to_string());
-    rec(root, ".", &root_name, &mut out);
+    rec(root, ".", &root_name, &mut excludes, &mut out);
     out
 }
 

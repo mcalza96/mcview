@@ -137,6 +137,11 @@ Rules for the block:
   non-product is where entropy lives: name it, do not hide it in the total.
 - **`DEAD_CANDIDATE` is a hypothesis, never a deletion order.** The chain is
   fail-open: when in doubt, alive.
+- **`--status NO_DIRECT_USE` (since 0.7.0) is a query, not a level.** It
+  lists product functions no product code calls directly — including the
+  `tests only` ones `DEAD_CANDIDATE` cannot see. Use it for "what does the
+  product not call?", `DEAD_CANDIDATE` for "what is unreachable?". Its
+  `check` group carries the reason; neither group is a deletion order.
 - **`--sequence` is the written order, not the executed one.** A call inside
   an `if` shows up even when it never runs; one dispatched by name never shows
   up even when it always runs. Collapsed repetition with its counter (`x20`):
@@ -162,6 +167,29 @@ reading the code.
   over many files) mostly land there. When ambiguous is several times firm,
   the set is not the reach: follow the chain with grep and reading. `--weak`
   includes them only as an upper bound.
+- **Direct users are not the blast radius.** `--orient X` lists who uses `X`
+  directly; repeating it per user is manual work mcview now does in one answer:
+  `mcview --orient <file>::<symbol> --impact` (since 0.7.0), or `mcview_orient`
+  with `impact: true`, follows the firm uses transitively (`via` rows included)
+  and lists every file that reaches the symbol, product first, one row per file
+  on its shortest path. Files listed under `only through a type` (`type_only`,
+  since 0.7.3; Rust, Go) use the type or trait, but no use of the function was
+  seen there: read them before counting them. Right after the header comes `product_files` (paths
+  only, sorted; since 0.7.0), and the answer carries one `scope` block: the
+  measured root, files indexed per language, and whether tests are declared in
+  `[areas]` — if not, tests may appear as product. In the MCP the non-product
+  side is summarized as its total plus `other_files` routes (no row per file);
+  text and `--json` keep every row. Each product row also carries its proof
+  (since 0.7.0): `uses_line`/`uses_text`, the real use line and its text cut to
+  120 chars — a function passed as an argument proofs the argument line — and
+  the answer carries an `evidence` block (since 0.7.0): steps followed by class
+  (direct, `via` constants, module-level) and the ambiguous uses of every
+  symbol on the chain, zero stated as zero, split into listed files vs the
+  `not assured` remainder. It follows executing code, so a file that only uses a
+  derived type does not appear; ambiguous uses in files it does not list are
+  counted under `not assured` and never followed: check those files yourself.
+  Names built at runtime and plugins loaded by name never reach the graph:
+  absence from the chain is not proof of no use.
 - **No path found is not "no path".** If `--sequence A --to B` finds nothing,
   run `mcview --orient B` on the destination: its users with firm evidence
   are the callers, and you walk backwards from there.

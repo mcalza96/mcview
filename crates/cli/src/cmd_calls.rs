@@ -10,7 +10,7 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
     // The call-sites entry is read only here, on demand (19BE rework):
     // every other command works from the main derived blob alone.
     let _ = ctx.index.call_sites();
-    let report = mcview_views::calls::calls_for(ctx.index.views_graph(), &target);
+    let report = mcview_views::calls::calls_for(ctx.index.views_graph(), &ctx.pcfg, &target);
     match report {
         Err(e) => {
             if ctx.args.json {
@@ -50,10 +50,14 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
                         Some(t) => format!(" (receiver: {t})"),
                         None => String::new(),
                     };
+                    let within = match &c.within {
+                        Some(f) => format!(" (inside {f})"),
+                        None => String::new(),
+                    };
                     // Names come from the analyzed repository: escaped, so none
                     // of them can open a line of its own (T-SEG-01).
                     let row = format!(
-                        "{}: {} -> {} [{}]{strong}{receiver}",
+                        "{}: {} -> {} [{}]{strong}{receiver}{within}",
                         c.line, c.name, dest, c.resolution
                     );
                     println!("  {}", display_message(&row));

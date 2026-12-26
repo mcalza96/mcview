@@ -24,9 +24,20 @@ use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+/// T-RUST-19FS (punto 3): un archivo JavaScript de más de 256 KB no se lee
+/// (código empaquetado): la caminata lo cuenta y lo deja fuera.
+pub(crate) const JS_MAX_BYTES: u64 = 256 * 1024;
+
+/// T-RUST-19FS (punto 3): `true` si `rel` es un `.js` mayor del tope.
+pub(crate) fn js_grande(rel: &str, len: u64) -> bool {
+    mcview_extract::is_javascript_path(rel) && len > JS_MAX_BYTES
+}
+
 /// Extensiones leídas por lenguaje, espejo de `core.Project._files` (solo
 /// `.py`), `ts.TSProject._files` (EXTENSIONS menos `.d.ts`) y el registro
 /// de `mcview-extract` para el resto. Verbatim from the old CLI `wanted`.
+/// T-RUST-19FS (punto 1): la fila TypeScript también lee `.js`, `.jsx`,
+/// `.mjs` y `.cjs`; `.d.ts` sigue fuera.
 pub(crate) fn wanted(rel: &str, language: &str) -> bool {
     match language {
         "python" => rel.ends_with(".py"),
@@ -35,6 +46,10 @@ pub(crate) fn wanted(rel: &str, language: &str) -> bool {
                 || rel.ends_with(".tsx")
                 || rel.ends_with(".mts")
                 || rel.ends_with(".cts")
+                || rel.ends_with(".js")
+                || rel.ends_with(".jsx")
+                || rel.ends_with(".mjs")
+                || rel.ends_with(".cjs")
                 || rel.ends_with(".astro"))
                 && !rel.ends_with(".d.ts")
         }
@@ -66,6 +81,19 @@ pub(crate) struct Walk {
     pub files: Vec<(String, PathBuf)>,
     pub walk_order: BTreeMap<String, usize>,
     pub stamp: Option<String>,
+    /// `package.json` files of the tree (relpaths), not collected as
+    /// facts but stamped and content-hashed by the index (T-RUST-19FA):
+    /// the TS graph reads them to decide certainly-external packages,
+    /// so an edit there must move both caches, never serve stale.
+    /// T-RUST-19FH: in TypeScript every `.json` of the tree joins them
+    /// (tsconfig/jsconfig and their `extends` bases included), because
+    /// the graph reads those too; the content hashes below move the
+    /// derived key the same way.
+    pub manifests: Vec<String>,
+    /// T-RUST-19FS (punto 3): archivos JavaScript que quedaron fuera por
+    /// pasar de [`JS_MAX_BYTES`]; el alcance medido (`impact_scope`) los
+    /// cuenta junto a los archivos por lenguaje.
+    pub js_omitted: usize,
 }
 
 /// `announce_excludes`: si el aviso de `[exclude].dirs` habla. Es `false`
@@ -118,13 +146,17 @@ pub(crate) fn walk(
     fn rec(
         dir: &Path,
         root: &Path,
+        root_canon: Option<&Path>,
         cfg: &Config,
         excluded: &[regex::Regex],
         excludes: &mut mcview_facts::DirExcludes,
         seq: &mut Vec<String>,
         files: &mut Vec<(String, PathBuf)>,
+        manifests: &mut Vec<String>,
         rows: &mut Vec<Row>,
         complete: &mut bool,
+        omitted_outside_links: &mut usize,
+        omitted_js: &mut usize,
     ) {
         let entries = match std::fs::read_dir(dir) {
             Ok(e) => e,
@@ -148,36 +180,103 @@ pub(crate) fn walk(
                 continue;
             };
             let rel = r.to_string_lossy().replace('\\', "/");
+            // T-RUST-19FP: dentro de una carpeta condicional rescatada
+            // solo entra lo seguido por git; lo demás ni siquiera cuenta
+            // en el orden ni en la huella.
+            if !excludes.allows_file(&rel) {
+                continue;
+            }
             seq.push(rel.clone());
-            if !wanted(&rel, &cfg.language) {
+            // T-RUST-19FA: un `package.json` no se recoge como hechos,
+            // pero sí entra en la huella del árbol y en los manifiestos
+            // del índice (su contenido decide paquetes externos).
+            // T-RUST-19FH: en TypeScript todo `.json` entra igual —el
+            // grafo lee `tsconfig`/`jsconfig` y sus `extends`—, para que
+            // editarlos mueva la huella y la clave derivada, adentro de
+            // la raíz igual que arriba de ella.
+            let es_manifiesto = rel == "package.json" || rel.ends_with("/package.json");
+            // T-RUST-19FR: con `go` o `rust` declarado la resolución
+            // TypeScript también lee estos `.json` (archivos por lenguaje),
+            // así que entran en la huella igual que con `typescript`.
+            let es_manifiesto = es_manifiesto
+                || (matches!(cfg.language.as_str(), "typescript" | "go" | "rust")
+                    && rel.ends_with(".json"));
+            let es_wanted = wanted(&rel, &cfg.language);
+            if !es_wanted && !es_manifiesto {
                 continue;
             }
             if excluded.iter().any(|rx| rx.is_match(&rel)) {
                 continue;
             }
-            files.push((rel.clone(), path.clone()));
-            match std::fs::symlink_metadata(&path) {
-                Ok(m) => {
-                    rows.push((rel.clone(), false, fields(&m)));
-                    if m.file_type().is_symlink() {
-                        match std::fs::metadata(&path) {
-                            Ok(target) => rows.push((rel, true, fields(&target))),
-                            Err(_) => *complete = false,
-                        }
-                    }
+            // T-SEG-05: el `symlink_metadata` de la huella sirve también
+            // para la regla del enlace, así un archivo común no paga nada
+            // extra y solo un enlace paga el `canonicalize` de su destino.
+            let meta = match std::fs::symlink_metadata(&path) {
+                Ok(m) => m,
+                Err(_) => {
+                    *complete = false;
+                    continue;
                 }
-                Err(_) => *complete = false,
+            };
+            if meta.file_type().is_symlink()
+                && !mcview_facts::enlace_archivo_dentro(root_canon, &path, true)
+            {
+                *omitted_outside_links += 1;
+                continue;
+            }
+            // T-RUST-19FS (punto 3): un `.js` de más de 256 KB no se lee;
+            // cuenta como omitido y su fila de huella sí entra, para que
+            // encogerlo bajo el tope mueva la huella igual que cualquier
+            // archivo.
+            let largo = if meta.file_type().is_symlink() {
+                std::fs::metadata(&path).map(|m| m.len()).unwrap_or_else(|_| meta.len())
+            } else {
+                meta.len()
+            };
+            if es_wanted && js_grande(&rel, largo) {
+                *omitted_js += 1;
+            } else if es_manifiesto && !es_wanted {
+                manifests.push(rel.clone());
+            } else {
+                files.push((rel.clone(), path.clone()));
+            }
+            rows.push((rel.clone(), false, fields(&meta)));
+            if meta.file_type().is_symlink() {
+                match std::fs::metadata(&path) {
+                    Ok(target) => rows.push((rel, true, fields(&target))),
+                    Err(_) => *complete = false,
+                }
             }
         }
         for d in dirs {
-            rec(&d, root, cfg, excluded, excludes, seq, files, rows, complete);
+            rec(
+                &d,
+                root,
+                root_canon,
+                cfg,
+                excluded,
+                excludes,
+                seq,
+                files,
+                manifests,
+                rows,
+                complete,
+                omitted_outside_links,
+                omitted_js,
+            );
         }
     }
 
     let mut seq = Vec::new();
     let mut files = Vec::new();
+    let mut manifests: Vec<String> = Vec::new();
     let mut rows = Vec::new();
     let mut complete = true;
+    let mut omitted_outside_links = 0usize;
+    let mut omitted_js = 0usize;
+    // T-SEG-05: la raíz real se calcula una vez por caminata; solo los
+    // enlaces pagan comparar su destino contra ella.
+    let root_canon = mcview_facts::worktree::canon(root);
     let mut excludes = cfg.dir_excludes();
     if !announce_excludes {
         excludes = excludes.quiet();
@@ -185,15 +284,22 @@ pub(crate) fn walk(
     rec(
         root,
         root,
+        root_canon.as_deref(),
         cfg,
         excluded,
         &mut excludes,
         &mut seq,
         &mut files,
+        &mut manifests,
         &mut rows,
         &mut complete,
+        &mut omitted_outside_links,
+        &mut omitted_js,
     );
     excludes.warn_unmatched();
+    if announce_excludes {
+        mcview_facts::avisar_enlaces_omitidos(omitted_outside_links);
+    }
     let walk_order = seq.into_iter().enumerate().map(|(i, rel)| (rel, i)).collect();
     let stamp = (complete && stamp_trusted()).then(|| {
         use sha2::{Digest, Sha256};
@@ -217,7 +323,72 @@ pub(crate) fn walk(
         files,
         walk_order,
         stamp,
+        manifests,
+        js_omitted: omitted_js,
     }
+}
+
+/// T-RUST-19FH: content hashes of the `.json` files the TS graph can
+/// read *above* the measured root — every `.json` in each ancestor
+/// directory from the root's parent up to the `mcview.toml` folder
+/// (inclusive), never beyond it. Keys are paths relative to the root
+/// (`"../package.json"`, `"../../tsconfig.json"`), so they never collide
+/// with the tree's own relpaths in the manifests map. Empty unless the
+/// config came from a toml above/at the root and the language reads
+/// TypeScript configs (`typescript`, or `go`/`rust` in a mixed repo,
+/// T-RUST-19FR). Cheap by construction: one `read_dir` per ancestor.
+pub(crate) fn hashes_arriba(cfg: &Config) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    if !matches!(cfg.language.as_str(), "typescript" | "go" | "rust") {
+        return out;
+    }
+    let Some(tope) = &cfg.config_dir else {
+        return out;
+    };
+    if cfg.root.strip_prefix(tope).is_err() || cfg.root == *tope {
+        return out;
+    }
+    let mut dir = cfg.root.parent().map(Path::to_path_buf);
+    while let Some(d) = dir {
+        if let Ok(entries) = std::fs::read_dir(&d) {
+            for entry in entries.flatten() {
+                let nombre = entry.file_name().to_string_lossy().into_owned();
+                if !nombre.ends_with(".json") {
+                    continue;
+                }
+                if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                    continue;
+                }
+                let ruta = entry.path();
+                if let Ok(bytes) = std::fs::read(&ruta) {
+                    out.insert(rel_desde(&cfg.root, &ruta), sha256_hex(&bytes));
+                }
+            }
+        }
+        if d == *tope {
+            break;
+        }
+        dir = d.parent().map(Path::to_path_buf);
+    }
+    out
+}
+
+/// `target` relative to `base` with `../` segments (both absolute path
+/// styles in practice; lexical on components, `/` separators).
+fn rel_desde(base: &Path, target: &Path) -> String {
+    let b: Vec<_> = base.components().collect();
+    let t: Vec<_> = target.components().collect();
+    let mut comun = 0;
+    while comun < b.len() && comun < t.len() && b[comun] == t[comun] {
+        comun += 1;
+    }
+    let mut partes: Vec<String> = vec!["..".to_owned(); b.len() - comun];
+    partes.extend(
+        t[comun..]
+            .iter()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned()),
+    );
+    partes.join("/")
 }
 
 /// One collected file: its facts, the hash of their canonical JSON text
@@ -398,6 +569,11 @@ pub(crate) struct FastMeta {
     /// `None` cuando ningún comando de la corrida que la escribió lo pidió:
     /// el próximo que lo necesite lo calcula y completa la instantánea.
     pub generated: Option<BTreeSet<String>>,
+    /// Hashes de contenido de los `package.json` del árbol (rel → sha256),
+    /// con los que se calculó `facts_hash` (T-RUST-19FA): el grafo TS los
+    /// lee para decidir paquetes externos, así que un cambio ahí invalida
+    /// la instantánea y la clave derivada. Vacío en instantáneas viejas.
+    pub manifests: BTreeMap<String, String>,
 }
 
 fn put_text(out: &mut Vec<u8>, s: &str) {
@@ -444,6 +620,11 @@ impl FastMeta {
                 }
             }
             None => out.push(0),
+        }
+        out.extend_from_slice(&(self.manifests.len() as u32).to_le_bytes());
+        for (rel, hash) in &self.manifests {
+            put_text(&mut out, rel);
+            put_text(&mut out, hash);
         }
         out
     }
@@ -504,6 +685,20 @@ impl FastMeta {
             }
             _ => return None,
         };
+        // Instantáneas viejas terminan tras `generated`: sin manifiestos.
+        let mut manifests: BTreeMap<String, String> = BTreeMap::new();
+        if pos != bytes.len() {
+            let n = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?);
+            pos += 4;
+            if n > FAST_META_MAX_FILES {
+                return None;
+            }
+            for _ in 0..n {
+                let rel = take_text(bytes, &mut pos)?;
+                let hash = take_text(bytes, &mut pos)?;
+                manifests.insert(rel, hash);
+            }
+        }
         if pos != bytes.len() {
             return None;
         }
@@ -521,6 +716,7 @@ impl FastMeta {
             attrs,
             files,
             generated,
+            manifests,
         })
     }
 }
@@ -532,7 +728,11 @@ pub(crate) fn fast_meta_path(root: &Path) -> PathBuf {
 /// The snapshot of the last full run, or `None` on any doubt (absent,
 /// unreadable, corrupt).
 pub(crate) fn read_fast_meta(root: &Path) -> Option<FastMeta> {
-    FastMeta::decode(&std::fs::read(fast_meta_path(root)).ok()?)
+    let path = fast_meta_path(root);
+    if !mcview_facts::state_path_ok(&path) {
+        return None;
+    }
+    FastMeta::decode(&std::fs::read(path).ok()?)
 }
 
 /// Write the snapshot atomically (temp + rename). Best effort: a failure
@@ -542,7 +742,13 @@ pub(crate) fn write_fast_meta(root: &Path, meta: &FastMeta) {
     if mcview_facts::create_state_dir(&dir).is_err() {
         return;
     }
+    if !mcview_facts::state_path_ok(&fast_meta_path(root)) {
+        return;
+    }
     let tmp = dir.join(format!(".tmp-tree-{}", std::process::id()));
+    if !mcview_facts::state_path_ok(&tmp) {
+        return;
+    }
     if std::fs::write(&tmp, meta.encode()).is_ok() {
         if std::fs::rename(&tmp, fast_meta_path(root)).is_err() {
             let _ = std::fs::remove_file(&tmp);
@@ -583,15 +789,8 @@ pub(crate) fn note_generated(
 mod tests {
     use super::*;
 
-    fn temp_root(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "mcview-index-collect-{}-{tag}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
+    fn temp_root(tag: &str) -> crate::tmp_test::Dir {
+        let dir = crate::tmp_test::fixture(tag);
         std::fs::create_dir_all(&dir).expect("temp root");
         dir
     }
@@ -625,6 +824,7 @@ mod tests {
             }),
             files,
             generated: Some(BTreeSet::from(["src/a.rs".to_owned()])),
+            manifests: BTreeMap::from([("package.json".to_owned(), "m".repeat(64))]),
         };
         let bytes = meta.encode();
         assert_eq!(FastMeta::decode(&bytes), Some(meta.clone()));
@@ -681,6 +881,77 @@ mod tests {
             "sin metadato fiable no hay huella: el camino rápido no se sirve"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// T-RUST-19FR: con `go` declarado el `tsconfig.json` entra en los
+    /// manifiestos (y en la huella): editarlo solo a él mueve la clave.
+    #[test]
+    fn walk_go_declara_tsconfig_en_manifiestos_y_la_huella_lo_sigue() {
+        let root = temp_root("19fr-go-json");
+        std::fs::write(root.join("main.go"), "package main\n\nfunc main() {}\n").expect("main.go");
+        std::fs::write(root.join("tsconfig.json"), "{\n  \"paths\": {\"@/x\": [\"a\"]}\n}\n")
+            .expect("tsconfig.json");
+        let mut cfg = cfg(&root);
+        cfg.language = "go".to_owned();
+        let antes = walk(&root, &cfg, &[], true);
+        assert!(
+            antes.manifests.iter().any(|m| m == "tsconfig.json"),
+            "con `go` el tsconfig es manifiesto: {:?}",
+            antes.manifests
+        );
+        std::fs::write(root.join("tsconfig.json"), "{\n  \"paths\": {\"@/x\": [\"b\"]}\n}\n")
+            .expect("edita tsconfig");
+        let despues = walk(&root, &cfg, &[], true);
+        #[cfg(unix)]
+        assert_ne!(
+            antes.stamp, despues.stamp,
+            "editar solo el tsconfig.json mueve la huella del árbol"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// T-RUST-19FR: la huella de arriba también vale con `go` declarado.
+    #[test]
+    fn hashes_arriba_go_incluye_el_json_del_padre() {
+        let tope = temp_root("19fr-arriba");
+        let root = tope.join("sub");
+        std::fs::create_dir_all(&root).expect("sub");
+        std::fs::write(tope.join("tsconfig.json"), "{}\n").expect("tsconfig.json");
+        let mut cfg = cfg(&root);
+        cfg.language = "go".to_owned();
+        cfg.config_dir = Some(tope.to_path_buf());
+        let hashes = hashes_arriba(&cfg);
+        assert!(
+            hashes.contains_key("../tsconfig.json"),
+            "con `go` el json de arriba entra en la clave: {hashes:?}"
+        );
+        let _ = std::fs::remove_dir_all(&tope);
+    }
+
+    /// T-SEG-05: un enlace a un archivo fuera de la raíz no entra a la
+    /// caminata y queda contado; uno hacia adentro y un archivo común sí.
+    #[cfg(unix)]
+    #[test]
+    fn walk_omite_el_enlace_hacia_fuera_y_indexa_el_de_adentro() {
+        let root = temp_root("seg05-enlace");
+        let fuera = crate::tmp_test::fixture("seg05-enlace-fuera");
+        std::fs::create_dir_all(root.join("src")).expect("src");
+        std::fs::create_dir_all(&fuera).expect("fuera");
+        std::fs::write(fuera.join("secreta.rs"), "pub fn secreta() {}\n").expect("secreta.rs");
+        std::fs::write(root.join("src/real.rs"), "pub fn real() {}\n").expect("real.rs");
+        std::fs::write(root.join("src/comun.rs"), "pub fn comun() {}\n").expect("comun.rs");
+        std::os::unix::fs::symlink(fuera.join("secreta.rs"), root.join("src/de_fuera.rs"))
+            .expect("enlace hacia fuera");
+        std::os::unix::fs::symlink("../src/real.rs", root.join("src/de_adentro.rs"))
+            .expect("enlace hacia adentro");
+        let cfg = cfg(&root);
+        let w = walk(&root, &cfg, &[], true);
+        let rels: Vec<&str> = w.files.iter().map(|(rel, _)| rel.as_str()).collect();
+        assert!(!rels.contains(&"src/de_fuera.rs"), "fuera no se indexa: {rels:?}");
+        assert!(rels.contains(&"src/de_adentro.rs"), "adentro sí se indexa: {rels:?}");
+        assert!(rels.contains(&"src/real.rs") && rels.contains(&"src/comun.rs"), "{rels:?}");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&fuera);
     }
 
     #[test]

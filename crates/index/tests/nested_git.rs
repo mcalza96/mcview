@@ -3,34 +3,10 @@
 
 use mcview_facts::{Config, DEFAULT_IGNORED};
 use mcview_index::Index;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-struct TempRoot(PathBuf);
-
-impl TempRoot {
-    fn new(tag: &str) -> TempRoot {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let path = std::env::temp_dir().join(format!(
-            "mcview-nested-git-{tag}-{}-{nanos}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&path).expect("temp root");
-        TempRoot(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+mod common;
+use common::fixture;
 
 fn write(root: &Path, rel: &str, body: &str) {
     let path = root.join(rel);
@@ -58,7 +34,7 @@ fn indexed(root: &Path) -> Vec<String> {
 /// árbol y no se indexa.
 #[test]
 fn a_linked_worktree_git_file_is_pruned() {
-    let root = TempRoot::new("gitfile");
+    let root = fixture("gitfile");
     write(root.path(), "src/a.py", "x = 1\n");
     write(root.path(), "sub/.git", "gitdir: /tmp/elsewhere\n");
     write(root.path(), "sub/src/a.py", "y = 2\n");
@@ -68,7 +44,7 @@ fn a_linked_worktree_git_file_is_pruned() {
 /// (b) `sub/.git/` como carpeta (repo anidado): igual.
 #[test]
 fn b_nested_repo_git_dir_is_pruned() {
-    let root = TempRoot::new("gitdir");
+    let root = fixture("gitdir");
     write(root.path(), "src/a.py", "x = 1\n");
     write(root.path(), "sub/.git/HEAD", "ref: refs/heads/main\n");
     write(root.path(), "sub/src/a.py", "y = 2\n");
@@ -79,7 +55,7 @@ fn b_nested_repo_git_dir_is_pruned() {
 /// subcarpetas).
 #[test]
 fn c_root_with_git_is_indexed() {
-    let root = TempRoot::new("rootgit");
+    let root = fixture("rootgit");
     write(root.path(), ".git/HEAD", "ref: refs/heads/main\n");
     write(root.path(), "src/a.py", "x = 1\n");
     write(root.path(), "sub/src/a.py", "y = 2\n");
@@ -93,7 +69,7 @@ fn c_root_with_git_is_indexed() {
 /// `.git`, no el nombre de la carpeta.
 #[test]
 fn d_dot_folder_without_git_is_indexed() {
-    let root = TempRoot::new("claude");
+    let root = fixture("claude");
     write(root.path(), "src/a.py", "x = 1\n");
     write(root.path(), ".claude/notes/a.py", "y = 2\n");
     assert_eq!(

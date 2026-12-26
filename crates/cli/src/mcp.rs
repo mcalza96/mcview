@@ -6,8 +6,10 @@
 //! must travel with it.
 //!
 //! Cache: one project per config path. Its stamp is the path, mtime and length
-//! of every file of a registered language and every `.toml` under the config
-//! root (excluded folders skipped). The config is reloaded on every call; a
+//! of every file of a registered language and every `.toml`/`.json` under the
+//! config root (excluded folders skipped), plus the `.json` files above the
+//! root up to the config folder (T-RUST-19FH: the TS graph reads the
+//! tsconfig/package.json there). The config is reloaded on every call; a
 //! changed stamp rebuilds the project.
 
 use mcview_facts::{absolute, discover, is_git_tree, Config as FactsConfig, DirExcludes};
@@ -47,6 +49,7 @@ const CAVEAT_PRIMITIVES: &str = "A deviation is a REIMPLEMENTATION CANDIDATE, no
 const CAVEAT_COHESION: &str = "Cohesion below 0.15 does not mean 'split it': it means it is not a unit, it is crosscutting infrastructure. It is computed over the complete graph; `--hierarchy` measures it without hubs and gives a different number.";
 const ORIENT_ERROR_CAVEAT: &str = "The target did not resolve, and nothing was guessed: a silently mis-resolved target returns a brief about something else.";
 const CAVEAT_LATENCY: &str = "Structure, not execution: there are no timings. A seam is a pattern declared in `[latency]` (a glob with `*`), not an observed call. An `await` inside an `if` shows up even if it never runs; a dynamically built seam is invisible. Edges are UNAMBIGUOUS (`strong_edges`) up to the depth cap: what is ambiguous never descends.";
+const CAVEAT_IMPACT: &str = "Impact follows firm uses only: `evidence` counts the steps followed by class and the ambiguous uses of every symbol on the chain, and where those doubts can be looked at is named under `ambiguous` and `module_terminated`, never followed. `type_only` names the files that use the type or trait while no use of this symbol was seen there: they may or may not break. What no block here can count is what mcview never sees: names built at runtime, plugins loaded by name, or a file that only uses a derived type — so absence from the chain is not proof of no use.";
 const CAVEAT_DIFF: &str = "Typed signals, never a single score: a composite number is unfalsifiable. Only `net_symbols` is validated against history; change heat and concentration are NOT validated. A 0 can also mean 'not measured' if the change touches an excluded area.";
 const ROUTE_LIST_CAVEAT: &str = "Pick one by name. Routes are declared because the junctions between repositories are strings, not calls.";
 
@@ -169,6 +172,15 @@ fn py_int(args: &Map<String, Value>, key: &str, default: i64) -> Result<i64, Cal
     }
 }
 
+/// A non-negative integer argument; rejects negative values with an error.
+fn non_negative_int(args: &Map<String, Value>, key: &str, default: i64) -> Result<i64, CallErr> {
+    let v = py_int(args, key, default)?;
+    if v < 0 {
+        return fail(format!("'{key}' needs an integer, 0 or more"));
+    }
+    Ok(v)
+}
+
 // --------------------------------------------------------------------- project
 
 struct Project {
@@ -179,8 +191,11 @@ struct Project {
     index: Index,
 }
 
-fn build_project(cfg: FactsConfig) -> Result<Project, String> {
-    let index = Index::from_config(cfg.clone())?;
+fn build_project(cfg: FactsConfig, cfg_path: &str) -> Result<Project, String> {
+    // T-RUST-19FD: con la ruta del toml el índice sabe cuál es la raíz
+    // del proyecto frente a `project.root`, y el error de `--orient`
+    // por MCP puede decir que un archivo existe fuera de ella.
+    let index = Index::from_config_at(cfg.clone(), Path::new(cfg_path))?;
     Ok(Project {
         fresh_cfg: cfg,
         index,
@@ -228,9 +243,21 @@ fn tree_stamp(root: &Path, excludes: &mut DirExcludes) -> Stamp {
                 }
                 continue;
             }
+            // T-RUST-19FP: el sello sigue la misma regla de archivo que
+            // el índice; si la carpeta pasa a estar seguida (o deja de
+            // estarlo), el sello cambia porque el archivo entra o sale.
+            let rel = mcview_facts::relative_dir(root, &path);
+            if !excludes.allows_file(&rel) {
+                continue;
+            }
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if name.ends_with(".toml") || mcview_extract::entry_for_path(&name).is_some() {
+            // T-RUST-19FH: `.json` entra —el grafo TS lee tsconfig y
+            // package.json bajo la raíz— para que editarlos reconstruya.
+            if name.ends_with(".toml")
+                || name.ends_with(".json")
+                || mcview_extract::entry_for_path(&name).is_some()
+            {
                 stamp_file(&mut stamp, path);
             }
         }
@@ -241,6 +268,36 @@ fn tree_stamp(root: &Path, excludes: &mut DirExcludes) -> Stamp {
 fn stamp_file(stamp: &mut Stamp, path: PathBuf) {
     if let Ok(meta) = std::fs::metadata(&path) {
         stamp.insert(path, (meta.modified().ok(), meta.len()));
+    }
+}
+
+/// T-RUST-19FH: sella los `.json` de cada carpeta entre la raíz medida
+/// y la del toml (inclusive), nunca más allá —los mismos archivos que
+/// la búsqueda de configuración TS puede leer sobre la raíz—, para
+/// que editar el tsconfig/package.json de arriba reconstruya igual
+/// que editar el de dentro. Sin toml (raíz implícita) no sella nada.
+fn stamp_arriba(stamp: &mut Stamp, cfg: &FactsConfig) {
+    let Some(tope) = &cfg.config_dir else {
+        return;
+    };
+    if cfg.root.strip_prefix(tope).is_err() || cfg.root == *tope {
+        return;
+    }
+    let mut dir = cfg.root.parent().map(Path::to_path_buf);
+    while let Some(d) = dir {
+        if let Ok(entries) = std::fs::read_dir(&d) {
+            for entry in entries.flatten() {
+                if entry.file_name().to_string_lossy().ends_with(".json")
+                    && !entry.file_type().map(|t| t.is_dir()).unwrap_or(false)
+                {
+                    stamp_file(stamp, entry.path());
+                }
+            }
+        }
+        if d == *tope {
+            break;
+        }
+        dir = d.parent().map(Path::to_path_buf);
     }
 }
 
@@ -265,6 +322,7 @@ impl Server {
         let mut stamp = tree_stamp(&cfg.root, &mut excludes);
         // The config can live outside the root it declares.
         stamp_file(&mut stamp, PathBuf::from(cfg_path));
+        stamp_arriba(&mut stamp, &cfg);
         excludes.warn_unmatched();
         let hit = match self.cache.get_mut(cfg_path) {
             Some((hit_stamp, project)) if *hit_stamp == stamp => {
@@ -274,7 +332,7 @@ impl Server {
             _ => false,
         };
         if !hit {
-            let project = build_project(cfg).map_err(CallErr::Fail)?;
+            let project = build_project(cfg, cfg_path).map_err(CallErr::Fail)?;
             self.cache.insert(cfg_path.to_owned(), (stamp, project));
         }
         Ok(&mut self.cache.get_mut(cfg_path).expect("just inserted").1)
@@ -451,7 +509,7 @@ fn tool_diff(cfg_path: &str, args: &Map<String, Value>) -> Result<Value, CallErr
             ))
         }
     }
-    let limit = py_int(args, "limit", 25)?;
+    let limit = non_negative_int(args, "limit", 25)?;
     let (d, v) = crate::cmd_diff::compute(
         Path::new(&repo),
         cfg_path,
@@ -478,10 +536,10 @@ fn tool_diff(cfg_path: &str, args: &Map<String, Value>) -> Result<Value, CallErr
 }
 
 fn tool_map(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
+    let lim = non_negative_int(args, "limit", 25)?;
     let (vgraph, rank, _pcfg) = server.snapshot();
     let rows = mcview_views::heatmap::by_file(&vgraph, &rank);
     let conc = mcview_views::heatmap::concentration(&rows);
-    let lim = py_int(args, "limit", 25)?;
     let rows = &rows[..crate::cmd_common::py_slice_len(rows.len(), lim)];
     let out = crate::cmd_map::to_json(&server.fresh_cfg.name, rows, &conc);
     Ok(with_caveat(out, CAVEAT_MASS))
@@ -492,6 +550,7 @@ fn tool_status(
     args: &Map<String, Value>,
     cfg_path: &str,
 ) -> Result<Value, CallErr> {
+    let lim = non_negative_int(args, "limit", 25)?;
     let level_v = args.get("level");
     let has_level = level_v.map(truthy).unwrap_or(false);
     let (vgraph, _rank, _pcfg) = server.snapshot();
@@ -516,11 +575,10 @@ fn tool_status(
             ("caveat", Value::String(CAVEAT_DEAD.to_owned())),
         ]));
     }
-    let lim = py_int(args, "limit", 25)?;
     let level_name = level_v.and_then(Value::as_str).unwrap_or("");
     // T-RUST-19DS: un nivel que no existe no puede volver como
     // `total: 0` y parecer un nivel vacío; se nombran los válidos.
-    if !ORDEN.contains(&level_name) {
+    if !crate::cmd_common::status_valido(level_name) {
         return fail(format!(
             "unknown level: '{level_name}'; valid levels: {}",
             estados_validos()
@@ -544,6 +602,21 @@ fn tool_status(
         ("omitidos_generado", serde_json::json!(omitidos_generado)),
         ("caveat", Value::String(CAVEAT_DEAD.to_owned())),
     ]);
+    // T-RUST-19FI (since 0.7.0): la consulta viaja con sus dos grupos y
+    // el aviso de que no es un nivel; cada fila ya trae `group`/`reason`.
+    if level_name == crate::cmd_common::CONSULTA {
+        let cuenta = |grupo: &str| {
+            filas.iter().filter(|f| f.group == Some(grupo)).count()
+        };
+        v["groups"] = serde_json::json!({
+            "unused": cuenta("unused"),
+            "check": cuenta("check"),
+        });
+        v["caveat"] = Value::String(
+            "NO_DIRECT_USE is a query, not a liveness level: product functions with no firm direct use from product code. It is a hypothesis, not a deletion order: names reached only through a string are invisible to it. Confirm by hand before deleting."
+                .to_owned(),
+        );
+    }
     // What `--status` says on stderr, where an MCP client never looks.
     let generated = server.index.generated_files().clone();
     if let Some(aviso) = crate::init::aviso_desfasada(
@@ -562,6 +635,73 @@ fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
     use mcview_views::orient::OrientError;
     let target = arg_string(args, "target")?;
     let want = |k: &str| args.get(k).is_some_and(truthy);
+    // T-RUST-19EZ (since 0.7.0): `impact: true` answers only the chain
+    // that reaches this symbol — no brief, no route (the CLI rejects
+    // `--impact` with `--flow`/`--html`/`--mermaid` the same way).
+    if want("impact") {
+        if want("flow") {
+            return Err(CallErr::Tool(obj(vec![
+                (
+                    "error",
+                    Value::String(
+                        "impact cannot combine with flow: ask for one or the other"
+                            .to_owned(),
+                    ),
+                ),
+                ("caveat", Value::String(CAVEAT_IMPACT.to_owned())),
+            ])));
+        }
+        return match server.index.impact(&target) {
+            Err(OrientError::Resolve {
+                error,
+                modules,
+                coincidencias,
+            }) => Err(CallErr::Tool(obj(vec![
+                ("error", Value::String(error)),
+                ("modules", serde_json::json!(modules)),
+                ("coincidencias", serde_json::json!(coincidencias)),
+                ("caveat", Value::String(ORIENT_ERROR_CAVEAT.to_owned())),
+            ]))),
+            Err(OrientError::Message { error }) => Ok(obj(vec![
+                ("error", Value::String(error)),
+                ("caveat", Value::String(CAVEAT_IMPACT.to_owned())),
+            ])),
+            Ok(impacts) => {
+                // T-RUST-19FB (since 0.7.0): in the MCP the
+                // non-product side is summarized — `other_total`
+                // plus the `other_files` routes, no row per file
+                // (the view already carries `other_files`). Text
+                // and CLI JSON keep the full rows. The measured
+                // `scope` block travels once, here at the top.
+                let mut impact_v =
+                    serde_json::to_value(&impacts).unwrap_or(Value::Null);
+                if let Some(arr) = impact_v.as_array_mut() {
+                    for imp in arr {
+                        if let Some(o) = imp.as_object_mut() {
+                            o.remove("other");
+                            if let Some(t) = o.get_mut("type_only").and_then(Value::as_object_mut) {
+                                t.remove("other");
+                            }
+                        }
+                    }
+                }
+                let scope =
+                    serde_json::to_value(server.index.impact_scope())
+                        .unwrap_or(Value::Null);
+                let mut v = obj(vec![
+                    ("target", Value::String(target)),
+                    ("kind", Value::String("symbol".to_owned())),
+                    ("impact", impact_v),
+                    ("scope", scope),
+                    ("caveat", Value::String(CAVEAT_IMPACT.to_owned())),
+                ]);
+                if !want("full") {
+                    crate::mcp_brief::impact(&mut v);
+                }
+                Ok(v)
+            }
+        };
+    }
     let brief = match server.index.orient_with(&target, want("twins")) {
         Err(OrientError::Resolve {
             error,
@@ -599,6 +739,9 @@ fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
     if want("twins") {
         v["twins_caveat"] = Value::String(CAVEAT_TWINS.to_owned());
     }
+    if !want("full") {
+        crate::mcp_brief::orient(&mut v);
+    }
     Ok(v)
 }
 
@@ -610,8 +753,8 @@ fn tool_calls(server: &mut Project, args: &Map<String, Value>) -> Result<Value, 
     // Load the call-sites entry on demand, before the snapshot clone;
     // other tools snapshot the main graph without it (19BE rework).
     let _ = server.index.call_sites();
-    let (vgraph, _rank, _pcfg) = server.snapshot();
-    match mcview_views::calls::calls_for(&vgraph, &target) {
+    let (vgraph, _rank, pcfg) = server.snapshot();
+    match mcview_views::calls::calls_for(&vgraph, &pcfg, &target) {
         Ok(r) => Ok(serde_json::to_value(&r).unwrap_or(Value::Null)),
         Err(e) => Err(CallErr::Tool(obj(vec![
             ("error", Value::String(e)),
@@ -744,11 +887,11 @@ fn tool_process(
         let weak = args.get("weak").map(truthy).unwrap_or(false);
         let outcome = alcanzar(&vgraph, &pcfg, &rank, &target, entrada.as_ref(), &opts, weak);
         let mut v: Value =
-            serde_json::from_str(&crate::cmd_sequence::reach_json(
-            &outcome,
-            args.get("full").map(truthy).unwrap_or(false),
-        ))
-        .unwrap_or(Value::Null);
+            serde_json::from_str(&crate::cmd_sequence::reach_json(&outcome, false))
+                .unwrap_or(Value::Null);
+        if args.get("full").map(truthy).unwrap_or(false) {
+            crate::mcp_brief::reach(&mut v, &vgraph, &outcome);
+        }
         if let Value::Object(m) = &mut v {
             if !m.contains_key("error") {
                 m.insert("caveat".to_owned(), Value::String(CAVEAT_REACH.to_owned()));
@@ -805,7 +948,7 @@ fn tool_process(
     };
     let (vgraph, rank, pcfg, entrada) = ground(server, dst.as_deref())?;
     let outcome = trazar(&vgraph, &pcfg, &rank, &target, entrada.as_ref(), &opts);
-    let mut v: Value = serde_json::from_str(&crate::cmd_sequence::trace_json(&outcome)).unwrap_or(Value::Null);
+    let mut v: Value = serde_json::from_str(&crate::cmd_sequence::trace_json_with_types(&vgraph, &outcome)).unwrap_or(Value::Null);
     if let Value::Object(m) = &mut v {
         m.insert("caveat".to_owned(), Value::String(CAVEAT_ORDER.to_owned()));
         if let TraceOutcome::Traced(r) = &outcome {
@@ -1140,6 +1283,159 @@ fn call(srv: &mut Server, name_v: &Value, args_v: &Value) -> Result<Value, CallE
 
 // ------------------------------------------------------------------------- serve
 
+fn compact_json(v: &Value) -> String {
+    serde_json::to_string(v).unwrap_or_default()
+}
+
+/// One compact `product` impact row for the MCP text (T-RUST-19FB,
+/// T-RUST-19FC): braces inside string values — a proof line from
+/// the source carries them — are `\uXXXX`-escaped, so the row line
+/// keeps exactly one structural `{` and a line reader can always
+/// tell where a row starts. The parsed JSON value is unchanged.
+fn compact_impact_row(v: &Value) -> String {
+    let raw = compact_json(v);
+    let mut out = String::with_capacity(raw.len());
+    let mut in_string = false;
+    let mut escaped = false;
+    for c in raw.chars() {
+        if in_string && !escaped && c == '{' {
+            out.push_str("\\u007b");
+            continue;
+        }
+        if in_string && !escaped && c == '}' {
+            out.push_str("\\u007d");
+            continue;
+        }
+        out.push(c);
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+        } else if c == '"' {
+            in_string = true;
+        }
+    }
+    out
+}
+
+/// One `impact` symbol rendered for the MCP text (T-RUST-19FB,
+/// since 0.7.0): the header fields, then `product_files`, then one
+/// compact `product` row per line with no indent inside the row;
+/// `other_files` already summarized the non-product side in
+/// `tool_orient`. Any remaining field (the capped warnings) is one
+/// compact line. Entries keep this fixed order regardless of the
+/// map order.
+fn impact_symbol_text(imp: &Value) -> String {
+    let Some(o) = imp.as_object() else {
+        return compact_json(imp);
+    };
+    let files_of = |key: &str| -> Value {
+        o.get(key).cloned().unwrap_or_else(|| Value::Array(Vec::new()))
+    };
+    let mut handled: Vec<&str> = vec![
+        "symbol",
+        "file",
+        "line",
+        "end_line",
+        "state",
+        "product_total",
+        "product_files",
+        "product",
+        "other_total",
+        "other_files",
+        "other",
+    ];
+    let mut entries: Vec<String> = Vec::new();
+    for key in [
+        "symbol",
+        "file",
+        "line",
+        "end_line",
+        "state",
+        "product_total",
+    ] {
+        if let Some(v) = o.get(key) {
+            entries.push(format!("\"{key}\": {}", compact_json(v)));
+        }
+    }
+    if o.contains_key("product_files") {
+        entries.push(format!(
+            "\"product_files\": {}",
+            compact_json(&files_of("product_files"))
+        ));
+    }
+    let product = o
+        .get("product")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if product.is_empty() {
+        entries.push("\"product\": []".to_owned());
+    } else {
+        let rows: Vec<String> = product
+            .iter()
+            .map(|r| format!("        {}", compact_impact_row(r)))
+            .collect();
+        entries.push(format!("\"product\": [\n{}\n      ]", rows.join(",\n")));
+    }
+    if let Some(v) = o.get("other_total") {
+        entries.push(format!("\"other_total\": {}", compact_json(v)));
+    }
+    if o.contains_key("other_files") {
+        entries.push(format!(
+            "\"other_files\": {}",
+            compact_json(&files_of("other_files"))
+        ));
+    }
+    for (k, v) in o {
+        if !handled.contains(&k.as_str()) {
+            entries.push(format!("{}: {}", compact_json(&Value::String(k.clone())), compact_json(v)));
+            handled.push(k.as_str());
+        }
+    }
+    format!("    {{\n      {}\n    }}", entries.join(",\n      "))
+}
+
+/// The MCP `impact: true` answer as text (T-RUST-19FB, since
+/// 0.7.0): still ONE valid JSON document — `json_for_display`
+/// first, so repo names and paths get the same visible escaping
+/// as everywhere else — but each `product` row on its own line
+/// with no indent inside it, instead of the pretty printer's
+/// field-per-line. Only this answer changes; every other tool
+/// keeps `to_string_pretty`. Recognized by the `scope` block
+/// `tool_orient` adds to a successful impact answer.
+fn impact_text(payload: &Value) -> Option<String> {
+    let displayed = json_for_display(payload.clone());
+    let obj = displayed.as_object()?;
+    let impacts = obj.get("impact")?.as_array()?;
+    if !obj.contains_key("scope") {
+        return None;
+    }
+    let mut entries: Vec<String> = Vec::new();
+    for (k, v) in obj {
+        if k == "impact" {
+            if impacts.is_empty() {
+                entries.push("\"impact\": []".to_owned());
+            } else {
+                let syms: Vec<String> =
+                    impacts.iter().map(impact_symbol_text).collect();
+                entries.push(format!("\"impact\": [\n{}\n  ]", syms.join(",\n")));
+            }
+        } else {
+            entries.push(format!(
+                "{}: {}",
+                compact_json(&Value::String(k.clone())),
+                compact_json(v)
+            ));
+        }
+    }
+    Some(format!("{{\n  {}\n}}", entries.join(",\n  ")))
+}
+
 fn text_result(payload: &Value) -> Value {
     obj(vec![(
         "content",
@@ -1149,9 +1445,13 @@ fn text_result(payload: &Value) -> Value {
                 "text",
                 // T-SEG-01: lo que lee el agente por MCP lleva la misma
                 // regla que el `--json` de la CLI (ver `json_for_display`).
+                // T-RUST-19FB: the impact answer is the one exception
+                // to the pretty printer (see `impact_text`).
                 Value::String(
-                    serde_json::to_string_pretty(&json_for_display(payload.clone()))
-                        .unwrap_or_default(),
+                    impact_text(payload).or_else(|| crate::mcp_brief::reach_text(payload)).unwrap_or_else(|| {
+                        serde_json::to_string_pretty(&json_for_display(payload.clone()))
+                            .unwrap_or_default()
+                    }),
                 ),
             ),
         ])]),
@@ -1178,6 +1478,9 @@ pub fn serve() -> i32 {
             Ok(_) => {}
             Err(_) => break,
         }
+        // T-SEG-04: el aviso de estado sale una vez por proceso, en
+        // stderr (el cliente MCP no lo ve mezclado con el protocolo).
+        crate::cmd_common::warn_state_link();
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -1326,6 +1629,7 @@ pub fn serve() -> i32 {
             }
         }
     }
+    crate::cmd_common::warn_state_link();
     0
 }
 
@@ -1338,14 +1642,7 @@ mod tests {
     /// misma regla (un archivo bajo una carpeta excluida no mueve el sello).
     #[test]
     fn tree_stamp_prunes_exclude_dirs() {
-        let root = std::env::temp_dir().join(format!(
-            "mcview-mcp-newest-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
+        let root = crate::tmp_test::fixture("mcp-newest");
         std::fs::create_dir_all(root.join("src")).expect("src");
         std::fs::create_dir_all(root.join("target")).expect("target");
         let set = |rel: &str, secs: u64| {
@@ -1369,6 +1666,104 @@ mod tests {
             [&root.join("src/a.py")],
             "gen.py en target/ no mueve el sello"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// T-RUST-19FH: el sello cubre el tsconfig/package.json de arriba de
+    /// la raíz (hasta la carpeta del toml) y el de dentro, así que
+    /// editar cualquiera reconstruye el proyecto en el MCP.
+    #[test]
+    fn stamp_cubre_tsconfig_arriba_y_adentro() {
+        let proyecto = crate::tmp_test::fixture("mcp-stamp-19fh");
+        let raiz_medida = proyecto.join("src");
+        std::fs::create_dir_all(&raiz_medida).expect("src");
+        for rel in ["tsconfig.json", "package.json", "src/tsconfig.json", "src/a.py"] {
+            std::fs::write(proyecto.join(rel), "{}\n").expect("write");
+        }
+        let cfg = FactsConfig {
+            root: raiz_medida.clone(),
+            config_dir: Some(proyecto.to_path_buf()),
+            ..Default::default()
+        };
+        let mut excludes = DirExcludes::new();
+        let mut stamp = tree_stamp(&cfg.root, &mut excludes);
+        stamp_arriba(&mut stamp, &cfg);
+        for rel in ["tsconfig.json", "package.json", "src/tsconfig.json"] {
+            assert!(
+                stamp.contains_key(&proyecto.join(rel)),
+                "el sello debe cubrir {rel}: {stamp:?}"
+            );
+        }
+        let arriba = proyecto.join("tsconfig.json");
+        let antes = stamp.get(&arriba).cloned();
+        std::fs::write(&arriba, "{\"compilerOptions\":{}}\n").expect("rewrite");
+        let file = std::fs::File::options().write(true).open(&arriba).expect("open");
+        file.set_times(
+            std::fs::FileTimes::new()
+                .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(9_999)),
+        )
+        .expect("set mtime");
+        let mut despues = tree_stamp(&cfg.root, &mut DirExcludes::new());
+        stamp_arriba(&mut despues, &cfg);
+        assert_ne!(
+            antes,
+            despues.get(&arriba).cloned(),
+            "editar el tsconfig de arriba debe mover el sello"
+        );
+        let _ = std::fs::remove_dir_all(&proyecto);
+    }
+
+    /// T-RUST-19FP: el sello sigue la regla de la carpeta rescatada: un
+    /// archivo de `build` entra al pasar a estar seguido y sale al
+    /// dejar de estarlo, sin que su contenido ni su fecha cambien.
+    #[test]
+    fn tree_stamp_cambia_cuando_build_pasa_a_seguida() {
+        fn git_mcp(dir: &Path, args: &[&str]) {
+            let st = std::process::Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .current_dir(dir)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .expect("git");
+            assert!(st.success(), "git {args:?}");
+        }
+        let root = crate::tmp_test::fixture("mcp-stamp-build-19fp");
+        std::fs::create_dir_all(root.join("src/build")).expect("carpetas");
+        std::fs::write(root.join("src/build/a.py"), "x = 1\n").expect("a.py");
+        std::fs::write(root.join("src/build/gen.py"), "y = 2\n").expect("gen.py");
+        git_mcp(&root, &["init", "-q", "."]);
+        git_mcp(&root, &["add", "src/build/a.py"]);
+
+        let mut excludes = DirExcludes::new();
+        excludes.set_root(&root);
+        excludes.builtin("build");
+        let antes = tree_stamp(&root, &mut excludes);
+        assert!(
+            antes.contains_key(&root.join("src/build/a.py")),
+            "seguido entra al sello: {antes:?}"
+        );
+        assert!(
+            !antes.contains_key(&root.join("src/build/gen.py")),
+            "lo no seguido no entra: {antes:?}"
+        );
+
+        git_mcp(&root, &["rm", "-q", "--cached", "src/build/a.py"]);
+        let mut excludes = DirExcludes::new();
+        excludes.set_root(&root);
+        excludes.builtin("build");
+        let despues = tree_stamp(&root, &mut excludes);
+        assert_ne!(antes, despues, "dejar de estar seguida mueve el sello");
+        assert!(!despues.contains_key(&root.join("src/build/a.py")));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

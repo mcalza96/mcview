@@ -10,48 +10,47 @@ Everything below is mcview measuring **itself**, over this very workspace.
   HEAT MAP — mcview-rust
   expected usage mass, derived from structure (without executing anything)
 
-  5 files concentrate 50% of usage · 15 hold 80%   (of 134)
+  7 files concentrate 50% of usage · 14 hold 80%   (of 153)
 
-  30.21% ██████████████████████████████████████████ crates/cli/src/main.rs
-   5.97% ████████                                   crates/cli/src/cmd_hook.rs
-   5.56% ███████                                    crates/facts/src/config.rs
-   4.88% ██████                                     crates/extract/src/cache.rs
-   4.67% ██████                                     crates/index/src/lib.rs
-   4.61% ██████                                     crates/cli/src/mcp.rs
-   4.14% █████                                      crates/extract/build.rs
-   3.32% ████                                       crates/index/build.rs
-   3.00% ████                                       crates/cli/src/cmd_status.rs
-   2.88% ████                                       crates/cli/src/cmd_sequence.rs
-   2.83% ███                                        crates/cli/src/cmd_diff.rs
-   2.78% ███                                        crates/cli/src/init/mod.rs
-   2.75% ███                                        crates/cli/src/cmd_orient.rs
-   2.06% ██                                         crates/views/src/homonyms.rs
-   1.76% ██                                         crates/cli/src/cmd_common.rs
-   1.38% █                                          crates/cli/src/modo.rs
-   1.31% █                                          crates/views/src/flow.rs
-   1.22% █                                          crates/views/src/diff.rs
-   1.18% █                                          crates/views/src/seams.rs
-   1.01% █                                          crates/views/src/sequence.rs
-   0.98% █                                          crates/graph/src/intern.rs
-   0.95% █                                          crates/views/src/config.rs
-   0.81% █                                          crates/cli/src/init/common.rs
-   0.78% █                                          crates/views/src/graph.rs
-   0.65% █                                          crates/index/src/timings.rs
-   0.56% █                                          crates/views/src/signals.rs
-   0.54% █                                          crates/facts/src/exclude.rs
-   0.51% █                                          crates/views/src/page.rs
-   0.45% █                                          crates/cli/src/init/render.rs
-   0.43% █                                          crates/graph/src/contracts.rs
+  12.38% ██████████████████████████████████████████ crates/facts/src/display.rs
+  12.32% █████████████████████████████████████████  crates/cli/src/cmd_hook.rs
+   8.16% ███████████████████████████                crates/cli/src/mcp.rs
+   5.96% ████████████████████                       crates/cli/src/main.rs
+   5.49% ██████████████████                         crates/cli/src/init/mod.rs
+   5.47% ██████████████████                         crates/cli/src/cmd_status.rs
+   5.39% ██████████████████                         crates/cli/src/cmd_orient.rs
+   5.06% █████████████████                          crates/cli/src/cmd_sequence.rs
+   5.04% █████████████████                          crates/cli/src/cmd_diff.rs
+   4.44% ███████████████                            crates/facts/src/config.rs
+   4.40% ██████████████                             crates/cli/src/cmd_common.rs
+   3.24% ██████████                                 crates/index/src/lib.rs
+   1.78% ██████                                     crates/views/src/sequence.rs
+   1.60% █████                                      crates/views/src/flow.rs
+   1.47% ████                                       crates/views/src/diff.rs
+   1.40% ████                                       crates/views/src/seams.rs
+   1.30% ████                                       crates/graph/src/intern.rs
+   1.14% ███                                        crates/cli/src/init/common.rs
+   0.92% ███                                        crates/cli/src/init/render.rs
+   0.87% ██                                         crates/views/src/page.rs
+   0.87% ██                                         crates/views/src/graph.rs
+   0.81% ██                                         crates/extract/src/cache.rs
+   0.77% ██                                         crates/views/src/config.rs
+   0.76% ██                                         crates/index/src/timings.rs
+   0.61% ██                                         crates/views/src/signals.rs
+   0.53% █                                          crates/views/src/orient.rs
+   0.52% █                                          crates/cli/src/procedencia.rs
+   0.50% █                                          crates/cli/src/modo.rs
+   0.48% █                                          crates/views/src/decisions.rs
+   0.43% █                                          crates/views/src/homonyms.rs
 
-  40 product files with mass < 0.01% — cold periphery.
+  70 product files with mass < 0.01% — cold periphery.
   They are not DEAD_CANDIDATE: they are referenced, but the system
   barely goes through them. It is where entropy piles up unsignalled.
 ```
 
 Read it against the caveat, not around it: this is structural centrality, and it is *measured*
-not to predict execution (AUC 0.506). `crates/cli/src/main.rs` holding 30% of the mass says
-every command and MCP call goes through one dispatch in the CLI crate, not that it is the most
-important file.
+not to predict execution (AUC 0.506). `crates/facts/src/display.rs` holding 12% of the mass says
+that almost every command prints through it, not that it is the most important file.
 
 `--orient <target> --flow --mermaid map` gives the neighbourhood — who reaches a target, what
 it reaches, and what every path crosses first:
@@ -81,6 +80,58 @@ every mode depends on, not product logic. Read it as a claim to go and verify, n
 to believe: when a box or an edge cannot be true, that impossibility names a concrete path to
 read three functions in. A diagram is worth having when it makes a wrong answer look wrong.
 
+Point `--orient` at one symbol (`<file>::<symbol>`) and the brief starts with the symbol
+itself (since 0.7.0): where it lives, its liveness state, and who uses it — firm uses
+first, same-file ones apart, ambiguous ones counted apart, with the full lists under
+`symbol_targets` in `--json` (the MCP `mcview_orient` tool carries the same section).
+Everything after that block still describes the file, and the brief says so; a name
+shared by several symbols gets one such block per symbol, never mixed.
+
+Functions are often stored in a module-level constant — a registry object, a list, a
+`Map` — and called from there, so the brief also lists who uses such a constant: those
+rows carry a `via` field with the constant's name (since 0.7.0) and print as
+`(via TABLE)` in text. This is brief information only: a `via` use is not an edge, so
+states, mass and `firm_users` do not move. Whoever uses the table counts as using every
+function named in its value; which entry actually runs is not worked out.
+
+Point `--orient` at one symbol with `--impact` (since 0.7.0) and the answer is only
+the chain: every file that reaches that symbol, directly or indirectly, following
+exactly those firm uses — `via` rows included. One row per file, on its shortest
+path (from product code when any reaches it), with the file, line and symbol it arrives through, the symbol it uses next
+toward the target, `via` when there is one, and the distance. Product files come
+first; tests and other non-product files go apart with their own total, and the
+chain does not continue through a test. The list is complete — no cap, no trimming
+— in text, in `--json` under `impact`, and through `mcview_orient` with
+`impact: true`. Right after the symbol header comes `product_files` (since 0.7.0):
+every reached product file, paths only, sorted — then the detail rows. In the MCP
+the answer is one compact row per line, and the non-product side is summarized as
+its total plus the `other_files` routes, with no row per file; text and `--json`
+keep every `other` row. Every impact answer also carries one `scope` block
+(since 0.7.0): the measured root, how many files were indexed per language, and
+whether the project declares its tests in `[areas]` — if it does not, the block
+says tests may appear as product. Each product row also carries the proof of its step
+(since 0.7.0): `uses_line`, the line in that file where the arriving symbol actually uses
+the next one, and `uses_text`, that line's text cut to 120 characters — the previous
+`line` field is kept as it was. For a `via` step the proof is the line where the constant
+is used; for a module-level step, the line where a table of that file names the symbol.
+Every chain also carries an `evidence` block (since 0.7.0): how many firm steps the walk
+followed by class — direct uses, `via` uses through a module-level constant, and
+module-level uses, the classes the graph itself distinguishes; a class a language never
+delivers is omitted rather than stated as zero — and how many ambiguous uses every symbol
+on the chain had, stated as zero when it is zero, split into the ones that fall in files
+already listed and the rest, which is exactly the total of the `ambiguous` block below.
+The graph does not split a direct use into a call and a value passed as an argument; both
+ride as direct steps, and the proof line is what shows which one it was. A module-level use adds its file and ends that branch. What the
+chain cannot assure comes last, only when there is something to say, and only about
+files the list does not already hold: ambiguous uses found on the way (never followed)
+and files where a branch ended at a module-level use while other files import that
+file. Those two warnings name the first few files and always give the total. It follows executing code,
+so a file that only uses a derived type does not appear: no firm use carries it
+there. The warning that travels with the MCP answer now says only what the blocks above
+cannot count: names built at runtime and plugins loaded by name never reach the graph,
+so absence from the chain is not proof of no use. The target's own file can appear as a row, marked `(same file)`. A name
+shared by several symbols gets one chain per symbol, never mixed.
+
 And when the question is a JOURNEY rather than a map, `--walkthrough <spec.toml>` draws it: lanes
 per process, stages in order, and the cuts as **bands** rather than arrows. It does not infer the
 journey — it receives it, because the useful unit is a STAGE and a stage is a grouping a person
@@ -104,9 +155,17 @@ Collapsing it overestimated liveness by a factor of eight on the first project m
 | `ALIVE_NOT_PRODUCT` | reachable, but never from a product root — a test, a script, or a `dirs` entry left out of `product_dirs` |
 | `ALIVE_BY_NESTING` | alive only by being nested inside something alive |
 | `DEAD_CANDIDATE` | no references at all |
+| `NO_DIRECT_USE` (since 0.7.0) | **not a level** — a query: product functions with no firm direct use from product code, split into `unused` and `check` |
 
 `ALIVE_PRODUCT_WEAK` and `ALIVE_NOT_PRODUCT` are where entropy accumulates: code nobody deletes because
 the graph says it is used, when what holds it up is a homonym or its own test.
+
+`NO_DIRECT_USE` cuts across those levels on purpose: a function used only by its tests is
+`ALIVE_NOT_PRODUCT`, reachable and therefore invisible to `DEAD_CANDIDATE`, yet nothing in product
+code calls it. The query lists it under `unused` as `tests only (N)` — or `nobody` when nothing
+calls it at all — and sends everything doubtful to `check` with its reason (ambiguous uses, a
+re-export, the public API, or the name appearing in some other text file). It is not counted in
+the levels above and changes none of them.
 
 ### What each number does not claim
 
@@ -126,8 +185,10 @@ costs a review.
 
 ### The narrative, and the set it cuts out of
 
-`--sequence` answers *what happens and in what order*. To stay readable it descends the heaviest
-call at each level, so it is a **narrative with a cut**. `--all` answers the other question —
+`--sequence` answers *what happens and in what order*. It shows every
+call the entry itself makes; below that, to stay readable, it descends the 8 heaviest calls of each
+step, so it is a **narrative with a cut** (it says how many it left out). Types do not run, so they
+are counted, not narrated. `--all` answers the other question —
 *which edges can this flow take at all* — and it is a **set**, not an order:
 
 ```

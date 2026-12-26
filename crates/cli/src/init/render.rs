@@ -854,7 +854,73 @@ pub fn render(root: &Path, f: &Findings) -> String {
     }
     l.push("".into());
 
-    l.join("\n")
+    let lineas: Vec<String> = l.into_iter().map(lista_larga_por_linea).collect();
+    lineas.join("\n")
+}
+
+/// Largo desde el que una lista se escribe con una entrada por línea.
+const LISTA_LARGA: usize = 400;
+
+/// Parte una línea `clave = ["a", "b", …]` larga en una entrada por línea.
+///
+/// Con cientos de pruebas, `dirs`, `test` y `exclude` eran tres líneas de
+/// decenas de miles de caracteres: leer el comienzo del archivo las traía
+/// enteras. Solo cambia la escritura: si las dos formas no se leen igual, o
+/// no es una lista de textos, la línea queda como estaba.
+fn lista_larga_por_linea(linea: String) -> String {
+    if linea.len() <= LISTA_LARGA || linea.starts_with('#') {
+        return linea;
+    }
+    let Some((clave, resto)) = linea.split_once(" = [\"") else {
+        return linea;
+    };
+    let Some(dentro) = resto.strip_suffix("\"]") else {
+        return linea;
+    };
+    let mut partida = format!("{clave} = [\n");
+    for entrada in dentro.split("\", \"") {
+        partida.push_str(&format!("  \"{entrada}\",\n"));
+    }
+    partida.push(']');
+    let leida = |t: &str| toml::from_str::<toml::Value>(t).ok();
+    match (leida(&linea), leida(&partida)) {
+        (Some(a), Some(b)) if a == b => partida,
+        _ => linea,
+    }
+}
+
+#[cfg(test)]
+mod tests_lista_larga {
+    use super::lista_larga_por_linea;
+
+    fn linea(n: usize) -> String {
+        let rutas: Vec<String> = (0..n).map(|i| format!("\"apps/web/prueba_{i}.test.ts\"")).collect();
+        format!("dirs = [{}]", rutas.join(", "))
+    }
+
+    #[test]
+    fn una_lista_larga_va_una_por_linea_y_se_lee_igual() {
+        let antes = linea(50);
+        let ahora = lista_larga_por_linea(antes.clone());
+        assert_eq!(ahora.lines().count(), 52);
+        assert_eq!(
+            toml::from_str::<toml::Value>(&antes).unwrap(),
+            toml::from_str::<toml::Value>(&ahora).unwrap()
+        );
+    }
+
+    #[test]
+    fn lo_corto_los_comentarios_y_lo_que_no_es_lista_quedan_igual() {
+        let rara = format!("nombre = \"{}\"", "x".repeat(500));
+        let con_comillas = format!("dirs = [\"a\\\", \\\"b\", \"{}\"]", "y".repeat(500));
+        for l in [linea(3), format!("# {}", linea(50)), rara] {
+            assert_eq!(lista_larga_por_linea(l.clone()), l);
+        }
+        assert_eq!(
+            toml::from_str::<toml::Value>(&con_comillas).unwrap(),
+            toml::from_str::<toml::Value>(&lista_larga_por_linea(con_comillas.clone())).unwrap()
+        );
+    }
 }
 
 pub(crate) fn findings_json(f: &Findings) -> serde_json::Value {

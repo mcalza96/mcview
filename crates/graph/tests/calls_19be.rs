@@ -173,10 +173,9 @@ fn varios_por_nombre_y_sin_destino() {
 }
 
 #[test]
-fn dos_llamadas_al_mismo_metodo_en_un_renglon_no_deciden() {
-    // Sonda del ticket: dos receptores diferidos de tipos distintos en
-    // la misma línea. El grafo se abstiene (tipos > 1) y ambas filas
-    // quedan por nombre con los dos destinos, sin receptor afirmado.
+fn dos_llamadas_al_mismo_metodo_en_un_renglon_van_cada_una_a_su_tipo() {
+    // Dos receptores de tipos distintos en la misma línea: cada llamada
+    // va al método de su tipo, en el orden en que están escritas.
     let g = grafo_tabla();
     let owner = id_de(&g, USO_REL, "mismo_renglon");
     let filas: Vec<CallSite> = sitios_de(&g, &owner)
@@ -184,22 +183,15 @@ fn dos_llamadas_al_mismo_metodo_en_un_renglon_no_deciden() {
         .filter(|r| r.name == "medir")
         .collect();
     assert_eq!(filas.len(), 2, "{filas:?}");
-    for row in &filas {
-        assert_eq!(row.resolution, "by-name-only", "{row:?}");
-        assert_eq!(row.receiver_type, None, "{row:?}");
-        assert!(!row.strong, "{row:?}");
-        // Ambos impls: el reparto por nombre no acota al tipo de
-        // ningún receptor.
-        assert_eq!(row.targets.len() + row.weak_targets.len(), 2, "{row:?}");
-    }
-    // Las llamadas a `medir` no firman (los constructores de la misma
-    // línea sí, y no son este sitio).
+    let tipos: Vec<_> = filas.iter().map(|r| r.receiver_type.as_deref()).collect();
+    assert_eq!(tipos, [Some("Tela"), Some("Mesa")], "{filas:?}");
     let firmes = g.strong_edges.get(&owner).cloned().unwrap_or_default();
     for row in &filas {
-        for t in &row.targets {
-            assert!(!firmes.contains(t), "medir firma desde la sonda: {t}");
-        }
+        assert!(row.strong && row.weak_targets.is_empty(), "{row:?}");
+        assert_eq!(row.targets.len(), 1, "un solo destino: {row:?}");
+        assert!(firmes.contains(&row.targets[0]), "{row:?}");
     }
+    assert_ne!(filas[0].targets, filas[1].targets, "{filas:?}");
 }
 
 /// Ronda 1 (rework): `--calls` lists only actual invocations — type
@@ -271,8 +263,9 @@ fn destino_unico_por_nombre_es_unique_name() {
         ),
         (
             "b.py",
-            "def comun():\n    return 3\n\ndef principal():\n    a = ayudante_unico()\n    return a + comun()\n",
+            "def principal():\n    a = ayudante_unico()\n    return a + comun()\n",
         ),
+        ("c.py", "def comun():\n    return 3\n"),
     ]);
     let g = build(&map, &config_python());
     let owner = id_de(&g, "b.py", "principal");

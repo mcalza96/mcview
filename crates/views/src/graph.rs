@@ -71,6 +71,19 @@ pub struct PageRankEntry {
     pub mass: f64,
 }
 
+/// One indirect use through a module-level constant (T-RUST-19EY):
+/// mirror of `mcview_graph::ViaUse`. `origin` is the using symbol's id
+/// (`""` for a module-level use in `file`); `via` is the constant name
+/// as written by the user. The target is the `via_uses` key.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ViaUse {
+    pub origin: String,
+    pub symbol: String,
+    pub file: String,
+    pub line: u32,
+    pub via: String,
+}
+
 /// The resolved graph as exported. `reasons` counts roots per reason
 /// (the oracle's `dict[str, int]`). `levels` maps a liveness level name to
 /// the sorted symbol ids in it.
@@ -99,6 +112,19 @@ pub struct Graph {
     pub branches: BTreeMap<String, String>,
     pub module_refs: BTreeMap<String, Vec<String>>,
     pub strong_module_refs: BTreeMap<String, Vec<String>>,
+    /// Mirror of `mcview_graph::Graph::via_uses` (T-RUST-19EY): indirect
+    /// uses through a module-level constant, by target symbol id. Brief
+    /// information only (never an edge), in-memory like `call_sites`:
+    /// never serialized into the exported graph, so a cold graph and a
+    /// warm one print byte-identical JSON; the derived blob carries it
+    /// in its own section since its version 7.
+    #[serde(skip)]
+    pub via_uses: BTreeMap<String, Vec<ViaUse>>,
+    /// Mirror of `mcview_graph::Graph::const_member_lines`
+    /// (T-RUST-19EY): file → target id → real line where a table of
+    /// that file names the target. Same in-memory-only rule as above.
+    #[serde(skip)]
+    pub const_member_lines: BTreeMap<String, BTreeMap<String, u32>>,
     pub roots: Vec<String>,
     pub product_roots: Vec<String>,
     pub reasons: BTreeMap<String, i64>,

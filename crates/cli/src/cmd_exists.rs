@@ -17,6 +17,7 @@ pub(crate) fn run_exists(cfg_path: &str, file_arg: &str, lang: Option<&str>, jso
             Ok(_) => (s, "<stdin>".to_owned()),
             Err(e) => {
                 eprintln!("{e}");
+                super::cmd_common::warn_state_link();
                 std::process::exit(1);
             }
         }
@@ -25,6 +26,7 @@ pub(crate) fn run_exists(cfg_path: &str, file_arg: &str, lang: Option<&str>, jso
             Ok(s) => (s, file_arg.to_owned()),
             Err(e) => {
                 eprintln!("{e}");
+                super::cmd_common::warn_state_link();
                 std::process::exit(1);
             }
         }
@@ -33,6 +35,7 @@ pub(crate) fn run_exists(cfg_path: &str, file_arg: &str, lang: Option<&str>, jso
         Ok(l) => l,
         Err(e) => {
             eprintln!("mcview: {e}");
+            super::cmd_common::warn_state_link();
             std::process::exit(2);
         }
     };
@@ -40,6 +43,7 @@ pub(crate) fn run_exists(cfg_path: &str, file_arg: &str, lang: Option<&str>, jso
         Ok(r) => r,
         Err(e) => {
             eprintln!("{e}");
+            super::cmd_common::warn_state_link();
             std::process::exit(1);
         }
     };

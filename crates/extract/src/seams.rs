@@ -569,7 +569,9 @@ pub fn scan_typescript(rel: &str, src: &str, is_test: bool) -> Option<TsFileObs>
             vec![(src.to_owned(), 0)]
         };
         for (code, base) in chunks {
-            let tree = parse(tree_sitter_typescript::LANGUAGE_TSX.into(), &code)?;
+            // T-RUST-19FO: la gramática se elige por la extensión en el
+            // único sitio compartido con el extractor (typescript.rs).
+            let tree = crate::typescript::parse_para_rel(rel, &code)?;
             for n in crate::walk_nodes(tree.root_node()) {
                 match n.kind() {
                     "call_expression" if !is_test => {

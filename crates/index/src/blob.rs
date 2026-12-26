@@ -30,7 +30,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 /// v6 (T-RUST-19BE rework): `call_sites` left this blob — it is stored in
 /// its own entry (`encode_call_sites`) so a normal command never reads
 /// or materializes it; only `--calls`/`mcview_calls` load it, on demand.
-pub(crate) const VERSION: u32 = 6;
+/// v7 (T-RUST-19EY): the brief's indirect constant uses (`via_uses`) and
+/// the real member lines (`const_member_lines`) ride at the end of the
+/// main blob, before the duplicates section.
+pub(crate) const VERSION: u32 = 7;
 
 const MAGIC: &[u8; 4] = b"MCIX";
 
@@ -349,6 +352,22 @@ pub(crate) fn encode(
     for (k, v) in &views.branches {
         seen.extend([k.as_str(), v.as_str()]);
     }
+    // T-RUST-19EY (v7): every string the via rows and member lines name.
+    for (k, filas) in &views.via_uses {
+        seen.insert(k.as_str());
+        for f in filas {
+            seen.extend([
+                f.origin.as_str(),
+                f.symbol.as_str(),
+                f.file.as_str(),
+                f.via.as_str(),
+            ]);
+        }
+    }
+    for (k, mapa) in &views.const_member_lines {
+        seen.insert(k.as_str());
+        seen.extend(mapa.keys().map(String::as_str));
+    }
     seen.extend(views.roots.iter().map(String::as_str));
     seen.extend(views.product_roots.iter().map(String::as_str));
     seen.extend(views.reasons.keys().map(String::as_str));
@@ -489,6 +508,30 @@ pub(crate) fn encode(
         w.uvar((k - prev_key) as u64);
         prev_key = k;
         w.f64(*v);
+    }
+
+    // T-RUST-19EY (v7): via_uses (target → rows) and const_member_lines
+    // (file → target → line), plain string indices in map order.
+    w.uvar(views.via_uses.len() as u64);
+    for (target, filas) in &views.via_uses {
+        w.uvar(t.ix(target) as u64);
+        w.uvar(filas.len() as u64);
+        for f in filas {
+            w.uvar(t.ix(&f.origin) as u64);
+            w.uvar(t.ix(&f.symbol) as u64);
+            w.uvar(t.ix(&f.file) as u64);
+            w.uvar(f.line as u64);
+            w.uvar(t.ix(&f.via) as u64);
+        }
+    }
+    w.uvar(views.const_member_lines.len() as u64);
+    for (file, mapa) in &views.const_member_lines {
+        w.uvar(t.ix(file) as u64);
+        w.uvar(mapa.len() as u64);
+        for (target, linea) in mapa {
+            w.uvar(t.ix(target) as u64);
+            w.uvar(*linea as u64);
+        }
     }
 
     match duplicates {
@@ -737,6 +780,55 @@ pub(crate) fn decode(
         rank.insert(key, r.f64()?);
     }
 
+    // T-RUST-19EY (v7): via_uses and const_member_lines, written just
+    // before the duplicates section in `encode`.
+    let mut via_uses: BTreeMap<String, Vec<mcview_views::graph::ViaUse>> = BTreeMap::new();
+    {
+        let n = usize::try_from(r.uvar()?).ok()?;
+        if n > r.remaining() {
+            return None;
+        }
+        for _ in 0..n {
+            let target = own(u32::try_from(r.uvar()?).ok()?)?;
+            let nf = usize::try_from(r.uvar()?).ok()?;
+            if nf > r.remaining() {
+                return None;
+            }
+            let mut filas = Vec::with_capacity(nf);
+            for _ in 0..nf {
+                filas.push(mcview_views::graph::ViaUse {
+                    origin: own(u32::try_from(r.uvar()?).ok()?)?,
+                    symbol: own(u32::try_from(r.uvar()?).ok()?)?,
+                    file: own(u32::try_from(r.uvar()?).ok()?)?,
+                    line: u32::try_from(r.uvar()?).ok()?,
+                    via: own(u32::try_from(r.uvar()?).ok()?)?,
+                });
+            }
+            via_uses.insert(target, filas);
+        }
+    }
+    let mut const_member_lines: BTreeMap<String, BTreeMap<String, u32>> = BTreeMap::new();
+    {
+        let n = usize::try_from(r.uvar()?).ok()?;
+        if n > r.remaining() {
+            return None;
+        }
+        for _ in 0..n {
+            let file = own(u32::try_from(r.uvar()?).ok()?)?;
+            let nm = usize::try_from(r.uvar()?).ok()?;
+            if nm > r.remaining() {
+                return None;
+            }
+            let mut mapa = BTreeMap::new();
+            for _ in 0..nm {
+                let target = own(u32::try_from(r.uvar()?).ok()?)?;
+                let linea = u32::try_from(r.uvar()?).ok()?;
+                mapa.insert(target, linea);
+            }
+            const_member_lines.insert(file, mapa);
+        }
+    }
+
     let duplicates = match r.u8()? {
         0 => None,
         1 => Some(serde_json::from_slice(r.bytes()?).ok()?),
@@ -787,6 +879,8 @@ pub(crate) fn decode(
         branches,
         module_refs: map_from_packed(module_refs, &strings)?,
         strong_module_refs,
+        via_uses,
+        const_member_lines,
         roots,
         product_roots,
         reasons,
@@ -995,6 +1089,21 @@ mod tests {
             branches: BTreeMap::from([(main.clone(), "else".to_owned())]),
             module_refs: BTreeMap::from([("a.rs".to_owned(), vec!["b.rs".to_owned()])]),
             strong_module_refs: BTreeMap::from([("a.rs".to_owned(), vec!["b.rs".to_owned()])]),
+            // T-RUST-19EY (v7): one indirect row and one member line ride too.
+            via_uses: BTreeMap::from([(
+                a.clone(),
+                vec![mcview_views::graph::ViaUse {
+                    origin: main.clone(),
+                    symbol: "main".to_owned(),
+                    file: "a.rs".to_owned(),
+                    line: 12,
+                    via: "TABLE".to_owned(),
+                }],
+            )]),
+            const_member_lines: BTreeMap::from([(
+                "a.rs".to_owned(),
+                BTreeMap::from([(a.clone(), 5u32)]),
+            )]),
             roots: vec![main.clone()],
             product_roots: vec![main.clone()],
             reasons: BTreeMap::from([("product".to_owned(), 1i64)]),
@@ -1041,6 +1150,8 @@ mod tests {
             && x.branches == y.branches
             && x.module_refs == y.module_refs
             && x.strong_module_refs == y.strong_module_refs
+            && x.via_uses == y.via_uses
+            && x.const_member_lines == y.const_member_lines
             && x.roots == y.roots
             && x.product_roots == y.product_roots
             && x.reasons == y.reasons

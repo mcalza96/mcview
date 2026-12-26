@@ -59,6 +59,21 @@ fn rust_facts_match_golden_exactly_per_file_and_in_aggregate() {
         for r in &mut got.ref_sites {
             r.is_call = false;
         }
+        // T-RUST-19FG: el oráculo congelado tampoco conoce las marcas de
+        // receptor (módulo ligado, conocido o desconocido) en `path`;
+        // las cubren los candados de `valor_nombre_19fg.rs`. Los demás
+        // campos del sitio se comparan exactos, como siempre.
+        // T-RUST-19FJ: la marca del enlace de import tampoco está en el
+        // oráculo; la cubren los candados de `import_explicito_19fj.rs`.
+        for r in &mut got.ref_sites {
+            if r.path.starts_with(mcview_facts::PY_MODULE_PATH_PREFIX)
+                || r.path.starts_with(mcview_facts::PY_IMPORT_PATH_PREFIX)
+                || r.path.starts_with(mcview_facts::KNOWN_RECEIVER_PATH_PREFIX)
+                || r.path.starts_with(mcview_facts::UNKNOWN_RECEIVER_PATH_PREFIX)
+            {
+                r.path.clear();
+            }
+        }
 
         for i in 0..6 {
             tot_golden[i] += counts(want)[i];

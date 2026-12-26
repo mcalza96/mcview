@@ -111,8 +111,7 @@ fn edita(dir: &Path, f: usize, de: &str, a: &str) {
 
 #[test]
 fn views_memo_answers_as_without_cache_and_invalidates() {
-    let dir = std::env::temp_dir().join(format!("mcview-memo-views-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = fixture("memo-views");
     fs::create_dir_all(dir.join("app")).unwrap();
     fs::write(dir.join(".gitignore"), ".mcview/\n").unwrap();
     fs::write(dir.join("mcview.toml"), "language = \"python\"\n").unwrap();
@@ -174,11 +173,7 @@ fn views_memo_answers_as_without_cache_and_invalidates() {
 
 #[test]
 fn views_memo_se_invalida_cuando_cambia_solo_el_texto() {
-    let dir = std::env::temp_dir().join(format!(
-        "mcview-memo-views-texto-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = fixture("memo-views-texto");
     fs::create_dir_all(dir.join("app")).unwrap();
     fs::write(dir.join(".gitignore"), ".mcview/\n").unwrap();
     fs::write(dir.join("mcview.toml"), "language = \"python\"\n").unwrap();

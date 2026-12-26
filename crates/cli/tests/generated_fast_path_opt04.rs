@@ -19,12 +19,12 @@ use std::process::Command;
 /// Proyecto Python mínimo con dos funciones sin uso (`huerfana`, `suelta`)
 /// para que el conjunto generado se note en la respuesta. `subdir` deja el
 /// proyecto en `app/` con el tope del repo en el padre, como un repo real.
-fn proyecto(tag: &str, subdir: bool) -> (PathBuf, PathBuf) {
+fn proyecto(tag: &str, subdir: bool) -> (Dir, PathBuf) {
     let base = fixture(&format!("opt04-{tag}"));
     // Tope de búsqueda de `.gitattributes`: sin esto subiría hasta el
     // proyecto que contiene el TMPDIR del arnés.
     fs::create_dir_all(base.join(".git")).unwrap();
-    let root = if subdir { base.join("app") } else { base.clone() };
+    let root = if subdir { base.join("app") } else { base.to_path_buf() };
     fs::create_dir_all(&root).unwrap();
     write(
         &root,

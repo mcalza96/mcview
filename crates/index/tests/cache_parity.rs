@@ -4,20 +4,13 @@
 //! Rust extractor is path-aware, so the cache key carries a path tag).
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 mod common;
-use common::hechos_y_avisos;
+use common::{fixture, Dir, hechos_y_avisos};
 
-fn temp_project(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "mcview-cache-parity-{}-{tag}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    ));
+fn temp_project(tag: &str) -> Dir {
+    let dir = fixture(tag);
     // `a/m.rs` and `b/m.rs` hold IDENTICAL bytes on purpose: their facts
     // differ only through the path (module fields), which is exactly the
     // cross-serve hazard the path tag in the cache key exists for.

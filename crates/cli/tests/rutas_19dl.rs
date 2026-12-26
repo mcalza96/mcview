@@ -34,7 +34,7 @@ fn project(name: &str, otra: bool) -> Dir {
     if otra {
         write(&d, "src/otra.py", "def dispatch_key(y):\n    return y\n");
     }
-    Dir(d)
+    d
 }
 
 fn text(dir: &Path, args: &[&str]) -> String {
@@ -209,7 +209,7 @@ fn rust_project(name: &str) -> Dir {
         "src/a.rs",
         "struct A;\nstruct B;\n\nimpl A {\n    pub fn handle(&self) -> u32 {\n        first_step()\n    }\n}\n\nimpl B {\n    pub fn handle(&self) -> u32 {\n        second_step()\n    }\n}\n\nfn first_step() -> u32 { 1 }\nfn second_step() -> u32 { 2 }\n",
     );
-    Dir(d)
+    d
 }
 
 /// Las líneas de seis espacios que siguen a `marker` en una salida de texto.
@@ -311,7 +311,6 @@ fn same_file_externals_are_listed_once_each_and_each_pins_one() {
         "vendor/gp/mod.py",
         "def dispatch_key(x):\n    return x\n\n\ndef dispatch_key(y):\n    return y\n",
     );
-    let d = Dir(d);
     let v = json(&d.0, &["--sequence", "dispatch_key"]);
     assert_eq!(v["of_candidates"], 1, "solo la de producto: {v}");
     let excluded = strings(&v, "excluded");

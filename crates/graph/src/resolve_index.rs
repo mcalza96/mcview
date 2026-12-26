@@ -9,7 +9,7 @@
 use crate::intern::{InternTable, SymId};
 use crate::Graph;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 /// Banderas del filtro TS (T-OPT-03) que cambian el predicado sobre un
@@ -40,6 +40,10 @@ struct Props {
     /// T-RUST-19BE rework: el símbolo es un tipo (`kind == "type"`); un
     /// constructor de tupla `Tipo(x)` no es una llamada en Rust.
     es_tipo: bool,
+    /// T-RUST-19FG: el símbolo es una función (`kind == "function"`).
+    es_funcion: bool,
+    /// T-RUST-19FK: el símbolo es una clase (`kind == "class"`).
+    es_clase: bool,
 }
 
 #[derive(Debug)]
@@ -51,6 +55,11 @@ pub(crate) struct ResolveIndex {
     /// nombre → (ordinal estable del nombre, ids). El ordinal identifica el
     /// nombre en la memo del filtro sin volver a hashear la cadena.
     by_name: HashMap<String, (u32, Vec<SymId>)>,
+    /// T-RUST-19FR: por familia de lenguaje → nombre → candidatos de esa
+    /// familia más los de familia desconocida (fail-open), en el orden del
+    /// pase global. El pase por nombre ofrece solo estos al sitio de una
+    /// familia conocida: un homónimo de otro lenguaje nunca es destino.
+    by_name_fam: HashMap<&'static str, HashMap<String, (u32, Vec<SymId>)>>,
     sym_line: Vec<i64>,
     sym_end: Vec<i64>,
     sym_file: Vec<String>,
@@ -75,7 +84,12 @@ pub(crate) struct ResolveIndex {
     // Dueño y traits por símbolo con nombres internados (T-RUST-19BW): el
     // despacho calificado los consulta por target y comparaba Strings.
     dueno: HashMap<SymId, SymId>,
+    /// Python: innermost symbol whose body holds each nested symbol (the
+    /// class of a method, the function of an inner function).
+    dentro_de: HashMap<SymId, SymId>,
     impl_traits: HashMap<SymId, HashSet<SymId>>,
+    /// Build conditions by symbol (`Graph::build_conds`).
+    build_conds: HashMap<SymId, BTreeSet<String>>,
     /// archivo → nombres exportados (por nombre o default) como conjunto
     /// (T-OPT-03): `exportada` deja de recorrer listas.
     exportados: HashMap<String, HashSet<String>>,
@@ -159,22 +173,76 @@ impl ResolveIndex {
                 macro_conocido: s.kind == "macro" || g.fuente_legible.contains(sid),
                 privado: g.privados.contains(sid),
                 es_tipo: s.kind == "type",
+                es_funcion: s.kind == "function",
+                es_clase: s.kind == "class",
             };
         }
-        let by_file = g
+        let by_file: HashMap<String, Vec<SymId>> = g
             .by_file
             .iter()
             .map(|(rel, lst)| (rel.clone(), lst.iter().map(|s| intern.get(s)).collect()))
             .collect();
+        let mut dentro_de = HashMap::new();
+        for (rel, ids) in &by_file {
+            if mcview_extract::language_family_for_path(rel) != Some("python") {
+                continue;
+            }
+            let rango = |id: SymId| (sym_line[id as usize], sym_end[id as usize]);
+            let mut orden = ids.clone();
+            orden.sort_by_key(|&id| (rango(id).0, -rango(id).1));
+            let mut abiertos: Vec<SymId> = Vec::new();
+            for id in orden {
+                while abiertos.last().is_some_and(|&a| rango(a).1 < rango(id).1) {
+                    abiertos.pop();
+                }
+                if let Some(&fuera) = abiertos.last() {
+                    dentro_de.insert(id, fuera);
+                }
+                abiertos.push(id);
+            }
+        }
+        // T-RUST-19FR: la familia de cada símbolo sale del registro del
+        // extractor por su archivo; sin familia registrada (`None`) el
+        // candidato queda en todas las listas (fail-open histórico).
+        let sym_fam: Vec<Option<&'static str>> = (0..n)
+            .map(|i| mcview_extract::language_family_for_path(&sym_file[i]))
+            .collect();
+        let mut familias: Vec<&'static str> = Vec::new();
+        for entry in mcview_extract::LANGUAGES {
+            let fam = if entry.id == "astro" {
+                "typescript"
+            } else {
+                entry.id
+            };
+            if !familias.contains(&fam) {
+                familias.push(fam);
+            }
+        }
         let mut by_name = HashMap::new();
-        for (ord, (name, lst)) in g.by_name.iter().enumerate() {
-            by_name.insert(
-                name.clone(),
-                (
-                    ord as u32,
-                    lst.iter().map(|s| intern.get(s)).collect::<Vec<_>>(),
-                ),
-            );
+        let mut by_name_fam: HashMap<&'static str, HashMap<String, (u32, Vec<SymId>)>> =
+            HashMap::new();
+        let mut ordinal = 0u32;
+        for (name, lst) in g.by_name.iter() {
+            let ids: Vec<SymId> = lst.iter().map(|s| intern.get(s)).collect();
+            by_name.insert(name.clone(), (ordinal, ids.clone()));
+            ordinal += 1;
+            for fam in &familias {
+                let filtrados: Vec<SymId> = ids
+                    .iter()
+                    .copied()
+                    .filter(|&id| match sym_fam[id as usize] {
+                        None => true,
+                        Some(f) => f == *fam,
+                    })
+                    .collect();
+                if !filtrados.is_empty() {
+                    by_name_fam
+                        .entry(fam)
+                        .or_default()
+                        .insert(name.clone(), (ordinal, filtrados));
+                    ordinal += 1;
+                }
+            }
         }
         let mut locales = HashMap::new();
         for (k, bound) in &g.locales {
@@ -194,10 +262,16 @@ impl ResolveIndex {
             .iter()
             .map(|(k, ts)| (intern.get(k), ts.iter().map(|t| intern.intern(t)).collect()))
             .collect();
+        let build_conds = g
+            .build_conds
+            .iter()
+            .map(|(k, conds)| (intern.get(k), conds.clone()))
+            .collect();
         Self {
             intern,
             by_file,
             by_name,
+            by_name_fam,
             sym_line,
             sym_end,
             sym_file,
@@ -210,7 +284,9 @@ impl ResolveIndex {
             props,
             file_id,
             dueno,
+            dentro_de,
             impl_traits,
+            build_conds,
             exportados,
             filtrados: RefCell::new(HashMap::new()),
         }
@@ -241,8 +317,50 @@ impl ResolveIndex {
         None
     }
 
-    pub(crate) fn by_name_targets(&self, name: &str) -> Option<(u32, &[SymId])> {
-        self.by_name.get(name).map(|(ord, v)| (*ord, v.as_slice()))
+    /// De `candidatos`, la función interna que un nombre suelto alcanza en
+    /// `line`: declarada en el cuerpo de una función que contiene al sitio;
+    /// entre varias gana la del cuerpo más cercano.
+    pub(crate) fn interna(&self, rel: &str, line: i64, candidatos: &[SymId]) -> Option<SymId> {
+        let abarca = |f: SymId, l: i64| {
+            let i = f as usize;
+            self.sym_line[i] <= l && l <= self.sym_end[i]
+        };
+        let largo = |f: SymId| self.sym_end[f as usize] - self.sym_line[f as usize];
+        let vecinos = self.by_file.get(rel)?;
+        let contiene = |t: SymId| {
+            let externas = vecinos.iter().copied().filter(|&f| {
+                f != t && abarca(f, self.sym_line[t as usize]) && largo(f) >= largo(t)
+            });
+            // Lo declarado directamente en una clase es un miembro suyo.
+            let f = externas.min_by_key(|&f| largo(f));
+            f.filter(|&f| !self.props[f as usize].es_clase)
+        };
+        candidatos
+            .iter()
+            .copied()
+            .filter(|&t| self.file(t) == rel && !self.top_level(t))
+            .filter_map(|t| contiene(t).filter(|&f| abarca(f, line)).map(|f| (largo(f), t)))
+            .min()
+            .map(|(_, t)| t)
+    }
+
+    /// Candidatos del nombre `name` para un sitio de la familia `fam`
+    /// (T-RUST-19FR): solo los de esa familia (más los de familia
+    /// desconocida). `fam = None` es el pase global histórico, sin
+    /// filtrar. Nombre que solo existe en otras familias ⇒ `None`.
+    pub(crate) fn by_name_targets(
+        &self,
+        name: &str,
+        fam: Option<&'static str>,
+    ) -> Option<(u32, &[SymId])> {
+        match fam {
+            None => self.by_name.get(name).map(|(ord, v)| (*ord, v.as_slice())),
+            Some(f) => self
+                .by_name_fam
+                .get(f)
+                .and_then(|m| m.get(name))
+                .map(|(ord, v)| (*ord, v.as_slice())),
+        }
     }
 
     pub(crate) fn file(&self, id: SymId) -> &str {
@@ -257,12 +375,56 @@ impl ResolveIndex {
         self.symmod[id as usize].as_deref()
     }
 
+    /// Python: whether a bare name at `line` of `rel` can mean `id`. What is
+    /// declared inside a class is only named there in the class body itself
+    /// (`@value.setter`, `alias = method`); elsewhere it takes `x.`. An inner
+    /// function is reached through [`Self::interna`].
+    pub(crate) fn nombrable_suelto(&self, id: SymId, rel: &str, line: i64) -> bool {
+        let Some(&fuera) = self.dentro_de.get(&id) else {
+            return true;
+        };
+        self.props[fuera as usize].es_clase
+            && self.file(id) == rel
+            && self.owner(rel, line).is_some_and(|s| {
+                s == fuera
+                    || self.dentro_de.get(&s) == Some(&fuera) && self.sym_line[s as usize] >= line
+            })
+    }
+
     pub(crate) fn dueno(&self, id: SymId) -> Option<SymId> {
         self.dueno.get(&id).copied()
     }
 
     pub(crate) fn impl_traits(&self, id: SymId) -> Option<&HashSet<SymId>> {
         self.impl_traits.get(&id)
+    }
+
+    /// Whether `targets` is a single destination: one symbol, or the build
+    /// variants of one function (`#[cfg(unix)] fn f` next to
+    /// `#[cfg(windows)] fn f`). The language only accepts the same name twice
+    /// in one module with one owner when the conditions exclude each other;
+    /// equal conditions (two `//go:build ignore` scripts) are not variants,
+    /// and neither are the methods of a trait impl.
+    pub(crate) fn one_destination(&self, targets: &[SymId]) -> bool {
+        let Some((&first, rest)) = targets.split_first() else {
+            return false;
+        };
+        if rest.is_empty() {
+            return true;
+        }
+        let place = |id: SymId| {
+            let dir = self.file(id).rsplit_once('/').map_or("", |(d, _)| d);
+            (self.symmod(id).unwrap_or(dir), self.dueno(id))
+        };
+        let mut seen: Vec<&BTreeSet<String>> = Vec::with_capacity(targets.len());
+        targets.iter().all(|&id| {
+            let Some(conds) = self.build_conds.get(&id) else {
+                return false;
+            };
+            let distinct = !seen.contains(&conds);
+            seen.push(conds);
+            distinct && place(id) == place(first) && self.impl_traits(id).is_none()
+        })
     }
 
     pub(crate) fn name_id(&self, s: &str) -> Option<SymId> {
@@ -309,6 +471,31 @@ impl ResolveIndex {
     /// T-RUST-19BE rework: el símbolo es un tipo (`kind == "type"`).
     pub(crate) fn es_tipo(&self, id: SymId) -> bool {
         self.props[id as usize].es_tipo
+    }
+
+    /// T-RUST-19FG: función libre de módulo — función de nivel superior
+    /// sin dueño (no un método). Una función así no se alcanza por un
+    /// valor cualquiera (`valor.nombre` con origen desconocido): ese
+    /// acceso no es evidencia firme de ella.
+    ///
+    /// T-RUST-19FK: el mismo predicado cubre también una clase o un
+    /// tipo de nivel superior (y con ellos una constante exportada,
+    /// que viaja como función flecha): en TS y Python son las
+    /// declaraciones de módulo que un acceso tras un punto solo
+    /// alcanza si el receptor lleva a ellas. Un método o miembro
+    /// (no de nivel superior) conserva su resolución de hoy.
+    pub(crate) fn es_objetivo_tras_punto(&self, id: SymId) -> bool {
+        let p = &self.props[id as usize];
+        p.top_level
+            && (p.es_funcion || p.es_tipo || p.es_clase)
+            && !self.dueno.contains_key(&id)
+    }
+
+    /// Declaración suelta de un script (ni módulo ni ambiental): solo se
+    /// nombra pelada o a través del objeto global.
+    pub(crate) fn es_suelto_de_script(&self, id: SymId) -> bool {
+        let p = &self.props[id as usize];
+        !p.es_module && !p.ambient && self.es_objetivo_tras_punto(id)
     }
 
     /// `true` cuando `(arch, name)` es exportado del archivo, con el
@@ -367,6 +554,18 @@ impl ResolveIndex {
             return p.exportado;
         }
         true
+    }
+
+    /// ¿Puede ser lo que trae un import? Un módulo ES solo entrega lo que
+    /// exporta; de un script o de lo ambiental no se sabe, y vale.
+    pub(crate) fn importable(&self, t: SymId) -> bool {
+        let p = self.props[t as usize];
+        p.ambient || !p.es_module || !p.top_level || p.exportado
+    }
+
+    /// ¿El símbolo es un método de un tipo?
+    pub(crate) fn es_metodo(&self, id: SymId) -> bool {
+        self.dueno.contains_key(&id)
     }
 
     pub(crate) fn sym_key(&self, id: SymId) -> &str {

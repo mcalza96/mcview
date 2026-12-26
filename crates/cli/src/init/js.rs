@@ -1,5 +1,5 @@
 use std::collections::{BTreeSet};
-use std::path::{Path};
+use std::path::{Path, PathBuf};
 use mcview_extract::typescript::{
     ASTRO_ROUTE_DECORATOR, ASTRO_VERBS, REACT_ROUTER_ROOT_DECORATOR, REACT_ROUTER_ROOT_EXPORTS,
 };
@@ -17,6 +17,17 @@ use super::common::{Findings, read, is_aux, workflow_roots, under_external, join
 /// Vale cualquier extensión de código JS/TS (`page.js` en un proyecto JS es
 /// la misma convención que `page.tsx`); fuera quedan `.d.ts` y los
 /// componentes con mayúscula (`Error.tsx` no es la convención `error`).
+fn is_js_code_file(name: &str) -> bool {
+    const EXTS: &[&str] = &["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"];
+    if name.ends_with(".d.ts") {
+        return false;
+    }
+    match name.rsplit_once('.') {
+        Some((_, ext)) => EXTS.contains(&ext.to_ascii_lowercase().as_str()),
+        None => false,
+    }
+}
+
 fn is_next_convention_file(name: &str) -> bool {
     const STEMS: &[&str] = &[
         "page",
@@ -29,14 +40,11 @@ fn is_next_convention_file(name: &str) -> bool {
         "default",
         "route",
     ];
-    const EXTS: &[&str] = &["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"];
-    if name.ends_with(".d.ts") {
+    if !is_js_code_file(name) {
         return false;
     }
     match name.rsplit_once('.') {
-        Some((stem, ext)) => {
-            STEMS.contains(&stem) && EXTS.contains(&ext.to_ascii_lowercase().as_str())
-        }
+        Some((stem, _)) => STEMS.contains(&stem),
         None => false,
     }
 }
@@ -54,12 +62,11 @@ fn is_next_door_file(rel: &str) -> bool {
 }
 
 pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings, lector: &mut Lector) {
-    let mut conv: Vec<String> = Vec::new();
+    let mut conv: Vec<(String, bool)> = Vec::new();
+    let mut has_next_conv = false;
+    let mut has_rr_conv = false;
     for d in walked {
         for f in &d.files {
-            if !is_next_convention_file(f) {
-                continue;
-            }
             let rel = if d.rel == "." {
                 f.clone()
             } else {
@@ -70,8 +77,16 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings, lec
             // directorios de convención (`app/`, `src/app/`, `pages/`,
             // `src/pages/`). Sin framework o fuera de sitio es un módulo
             // común, no una raíz por convención.
-            if next_convention_cover(root, &rel) {
-                conv.push(rel);
+            if is_next_convention_file(f) && framework_convention_cover(root, &rel, "next") {
+                has_next_conv = true;
+                let door = is_next_door_file(&rel);
+                conv.push((rel, door));
+            } else if is_js_code_file(f)
+                && !is_aux(&rel, &out.src_root)
+                && framework_convention_cover(root, &rel, "@react-router/dev")
+            {
+                has_rr_conv = true;
+                conv.push((rel, true));
             }
         }
     }
@@ -80,27 +95,30 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings, lec
         // proyecto (el paquete con el framework), no al directorio donde se
         // corrió `--init`. Con raíz `.` es identidad.
         let base = out.src_root.clone();
-        let conv: Vec<String> = conv
-            .into_iter()
-            .map(|r| {
-                if base != "." {
-                    r.strip_prefix(&format!("{base}/")).unwrap_or(&r).to_string()
-                } else {
-                    r
-                }
-            })
-            .collect();
-        out.door_candidates = Some(
-            conv.iter()
-                .filter(|f| is_next_door_file(f))
-                .map(|f| (f.clone(), 1usize))
-                .collect(),
-        );
+        let mut conv_paths: Vec<String> = Vec::with_capacity(conv.len());
+        let mut doors: Vec<(String, usize)> = Vec::new();
+        for (r, is_door) in conv {
+            let stripped = if base != "." {
+                r.strip_prefix(&format!("{base}/")).unwrap_or(&r).to_string()
+            } else {
+                r
+            };
+            if is_door {
+                doors.push((stripped.clone(), 1usize));
+            }
+            conv_paths.push(stripped);
+        }
+        out.door_candidates = Some(doors);
+        let label = match (has_next_conv, has_rr_conv) {
+            (true, true) => "Next.js / React Router",
+            (false, true) => "React Router app/routes/…",
+            _ => "Next.js page/layout/route/loading/error/…",
+        };
         out.notes.push(format!(
-            "{} files loaded by framework convention (Next.js page/layout/route/loading/error/…) — those are the roots, declared below",
-            conv.len()
+            "{} files loaded by framework convention ({label}) — those are the roots, declared below",
+            conv_paths.len()
         ));
-        out.convention_roots = Some(conv);
+        out.convention_roots = Some(conv_paths);
     }
     detect_next_special_roots(root, walked, out);
     detect_server_actions(root, walked, out, lector);
@@ -179,6 +197,7 @@ pub(crate) fn detect_ts(root: &Path, walked: &[WalkDir], out: &mut Findings, lec
 pub(crate) const JS_FRAMEWORK_CONVENTIONS: &[(&str, &[&str])] = &[
     ("next", &["app", "src/app", "pages", "src/pages"]),
     ("react-router", &["app/routes"]),
+    ("@react-router/dev", &["app/routes"]),
     ("astro", &["src/pages"]),
     ("sveltekit", &["src/routes"]),
 ];
@@ -393,10 +412,10 @@ fn manifest_src_declares_next(src: &str) -> bool {
 /// un `page.ts` es solo un nombre (`lib/page.ts` no es una ruta). General
 /// por framework (la tabla `JS_FRAMEWORK_CONVENTIONS`), nunca por nombre de
 /// repo, carpeta o paquete conocido.
-fn next_convention_cover(root: &Path, rel: &str) -> bool {
+fn framework_convention_cover(root: &Path, rel: &str, dep: &str) -> bool {
     let subs: &[&str] = JS_FRAMEWORK_CONVENTIONS
         .iter()
-        .find(|(dep, _)| *dep == "next")
+        .find(|(d, _)| *d == dep)
         .map(|(_, s)| *s)
         .unwrap_or(&[]);
     let mut dir: String = match rel.rsplit_once('/') {
@@ -413,7 +432,10 @@ fn next_convention_cover(root: &Path, rel: &str) -> bool {
             let Ok(src) = std::fs::read_to_string(&manifest) else {
                 return false;
             };
-            if !manifest_src_declares_next(&src) {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&src) else {
+                return false;
+            };
+            if !js_has_dep(&v, dep) {
                 return false;
             }
             let resto = if dir == "." {
@@ -943,12 +965,50 @@ fn tsconfig_str_field(src: &str, key: &str) -> Option<String> {
     None
 }
 
+/// `(outDir, rootDir, extends)` de un tsconfig ya leído (T-RUST-19FE):
+/// estructurado vía el JSONC compartido de `mcview_facts` (comentarios,
+/// comas finales y BOM como TypeScript; `extends` como string o lista).
+/// Si ni así parsea, el barrido literal de siempre, para no perder los
+/// archivos que antes se leían por esa vía.
+fn tsconfig_campos(src: &str) -> (Option<String>, Option<String>, Vec<String>) {
+    let v = serde_json::from_str::<serde_json::Value>(src).ok().or_else(|| {
+        serde_json::from_str::<serde_json::Value>(&mcview_facts::sin_comentarios_jsonc(src)).ok()
+    });
+    if let Some(v) = v {
+        let co = v.get("compilerOptions");
+        let campo = |clave: &str| {
+            co.and_then(|c| c.get(clave))
+                .and_then(|x| x.as_str())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_owned())
+        };
+        let extends = match v.get("extends") {
+            Some(serde_json::Value::String(s)) => vec![s.clone()],
+            Some(serde_json::Value::Array(a)) => a
+                .iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_owned()))
+                .collect(),
+            _ => Vec::new(),
+        };
+        return (campo("outDir"), campo("rootDir"), extends);
+    }
+    let clean = strip_ts_comments(src);
+    let extends = tsconfig_str_field(&clean, "extends").into_iter().collect();
+    (
+        tsconfig_str_field(&clean, "outDir"),
+        tsconfig_str_field(&clean, "rootDir"),
+        extends,
+    )
+}
+
 /// `(outDir, rootDir)` efectivos del paquete (T-RUST-19N): su
 /// `tsconfig.json` más la cadena de `extends` (solo rutas relativas:
 /// `./base.json`, `../base`, `../base/tsconfig.json`; un `extends` de
 /// paquete npm no se resuelve: `node_modules` no se commitea). El hijo
-/// manda y lo que no define lo hereda del padre. Sin tsconfig:
-/// `(None, None)` y el que resuelve cae al `src/` paralelo.
+/// manda y lo que no define lo hereda del padre; con `extends` como
+/// lista (TS 5), tras el propio archivo manda el último de la lista que
+/// defina cada campo (T-RUST-19FE). Sin tsconfig: `(None, None)` y el
+/// que resuelve cae al `src/` paralelo.
 fn tsconfig_dirs(root: &Path, pkg_dir: &str) -> (Option<String>, Option<String>) {
     fn norm_opt(s: Option<String>) -> Option<String> {
         s.and_then(|v| {
@@ -964,40 +1024,47 @@ fn tsconfig_dirs(root: &Path, pkg_dir: &str) -> (Option<String>, Option<String>)
             }
         })
     }
-    fn rec(path: &Path, depth: u8) -> (Option<String>, Option<String>) {
-        if depth > 4 {
+    fn rec(
+        path: &Path,
+        depth: u8,
+        vistos: &mut BTreeSet<PathBuf>,
+    ) -> (Option<String>, Option<String>) {
+        if depth > 4 || !vistos.insert(path.to_path_buf()) {
             return (None, None);
         }
         let Ok(src) = std::fs::read_to_string(path) else {
             return (None, None);
         };
-        let clean = strip_ts_comments(&src);
-        let (out, rootd, extends) = (
-            tsconfig_str_field(&clean, "outDir"),
-            tsconfig_str_field(&clean, "rootDir"),
-            tsconfig_str_field(&clean, "extends"),
-        );
-        let (p_out, p_root) = match extends {
-            Some(e) if e.starts_with('.') => {
-                let dir = path.parent().unwrap_or(Path::new("."));
-                let base = dir.join(&e);
-                let cands = [
-                    base.clone(),
-                    base.with_extension("json"),
-                    base.join("tsconfig.json"),
-                ];
-                let mut acc = (None, None);
-                for c in cands {
-                    if c.is_file() {
-                        acc = rec(&c, depth + 1);
-                        break;
-                    }
-                }
-                acc
+        let (out, rootd, extends) = tsconfig_campos(&src);
+        let (mut acc_out, mut acc_root) = (None, None);
+        for e in extends.iter().rev() {
+            if !e.starts_with('.') {
+                continue;
             }
-            _ => (None, None),
-        };
-        (out.or(p_out), rootd.or(p_root))
+            let dir = path.parent().unwrap_or(Path::new("."));
+            let base = dir.join(e);
+            let cands = [
+                base.clone(),
+                base.with_extension("json"),
+                base.join("tsconfig.json"),
+            ];
+            for c in cands {
+                if c.is_file() {
+                    let (p_out, p_root) = rec(&c, depth + 1, vistos);
+                    if acc_out.is_none() {
+                        acc_out = p_out;
+                    }
+                    if acc_root.is_none() {
+                        acc_root = p_root;
+                    }
+                    break;
+                }
+            }
+            if acc_out.is_some() && acc_root.is_some() {
+                break;
+            }
+        }
+        (out.or(acc_out), rootd.or(acc_root))
     }
     let base = if pkg_dir.is_empty() {
         root.to_path_buf()
@@ -1008,7 +1075,8 @@ fn tsconfig_dirs(root: &Path, pkg_dir: &str) -> (Option<String>, Option<String>)
     if !start.is_file() {
         return (None, None);
     }
-    let (out, rootd) = rec(&start, 0);
+    let mut vistos: BTreeSet<PathBuf> = BTreeSet::new();
+    let (out, rootd) = rec(&start, 0, &mut vistos);
     (norm_opt(out), norm_opt(rootd))
 }
 
@@ -1470,8 +1538,10 @@ fn detect_compiled_entries(root: &Path, walked: &[WalkDir], out: &mut Findings) 
 /// `devDependencies` o `peerDependencies`), su directorio de convención si
 /// existe en el árbol. Next usa el App Router (`app/`, `src/app/`) y el Pages
 /// Router (`pages/`, `src/pages/`); react-router `app/routes`; astro
-/// `src/pages`; sveltekit `src/routes`. Solo directorios reales, ordenados
-/// para un `--init` determinista.
+/// `src/pages`; sveltekit `src/routes`; react-email su carpeta de
+/// plantillas (`emails/`, o la de `--dir` en `email dev`/`email export`,
+/// T-RUST-19EQ A). Solo directorios reales, ordenados para un `--init`
+/// determinista.
 pub(crate) fn js_framework_convention_dirs(root: &Path) -> Vec<(String, String)> {
     js_framework_convention_dirs_extra(root, None)
 }
@@ -1484,6 +1554,52 @@ pub(crate) fn js_framework_convention_dirs_extra(
     extra_pkg: Option<&str>,
 ) -> Vec<(String, String)> {
     js_framework_convention_dirs_in(root, &js_package_dirs_extra(root, extra_pkg))
+}
+
+/// Carpetas de plantillas de react-email de un manifiesto (T-RUST-19EQ,
+/// causa A): el valor de `--dir` de todo script que corre `email dev` o
+/// `email export` (formas `--dir valor` y `--dir=valor`, comillas fuera);
+/// sin ningún `--dir`, la convención por defecto `emails`. Un valor
+/// vacío, absoluto o que es otro flag no nombra carpeta del paquete.
+fn react_email_template_dirs(manifest: &serde_json::Value) -> Vec<String> {
+    fn limpio(v: &str) -> Option<String> {
+        let v = v.trim().trim_matches(['"', '\'']);
+        let v = v.strip_prefix("./").unwrap_or(v).trim_end_matches('/');
+        if v.is_empty() || v.starts_with('/') || v.starts_with('-') {
+            return None;
+        }
+        Some(v.to_string())
+    }
+    let mut out: Vec<String> = Vec::new();
+    if let Some(scripts) = manifest.get("scripts").and_then(|s| s.as_object()) {
+        for script in scripts.values().filter_map(|v| v.as_str()) {
+            let toks: Vec<&str> = script.split_whitespace().collect();
+            let es_email = toks.windows(2).any(|w| {
+                w[0].rsplit('/').next() == Some("email") && matches!(w[1], "dev" | "export")
+            });
+            if !es_email {
+                continue;
+            }
+            for (i, t) in toks.iter().enumerate() {
+                let v = if *t == "--dir" {
+                    toks.get(i + 1).copied()
+                } else if let Some(v) = t.strip_prefix("--dir=") {
+                    Some(v)
+                } else {
+                    None
+                };
+                if let Some(v) = v.and_then(limpio) {
+                    if !out.contains(&v) {
+                        out.push(v);
+                    }
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push("emails".to_string());
+    }
+    out
 }
 
 fn js_framework_convention_dirs_in(root: &Path, pkg_dirs: &[String]) -> Vec<(String, String)> {
@@ -1510,6 +1626,20 @@ fn js_framework_convention_dirs_in(root: &Path, pkg_dirs: &[String]) -> Vec<(Str
             if js_has_dep(&manifest, dep) {
                 cands.extend(subs.iter().map(|d| (*d, *dep)));
             }
+        }
+        // T-RUST-19EQ (A): react-email carga por convención la carpeta de
+        // plantillas del paquete que la declara como dependencia
+        // (`emails/`, o la de `--dir` en `email dev`/`email export`): va
+        // por el mismo mecanismo de directorios de convención, declarada
+        // producto. Sin la dependencia, una carpeta `emails/` no significa
+        // nada y no se declara.
+        let email_dirs: Vec<String> = if js_has_dep(&manifest, "react-email") {
+            react_email_template_dirs(&manifest)
+        } else {
+            Vec::new()
+        };
+        for sub in &email_dirs {
+            cands.push((sub.as_str(), "react-email"));
         }
         for (sub, fw) in cands {
             let rel = normpath(&join_rel(&pkg_dir, sub));
@@ -1987,12 +2117,9 @@ mod tests_19n {
     //! cuando toca), corre `detect_ts` y afirma sobre el RESULTADO.
     use super::super::common::{walk, Findings, Lector};
     use super::*;
-    use std::path::PathBuf;
 
-    fn mktree(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("mcview-19n-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn mktree(name: &str) -> crate::tmp_test::Dir {
+        let dir = crate::tmp_test::fixture(name);
         dir
     }
 
@@ -2096,6 +2223,25 @@ mod tests_19n {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// T-RUST-19FE: el tsconfig comentado con `extends` como lista se lee
+    /// por la misma vía JSONC: el último de la lista que define manda
+    /// (`outDir` de `b`), y lo que no define (`rootDir`) viene del primero.
+    #[test]
+    fn tsconfig_comentado_con_extends_lista_da_outdir_y_rootdir() {
+        let dir = mktree("extends-lista-comentado");
+        w(
+            &dir,
+            "tsconfig.json",
+            "{\n  // la base manda tras este archivo\n  \"extends\": [\"./a.json\", /* la última gana */ \"./b.json\"],\n  \"compilerOptions\": { \"strict\": true, },\n}\n",
+        );
+        w(&dir, "a.json", r#"{"compilerOptions":{"rootDir":"src"}}"#);
+        w(&dir, "b.json", r#"{"compilerOptions":{"outDir":"build2"}}"#);
+        let (out_dir, root_dir) = tsconfig_dirs(&dir, "");
+        assert_eq!(out_dir.as_deref(), Some("build2"), "outDir del último de la lista");
+        assert_eq!(root_dir.as_deref(), Some("src"), "rootDir heredado del primero");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// T-RUST-19N.5: `package.json` sin tsconfig con `src/` paralelo ⇒
     /// `src/<ruta>` (se quita el segmento de salida `dist/`).
     #[test]
@@ -2134,12 +2280,9 @@ mod tests_19ac {
     //! por lenguaje/framework, nunca por nombre de repo, carpeta o paquete.
     use super::super::common::{walk, Findings, Lector};
     use super::*;
-    use std::path::PathBuf;
 
-    fn mktree(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("mcview-19ac-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn mktree(name: &str) -> crate::tmp_test::Dir {
+        let dir = crate::tmp_test::fixture(name);
         dir
     }
 
@@ -2258,12 +2401,9 @@ mod tests_19aq {
     //! carpeta o paquete conocido.
     use super::super::common::{walk, Findings, Lector};
     use super::*;
-    use std::path::PathBuf;
 
-    fn mktree(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("mcview-19aq-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn mktree(name: &str) -> crate::tmp_test::Dir {
+        let dir = crate::tmp_test::fixture(name);
         dir
     }
 
@@ -2334,6 +2474,51 @@ mod tests_19aq {
         let out = detect(&dir);
         assert!(conv(&out).iter().any(|c| c == "apps/web/app/page.tsx"), "conv: {:?}", conv(&out));
         assert!(!conv(&out).iter().any(|c| c == "apps/web/lib/page.ts"), "lib fuera de app no es convención: {:?}", conv(&out));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn con_react_router_dev_declara_rutas_como_raices() {
+        let dir = mktree("con-rr-dev");
+        w(
+            &dir,
+            "package.json",
+            r#"{"name":"x","version":"1.0.0","dependencies":{"react-router":"7.0.0"},"devDependencies":{"@react-router/dev":"7.0.0"}}"#,
+        );
+        w(&dir, "app/routes.ts", "export default [];\n");
+        w(&dir, "app/routes/home.tsx", "export default function Home() { return null; }\n");
+        let out = detect(&dir);
+        assert!(
+            conv(&out).iter().any(|c| c == "app/routes/home.tsx"),
+            "conv: {:?}",
+            conv(&out)
+        );
+        assert!(
+            out.convention_dirs.iter().any(|(d, _)| d == "app/routes/"),
+            "convention_dirs: {:?}",
+            out.convention_dirs
+        );
+        assert!(
+            out.notes.iter().any(|n| n.contains("React Router")),
+            "notes: {:?}",
+            out.notes
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sin_react_router_dev_no_declara_rutas_de_app_routes() {
+        let dir = mktree("sin-rr-dev");
+        w(&dir, "package.json", r#"{"name":"x","version":"1.0.0"}"#);
+        w(&dir, "app/routes.ts", "export default [];\n");
+        w(&dir, "app/routes/home.tsx", "export default function Home() { return null; }\n");
+        let out = detect(&dir);
+        assert!(conv(&out).is_empty(), "sin @react-router/dev no hay convención: {:?}", conv(&out));
+        assert!(
+            out.convention_dirs.is_empty(),
+            "sin @react-router/dev no hay convention_dirs: {:?}",
+            out.convention_dirs
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

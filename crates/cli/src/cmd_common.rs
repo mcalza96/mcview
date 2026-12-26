@@ -10,7 +10,13 @@ pub(crate) const ORDEN: [&str; 5] = [
     "DEAD_CANDIDATE",
 ];
 
-pub(crate) const GLOSA: [(&str, &str); 5] = [
+/// T-RUST-19FI (since 0.7.0): `NO_DIRECT_USE` se acepta donde se aceptan
+/// los niveles, pero NO es un nivel: no entra en `ORDEN`, en el censo de
+/// `mcview_status` sin nivel ni en `levels` del grafo. Es una consulta
+/// (qué funciones no usa directamente el producto), no un estado.
+pub(crate) const CONSULTA: &str = "NO_DIRECT_USE";
+
+pub(crate) const GLOSA: [(&str, &str); 6] = [
     (
         "ALIVE_PRODUCT",
         "reachable from a real root, by an unambiguous name",
@@ -31,6 +37,10 @@ pub(crate) const GLOSA: [(&str, &str); 5] = [
         "DEAD_CANDIDATE",
         "unreachable from every root — a hypothesis, NOT a deletion order",
     ),
+    (
+        "NO_DIRECT_USE",
+        "a query, not a liveness level: product functions with no firm direct use from product code — a hypothesis, NOT a deletion order (since 0.7.0)",
+    ),
 ];
 
 /// Campos JSON cuyo valor es una identidad para volver a pedir el dato
@@ -43,6 +53,8 @@ const JSON_IDENTITY_KEYS: &[&str] = &[
     "target",
     "file",
     "files",
+    "product_files",
+    "other_files",
     "symbol",
     "symbols",
     "name",
@@ -121,7 +133,24 @@ pub(crate) fn glosa(status: &str) -> &str {
 /// La comparación es exacta y sensible a mayúsculas: `dead_candidate` NO
 /// se acepta, y no hay alias (`dead` no es `DEAD_CANDIDATE`).
 pub(crate) fn estados_validos() -> String {
-    ORDEN.join(", ")
+    format!("{}, {CONSULTA}", ORDEN.join(", "))
+}
+
+/// `true` si `--status`/`mcview_status` aceptan el valor: un nivel de
+/// `ORDEN` o la consulta `NO_DIRECT_USE` (T-RUST-19FI, since 0.7.0).
+pub(crate) fn status_valido(valor: &str) -> bool {
+    ORDEN.contains(&valor) || valor == CONSULTA
+}
+
+/// T-SEG-04: si la regla de estado dejó un enlace sin seguir, la CLI lo
+/// avisa una vez en stderr, en inglés, y sigue sin caché. El `hook`
+/// nunca llama esto dentro de su contexto.
+pub(crate) fn warn_state_link() {
+    if mcview_facts::take_state_link_seen() {
+        eprintln!(
+            "mcview: warning: a symbolic link inside .mcview is not followed; running without the .mcview cache"
+        );
+    }
 }
 
 pub(crate) fn round2(x: f64) -> f64 {

@@ -13,7 +13,7 @@
 //! (the full name stays on the node, for the `<title>`).
 
 use crate::atlas;
-use crate::diagram::{Diagram, EdgeKind};
+use crate::diagram::{ChangeState, Diagram, DiagramDiff, EdgeKind, SinceInfo};
 use std::collections::BTreeMap;
 
 pub const BOX_H: i32 = 62;
@@ -137,6 +137,9 @@ pub struct PlacedNode {
     pub sublabel: String,
     pub mass_pct: f64,
     pub symbols: usize,
+    /// Change against the reference, when placed from a
+    /// [`DiagramDiff`] (`--since`); `None` in a plain diagram.
+    pub change: Option<ChangeState>,
     /// Row index, 0 at the top.
     pub row: usize,
     pub x: i32,
@@ -152,6 +155,10 @@ pub struct PlacedEdge {
     pub to: String,
     pub kind: EdgeKind,
     pub weight: usize,
+    /// Change against the reference with both weights' label, when
+    /// placed from a [`DiagramDiff`]; `None` in a plain diagram.
+    pub change: Option<ChangeState>,
+    pub before_weight: Option<usize>,
     pub evidence: Vec<String>,
     /// Drawn against the layering (target not below the source).
     pub backward: bool,
@@ -171,6 +178,9 @@ pub enum LegendKind {
     Uses,
     Implements,
     Backward,
+    Added,
+    Removed,
+    Modified,
     Note,
 }
 
@@ -189,6 +199,22 @@ pub struct PlacedDiagram {
     pub nodes: Vec<PlacedNode>,
     pub edges: Vec<PlacedEdge>,
     pub legend: Vec<LegendLine>,
+    /// Provenance of a `--since` placement; `None` otherwise.
+    pub since: Option<SinceInfo>,
+}
+
+/// The weight label of a placed edge: `+N` added, `−N` removed,
+/// `before → after` modified (T-DIA-05), the plain weight otherwise.
+/// `weight` is the drawn weight (the before weight of a removed edge).
+fn edge_label(change: Option<ChangeState>, before_weight: Option<usize>, weight: usize) -> String {
+    match change {
+        Some(ChangeState::Added) => format!("+{weight}"),
+        Some(ChangeState::Removed) => format!("−{}", before_weight.unwrap_or(weight)),
+        Some(ChangeState::Modified) => {
+            format!("{} → {weight}", before_weight.unwrap_or(weight))
+        }
+        _ => weight.to_string(),
+    }
 }
 
 /// Stroke width by weight: 1.2 px at weight 0 up to 3.5 px,
@@ -260,6 +286,8 @@ struct Plan {
     to: usize,
     kind: EdgeKind,
     weight: usize,
+    change: Option<ChangeState>,
+    before_weight: Option<usize>,
     evidence: Vec<String>,
     backward: bool,
     same_row: bool,
@@ -347,7 +375,18 @@ fn rects_overlap(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
 /// Place `diagram`. Deterministic: layers, ordering, ports and lanes
 /// are all resolved in sorted order.
 pub fn layout(diagram: &Diagram) -> PlacedDiagram {
-    let legend = legend_lines(diagram, 360, false);
+    layout_inner(diagram, None)
+}
+
+/// Place the union diagram of a [`DiagramDiff`] (`--since REF`):
+/// the same geometry, with each arrow's change carried into its
+/// label, class and legend (T-DIA-05).
+pub fn layout_diff(diff: &DiagramDiff) -> PlacedDiagram {
+    layout_inner(&diff.diagram, Some(diff))
+}
+
+fn layout_inner(diagram: &Diagram, diff: Option<&DiagramDiff>) -> PlacedDiagram {
+    let legend = legend_lines(diagram, 360, false, diff);
     if diagram.nodes.is_empty() {
         return PlacedDiagram {
             width: 360,
@@ -355,6 +394,7 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
             nodes: Vec::new(),
             edges: Vec::new(),
             legend,
+            since: diff.map(|d| d.since.clone()),
         };
     }
     let ids: Vec<String> = diagram.nodes.iter().map(|n| n.id.clone()).collect();
@@ -527,7 +567,10 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
     let mut sublabel = vec![String::new(); ids.len()];
     for (i, n) in diagram.nodes.iter().enumerate() {
         let full = if n.name.is_empty() { n.id.clone() } else { n.name.clone() };
-        let sub = format!("{:.1}% mass · {} symbols", n.mass_pct, n.symbols);
+        let sub = n
+            .sublabel
+            .clone()
+            .unwrap_or_else(|| format!("{:.1}% mass · {} symbols", n.mass_pct, n.symbols));
         let name_max = (MAX_BOX_W - 2 * PAD_X) as f64;
         let shown = truncate_to_width(&full, name_max, NAME_FONT);
         let need = text_width(&shown, NAME_FONT)
@@ -572,11 +615,14 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
         } else {
             Some(max_cols)
         };
+        let ec = diff.and_then(|d| d.edge_change(&e.from, &e.to, e.kind));
         plans.push(Plan {
             from: f,
             to: t,
             kind: e.kind,
             weight: e.weight,
+            change: ec.map(|c| c.change),
+            before_weight: ec.map(|c| c.before_weight),
             evidence: e.evidence.clone(),
             backward: !forward,
             same_row,
@@ -817,7 +863,10 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
                 continue;
             }
             let p = &plans[bands[bi].plan];
-            let label_w = text_width(&p.weight.to_string(), LABEL_FONT).ceil() as i32 + 10;
+            let label_w =
+                text_width(&edge_label(p.change, p.before_weight, p.weight), LABEL_FONT).ceil()
+                    as i32
+                    + 10;
             let (lo, hi) = (
                 bands[bi].x1.max(label_w / 2 + 3),
                 bands[bi].x2.min(width - label_w / 2 - 3),
@@ -1039,7 +1088,7 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
                 (p.dst_port_x, dt - TIP_LEN),
             ]
         };
-        let label = p.weight.to_string();
+        let label = edge_label(p.change, p.before_weight, p.weight);
         let label_rect = (ba.label_x, ba.lane_y - LABEL_H / 2, ba.label_w, LABEL_H);
         // Evidence sits right of the weight label on the same lane,
         // but only where it overlaps no label, no box and no other
@@ -1068,6 +1117,8 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
             to: ids[p.to].clone(),
             kind: p.kind,
             weight: p.weight,
+            change: p.change,
+            before_weight: p.before_weight,
             evidence: p.evidence.clone(),
             backward: p.backward,
             points: clean_points(pts),
@@ -1087,6 +1138,7 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
             sublabel: sublabel[i].clone(),
             mass_pct: n.mass_pct,
             symbols: n.symbols,
+            change: diff.and_then(|d| d.node_change(&n.id)),
             row: row_of[i],
             x: node_x[i],
             y: node_y[row_of[i]],
@@ -1095,7 +1147,7 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
         });
     }
     let any_backward = plans.iter().any(|p| p.backward);
-    let legend = legend_lines(diagram, width, any_backward);
+    let legend = legend_lines(diagram, width, any_backward, diff);
     let height = content_bottom + 14 + legend.len() as i32 * 17 + 10;
     PlacedDiagram {
         width,
@@ -1103,6 +1155,7 @@ pub fn layout(diagram: &Diagram) -> PlacedDiagram {
         nodes: placed_nodes,
         edges: placed_edges,
         legend,
+        since: diff.map(|d| d.since.clone()),
     }
 }
 
@@ -1113,7 +1166,12 @@ fn clamp(v: i32, lo: i32, hi: i32) -> i32 {
     v.clamp(lo, hi)
 }
 
-fn legend_lines(diagram: &Diagram, width: i32, any_backward: bool) -> Vec<LegendLine> {
+fn legend_lines(
+    diagram: &Diagram,
+    width: i32,
+    any_backward: bool,
+    diff: Option<&DiagramDiff>,
+) -> Vec<LegendLine> {
     let max_w = (width - 56).max(120) as f64;
     let mut entries: Vec<(LegendKind, String)> = Vec::new();
     if diagram.edges.iter().any(|e| e.kind == EdgeKind::Uses) {
@@ -1135,6 +1193,37 @@ fn legend_lines(diagram: &Diagram, width: i32, any_backward: bool) -> Vec<Legend
             "Warn color — against the layers (drawn upward, toward their users)."
                 .to_owned(),
         ));
+    }
+    if let Some(d) = diff {
+        let reference = &d.since.reference;
+        let tiene = |s: ChangeState| d.edge_changes.values().any(|c| c.change == s);
+        if tiene(ChangeState::Added) {
+            entries.push((
+                LegendKind::Added,
+                format!("Green with + — added since {reference}."),
+            ));
+        }
+        if tiene(ChangeState::Removed) {
+            entries.push((
+                LegendKind::Removed,
+                format!("Red dashed with − — removed since {reference}."),
+            ));
+        }
+        if tiene(ChangeState::Modified) {
+            entries.push((
+                LegendKind::Modified,
+                format!("Label «before → after» — weight changed since {reference}."),
+            ));
+        }
+        if d.since.hidden_nodes > 0 || d.since.hidden_edges > 0 {
+            entries.push((
+                LegendKind::Note,
+                format!(
+                    "Not shown: {} module(s) and {} edge(s) untouched since {reference}; use --all to see everything.",
+                    d.since.hidden_nodes, d.since.hidden_edges
+                ),
+            ));
+        }
     }
     let omitted = format!(
         "Omitted: {} by threshold, {} from test code, {} synthetic links. \

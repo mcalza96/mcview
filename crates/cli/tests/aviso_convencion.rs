@@ -19,12 +19,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 
-fn fixture(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mcview-cli-19v-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 /// Mini-Next: 3 archivos que el framework carga por convención.
 fn write_next(dir: &Path) {
@@ -346,18 +340,13 @@ const HELPERS: &[&str] = &[
 /// Archivos que todavía definen un helper de la lista fuera de `common/`.
 /// Solo puede achicarse: si un archivo ya no viola la regla, se borra de aquí.
 const PENDIENTES: &[&str] = &[
-    "crates/cli/tests/aviso_convencion.rs",
     "crates/cli/tests/cache_three_runs_homonyms_19f.rs",
     "crates/cli/tests/cache_three_runs_ts.rs",
-    "crates/cli/tests/diff_new_edges.rs",
-    "crates/cli/tests/generated.rs",
     "crates/cli/tests/hook_grok.rs",
     "crates/cli/tests/hook_shell.rs",
-    "crates/cli/tests/init.rs",
     "crates/cli/tests/latency.rs",
     "crates/cli/tests/mcp.rs",
     "crates/cli/tests/parity.rs",
-    "crates/cli/tests/plugin_19ar_retorno.rs",
     "crates/cli/tests/primitives.rs",
     "crates/cli/tests/signals.rs",
     "crates/extract/tests/python_facts.rs",
@@ -385,26 +374,21 @@ const PENDIENTES: &[&str] = &[
     "crates/graph/tests/ts_tsconfig_paths.rs",
     "crates/graph/tests/ts_wildcard_19ac.rs",
     "crates/index/tests/nested_git.rs",
-    "crates/views/tests/diff_parity.rs",
-    "crates/views/tests/generated_18k.rs",
-    "crates/views/tests/heatmap_parity.rs",
-    "crates/views/tests/orient_consumption_parity.rs",
-    "crates/views/tests/rust_19bo.rs",
-    "crates/views/tests/services_route_locks_parity.rs",
+    "crates/views/tests/it/diff_parity.rs",
+    "crates/views/tests/it/generated_18k.rs",
+    "crates/views/tests/it/heatmap_parity.rs",
+    "crates/views/tests/it/orient_consumption_parity.rs",
+    "crates/views/tests/it/rust_19bo.rs",
+    "crates/views/tests/it/services_route_locks_parity.rs",
 ];
 
 /// Los `tests/*.rs` de cada crate (los de `tests/common/` no entran).
+/// Los crates que enlazan sus pruebas en un solo programa las guardan en
+/// `tests/it/*.rs` (views desde T-RUST-19ET): ese nivel también entra.
 fn test_files(root: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut crates: Vec<PathBuf> = fs::read_dir(root.join("crates"))
-        .expect("crates/")
-        .flatten()
-        .map(|e| e.path())
-        .collect();
-    crates.sort();
-    for crate_dir in crates {
-        let Ok(entries) = fs::read_dir(crate_dir.join("tests")) else {
-            continue;
+    fn rs_de(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
         };
         let mut files: Vec<PathBuf> = entries
             .flatten()
@@ -413,6 +397,17 @@ fn test_files(root: &Path) -> Vec<PathBuf> {
             .collect();
         files.sort();
         out.extend(files);
+    }
+    let mut out = Vec::new();
+    let mut crates: Vec<PathBuf> = fs::read_dir(root.join("crates"))
+        .expect("crates/")
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    crates.sort();
+    for crate_dir in crates {
+        rs_de(&crate_dir.join("tests"), &mut out);
+        rs_de(&crate_dir.join("tests/it"), &mut out);
     }
     out
 }

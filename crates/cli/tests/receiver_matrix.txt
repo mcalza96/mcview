@@ -1,0 +1,453 @@
+The same small program in four languages: `Crate` and `Vault` both have a
+method `keep`. Every file `yes_*` calls the one of `Crate`; no file `no_*`
+does. Read by receiver_matrix.rs.
+
+=== rust Cargo.toml
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+faraway = "1"
+=== rust src/lib.rs
+pub mod things;
+pub mod vault;
+pub mod yes_param;
+pub mod yes_optional;
+pub mod yes_constructor;
+pub mod yes_return;
+pub mod yes_field;
+pub mod yes_own_field;
+pub mod yes_element;
+pub mod yes_chain;
+pub mod yes_alias;
+pub mod yes_inherited;
+pub mod no_other;
+pub mod no_foreign;
+pub mod no_unknown;
+pub mod no_shadowed;
+=== rust src/things.rs
+pub struct Crate;
+impl Crate {
+    pub fn new() -> Crate { Crate }
+    pub fn keep(&self) -> i32 { 1 }
+    pub fn twin(&self) -> Crate { Crate }
+}
+pub struct Shelf { pub item: Crate, pub all: Vec<Crate> }
+pub struct Label(pub Crate);
+impl std::ops::Deref for Label {
+    type Target = Crate;
+    fn deref(&self) -> &Crate { &self.0 }
+}
+pub fn open() -> Crate { Crate::new() }
+=== rust src/vault.rs
+pub struct Vault;
+impl Vault {
+    pub fn keep(&self) -> i32 { 2 }
+}
+=== rust src/yes_param.rs
+use crate::things::Crate;
+pub fn run(x: &Crate) -> i32 { x.keep() }
+=== rust src/yes_optional.rs
+use crate::things::Crate;
+pub fn run(x: Option<&Crate>) -> i32 {
+    if let Some(y) = x { y.keep() } else { 0 }
+}
+=== rust src/yes_constructor.rs
+use crate::things::Crate;
+pub fn run() -> i32 {
+    let x = Crate::new();
+    x.keep()
+}
+=== rust src/yes_return.rs
+use crate::things::open;
+pub fn run() -> i32 {
+    let x = open();
+    x.keep()
+}
+=== rust src/yes_field.rs
+use crate::things::Shelf;
+pub fn run(s: &Shelf) -> i32 { s.item.keep() }
+=== rust src/yes_own_field.rs
+use crate::things::Crate;
+pub struct Desk { item: Crate }
+impl Desk {
+    pub fn run(&self) -> i32 { self.item.keep() }
+}
+=== rust src/yes_element.rs
+use crate::things::Shelf;
+pub fn run(s: &Shelf) -> i32 {
+    let mut n = 0;
+    for x in &s.all { n += x.keep(); }
+    n
+}
+=== rust src/yes_chain.rs
+use crate::things::open;
+pub fn run() -> i32 { open().twin().keep() }
+=== rust src/yes_alias.rs
+use crate::things::Crate as Box2;
+pub fn run(x: &Box2) -> i32 { x.keep() }
+=== rust src/yes_inherited.rs
+use crate::things::Label;
+pub fn run(x: &Label) -> i32 { x.keep() }
+=== rust src/no_other.rs
+use crate::vault::Vault;
+pub fn run(x: &Vault) -> i32 { x.keep() }
+=== rust src/no_foreign.rs
+use faraway::Crate;
+pub fn run(x: &Crate) -> i32 { x.keep() }
+=== rust src/no_unknown.rs
+pub fn run() -> i32 { faraway::with(|x| x.keep()) }
+=== rust src/no_shadowed.rs
+use crate::things::Crate;
+use crate::vault::Vault;
+pub fn run(x: &Crate) -> i32 {
+    let _ = x;
+    let x = Vault;
+    x.keep()
+}
+
+=== go go.mod
+module demo
+
+go 1.22
+=== go src/things/things.go
+package things
+
+type Crate struct{}
+
+func New() *Crate { return &Crate{} }
+
+func (c *Crate) Keep() int { return 1 }
+
+func (c *Crate) Twin() *Crate { return c }
+
+type Shelf struct {
+	Item *Crate
+	All  []*Crate
+}
+
+type Label struct{ *Crate }
+
+func Open() *Crate { return New() }
+=== go src/vault/vault.go
+package vault
+
+type Vault struct{}
+
+func (v *Vault) Keep() int { return 2 }
+=== go src/yes_param.go
+package src
+
+import "demo/src/things"
+
+func RunParam(x *things.Crate) int { return x.Keep() }
+=== go src/yes_optional.go
+package src
+
+import "demo/src/things"
+
+func RunOptional(all map[string]*things.Crate) int {
+	if y, ok := all["a"]; ok {
+		return y.Keep()
+	}
+	return 0
+}
+=== go src/yes_constructor.go
+package src
+
+import "demo/src/things"
+
+func RunConstructor() int {
+	x := &things.Crate{}
+	return x.Keep()
+}
+=== go src/yes_return.go
+package src
+
+import "demo/src/things"
+
+func RunReturn() int {
+	x := things.Open()
+	return x.Keep()
+}
+=== go src/yes_field.go
+package src
+
+import "demo/src/things"
+
+func RunField(s *things.Shelf) int { return s.Item.Keep() }
+=== go src/yes_own_field.go
+package src
+
+import "demo/src/things"
+
+type Desk struct{ item *things.Crate }
+
+func (d *Desk) Run() int { return d.item.Keep() }
+=== go src/yes_element.go
+package src
+
+import "demo/src/things"
+
+func RunElement(s *things.Shelf) int {
+	n := 0
+	for _, x := range s.All {
+		n += x.Keep()
+	}
+	return n
+}
+=== go src/yes_chain.go
+package src
+
+import "demo/src/things"
+
+func RunChain() int { return things.Open().Twin().Keep() }
+=== go src/yes_alias.go
+package src
+
+import box "demo/src/things"
+
+func RunAlias(x *box.Crate) int { return x.Keep() }
+=== go src/yes_inherited.go
+package src
+
+import "demo/src/things"
+
+func RunInherited(x *things.Label) int { return x.Keep() }
+=== go src/no_other.go
+package src
+
+import "demo/src/vault"
+
+func RunOther(x *vault.Vault) int { return x.Keep() }
+=== go src/no_foreign.go
+package src
+
+import "example.org/faraway"
+
+func RunForeign(x *faraway.Crate) int { return x.Keep() }
+=== go src/no_unknown.go
+package src
+
+import "example.org/faraway"
+
+func RunUnknown() int {
+	x := faraway.Any()
+	return x.Keep()
+}
+=== go src/no_shadowed.go
+package src
+
+import (
+	"demo/src/things"
+	"demo/src/vault"
+)
+
+func RunShadowed(x *things.Crate) int {
+	_ = x
+	{
+		x := &vault.Vault{}
+		return x.Keep()
+	}
+}
+
+=== typescript package.json
+{"name":"demo","version":"1.0.0","dependencies":{"faraway":"1.0.0"}}
+=== typescript tsconfig.json
+{"compilerOptions":{"strict":true}}
+=== typescript src/things.ts
+export class Crate {
+  keep(): number { return 1; }
+  twin(): Crate { return new Crate(); }
+}
+export class Shelf {
+  constructor(public item: Crate, public all: Crate[]) {}
+}
+export class Label extends Crate {}
+export function open(): Crate { return new Crate(); }
+=== typescript src/vault.ts
+export class Vault {
+  keep(): number { return 2; }
+}
+=== typescript src/yes_param.ts
+import { Crate } from './things';
+export function runParam(x: Crate): number { return x.keep(); }
+=== typescript src/yes_optional.ts
+import { Crate } from './things';
+export function runOptional(x?: Crate): number { return x?.keep() ?? 0; }
+=== typescript src/yes_constructor.ts
+import { Crate } from './things';
+export function runConstructor(): number {
+  const x = new Crate();
+  return x.keep();
+}
+=== typescript src/yes_return.ts
+import { open } from './things';
+export function runReturn(): number {
+  const x = open();
+  return x.keep();
+}
+=== typescript src/yes_field.ts
+import { Shelf } from './things';
+export function runField(s: Shelf): number { return s.item.keep(); }
+=== typescript src/yes_own_field.ts
+import { Crate } from './things';
+export class Desk {
+  private item: Crate = new Crate();
+  run(): number { return this.item.keep(); }
+}
+=== typescript src/yes_element.ts
+import { Shelf } from './things';
+export function runElement(s: Shelf): number {
+  let n = 0;
+  for (const x of s.all) n += x.keep();
+  return n;
+}
+=== typescript src/yes_chain.ts
+import { open } from './things';
+export function runChain(): number { return open().twin().keep(); }
+=== typescript src/yes_alias.ts
+import { Crate as Box2 } from './things';
+export function runAlias(x: Box2): number { return x.keep(); }
+=== typescript src/yes_inherited.ts
+import { Label } from './things';
+export function runInherited(x: Label): number { return x.keep(); }
+=== typescript src/no_other.ts
+import { Vault } from './vault';
+export function runOther(x: Vault): number { return x.keep(); }
+=== typescript src/no_foreign.ts
+import { Crate } from 'faraway';
+export function runForeign(x: Crate): number { return x.keep(); }
+=== typescript src/no_unknown.ts
+export function runUnknown(x: any): number { return x.keep(); }
+=== typescript src/no_shadowed.ts
+import { Crate } from './things';
+import { Vault } from './vault';
+export function runShadowed(x: Crate): number {
+  void x;
+  {
+    const x = new Vault();
+    return x.keep();
+  }
+}
+
+=== python src/pkg/__init__.py
+=== python src/pkg/things.py
+class Crate:
+    def keep(self) -> int:
+        return 1
+
+    def twin(self) -> "Crate":
+        return self
+
+
+class Shelf:
+    item: Crate
+    all: list[Crate]
+
+
+class Label(Crate):
+    pass
+
+
+def open_one() -> Crate:
+    return Crate()
+=== python src/pkg/vault.py
+class Vault:
+    def keep(self) -> int:
+        return 2
+=== python src/pkg/yes_param.py
+from pkg.things import Crate
+
+
+def run_param(x: Crate) -> int:
+    return x.keep()
+=== python src/pkg/yes_optional.py
+from typing import Optional
+
+from pkg.things import Crate
+
+
+def run_optional(x: Optional[Crate]) -> int:
+    return x.keep() if x else 0
+=== python src/pkg/yes_constructor.py
+from pkg.things import Crate
+
+
+def run_constructor() -> int:
+    x = Crate()
+    return x.keep()
+=== python src/pkg/yes_return.py
+from pkg.things import open_one
+
+
+def run_return() -> int:
+    x = open_one()
+    return x.keep()
+=== python src/pkg/yes_field.py
+from pkg.things import Shelf
+
+
+def run_field(s: Shelf) -> int:
+    return s.item.keep()
+=== python src/pkg/yes_own_field.py
+from pkg.things import Crate
+
+
+class Desk:
+    def __init__(self) -> None:
+        self.item = Crate()
+
+    def run(self) -> int:
+        return self.item.keep()
+=== python src/pkg/yes_element.py
+from pkg.things import Shelf
+
+
+def run_element(s: Shelf) -> int:
+    n = 0
+    for x in s.all:
+        n += x.keep()
+    return n
+=== python src/pkg/yes_chain.py
+from pkg.things import open_one
+
+
+def run_chain() -> int:
+    return open_one().twin().keep()
+=== python src/pkg/yes_alias.py
+from pkg import things as box
+
+
+def run_alias(x: box.Crate) -> int:
+    return x.keep()
+=== python src/pkg/yes_inherited.py
+from pkg.things import Label
+
+
+def run_inherited(x: Label) -> int:
+    return x.keep()
+=== python src/pkg/no_other.py
+from pkg.vault import Vault
+
+
+def run_other(x: Vault) -> int:
+    return x.keep()
+=== python src/pkg/no_foreign.py
+from faraway import Crate
+
+
+def run_foreign(x: Crate) -> int:
+    return x.keep()
+=== python src/pkg/no_unknown.py
+def run_unknown(x):
+    return x.keep()
+=== python src/pkg/no_shadowed.py
+from pkg.things import Crate
+from pkg.vault import Vault
+
+
+def run_shadowed(x: Crate) -> int:
+    x = Vault()
+    return x.keep()

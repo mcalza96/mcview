@@ -11,8 +11,11 @@ mod check_dead;
 mod init;
 mod invocaciones;
 mod mcp;
+mod mcp_brief;
 mod modo;
 mod procedencia;
+#[cfg(test)]
+mod tmp_test;
 mod cmd_atlas;
 mod cmd_blueprint;
 mod cmd_calls;
@@ -20,6 +23,7 @@ mod cmd_common;
 mod cmd_debt;
 mod cmd_diagram;
 mod cmd_doctor;
+mod cmd_doctor_mcp;
 mod cmd_diff;
 mod cmd_duplicates;
 mod cmd_exists;
@@ -40,6 +44,10 @@ mod cmd_sequence;
 mod cmd_services;
 mod cmd_status;
 mod cmd_setup;
+mod cmd_setup_agents_md;
+mod cmd_setup_hooks;
+mod cmd_setup_path;
+mod cmd_setup_remove;
 mod cmd_skill;
 mod cmd_summary;
 mod cmd_update;
@@ -64,6 +72,9 @@ struct Args {
     pub(crate) map: bool,
     pub(crate) orient: Option<String>,
     pub(crate) no_twins: bool,
+    /// `--orient TARGET --impact` (T-RUST-19EZ, since 0.7.0): the full
+    /// firm chain that reaches the symbol, and nothing else.
+    pub(crate) impact: bool,
     pub(crate) sequence: Option<String>,
     /// `--calls FUNC` (T-RUST-19BE): per-call-site resolution listing.
     pub(crate) calls: Option<String>,
@@ -172,9 +183,11 @@ const HELP_GROUPS: &str = r#"Getting started:
 
 Orienting yourself:
   mcview --orient TARGET [--no-twins] [--flow [--cross] [--html|--mermaid [sequence|map]]] [--procedencia]   card of an area: who uses it, what it depends on, how to enter
+  mcview --orient <file>::<symbol> --impact [--json]   what breaks if this function changes: every file that reaches it, directly or indirectly, product first (since 0.7.0)
   mcview --sequence TARGET [--depth N] [--all [--weak] [--full]] [--runtime] [--html|--mermaid [sequence|map]]   what an entry reaches, step by step
   mcview --sequence TARGET --to TARGET [--decisions [--no-collapse]]   everything leading to the destination, and nothing else
   mcview --calls FUNC [--json]          where each call of a function goes, and how it was resolved
+  TARGET forms (since 0.7.0): name, path::symbol, path:symbol, path:line, path:line:symbol, path#symbol — accepted by --orient, --sequence (entry and --to), --duplicates and --calls
   mcview --status STATUS [--limit N] [--procedencia]   symbols in one liveness grade
   mcview --exists FILE [--lang ID]    does this already exist, by name or by shape?
   mcview --route NAME [--html]        what a message crosses between two workspace points
@@ -199,7 +212,7 @@ Debt and health:
 
 Drawings and workspace views:
   mcview --blueprint                  skeleton diagram data: nodes, edges, doors and cuts
-  mcview --diagram [--archify|--svg] [--min-refs N]   module diagram (firm edges only): by default at most 3 outgoing edges per node, strongest first; with --min-refs N, only edges of weight at least N; a node never loses all its outgoing edges. --archify prints archify JSON, --svg prints only the SVG, otherwise a standalone HTML page
+  mcview --diagram [--archify|--svg] [--min-refs N] [--since REF] [--all]   module diagram (firm edges only): by default at most 3 outgoing edges per node, strongest first; with --min-refs N, only edges of weight at least N; a node never loses all its outgoing edges. --archify prints archify JSON, --svg prints only the SVG, otherwise a standalone HTML page. With --since REF it draws what changed against REF instead (added green with +, removed red dashed with −, modified with its before → after weight): by default the touched modules and their neighbours, with --all everything; no dependency changes says so in one line
   mcview --atlas [--workshop|--from SURFACE]   interactive map of the workspace
   mcview --seams                      the literals joining this project to others
   mcview --services                   what runs in each process (what to restart)
@@ -213,7 +226,7 @@ Agents:
   mcview --mcp                        serve the MCP over stdio (JSON-RPC)
   mcview hook [EVENT]                 read a harness event (JSON on stdin) and answer with its orientation
   mcview hook --setup claude|grok|opencode   print the hook config to install, to merge by hand
-  mcview setup [--yes] [--dry-run] [--json]   detect the project and your agents, show the plan and apply it after one confirmation (--yes to skip it)
+  mcview setup [--yes] [--dry-run] [--json] [--hooks] [--no-path] [--remove] [--agents-md] [--no-hooks] [--no-agents-md]   detect the project and your agents, show the plan and apply it after one confirmation (--yes to skip it); --remove undoes what setup added, keeping mcview.toml and your own changes; hooks and the mcview block in AGENTS.md (and CLAUDE.md for Claude Code) are included by default (--no-hooks/--no-agents-md leave them out)
   mcview doctor [--json]   read-only checks reusing setup detection: one line per check, with the command that fixes it; exits 1 when there are problems
   mcview skill --setup claude|codex|opencode|grok [--project] [--force] [--json]   install the skill that travels inside the binary
   mcview skill --remove claude|codex|opencode|grok [--project] [--json]   remove it, deleting only manifest-intact files
@@ -222,7 +235,7 @@ Agents:
 
 fn print_help() {
     println!(
-        "Usage: mcview [options] | mcview hook [EVENT] | mcview update [--check] [--json] | mcview skill --setup claude|codex|opencode|grok | mcview setup [--yes] [--dry-run] [--json] | mcview doctor [--json]\n\nThe command for each question:\n{}",
+        "Usage: mcview [options] | mcview hook [EVENT] | mcview update [--check] [--json] | mcview skill --setup claude|codex|opencode|grok | mcview setup [--yes] [--dry-run] [--json] [--hooks] [--no-path] [--remove] [--agents-md] [--no-hooks] [--no-agents-md] | mcview doctor [--json]\n\nThe command for each question:\n{}",
         crate::card::CARD
     );
     print!("{HELP_GROUPS}");
@@ -239,7 +252,7 @@ pub(crate) fn usage_error(msg: &str) -> ! {
 /// viven bajo `hook`/`skill`/`update`, sugerirlos acá mandaría a un
 /// comando que no existe.
 const KNOWN: &[&str] = &[
-    "--config", "--project", "--json", "--version", "--map", "--orient", "--no-twins",
+    "--config", "--project", "--json", "--version", "--map", "--orient", "--impact", "--no-twins",
     "--sequence", "--depth", "--to", "--all", "--weak", "--full", "--runtime",
     "--mermaid", "--blueprint", "--seams", "--mcp", "--no-duplicates", "--duplicates",
     "--exists", "--lang", "--status", "--limit", "--flow", "--html", "--init",
@@ -333,6 +346,7 @@ fn parse_args() -> Args {
             "--map" => a.map = true,
             "--orient" => a.orient = Some(next_value("--orient")),
             "--no-twins" => a.no_twins = true,
+            "--impact" => a.impact = true,
             "--sequence" => a.sequence = Some(next_value("--sequence")),
             "--calls" => a.calls = Some(next_value("--calls")),
             "--depth" => {
@@ -374,9 +388,10 @@ fn parse_args() -> Args {
             "--status" => {
                 // T-RUST-19DS: un estado desconocido no puede contestar
                 // «0 symbols» como si el nivel existiera vacío. La lista
-                // sale de `cmd_common::ORDEN`, la misma que usa el MCP.
+                // sale de `cmd_common` (`ORDEN` más la consulta
+                // `NO_DIRECT_USE`, T-RUST-19FI), la misma que usa el MCP.
                 let v = next_value("--status");
-                if !cmd_common::ORDEN.contains(&v.as_str()) {
+                if !cmd_common::status_valido(&v) {
                     usage_error(&format!(
                         "--status: unknown state '{v}'; valid states: {}",
                         cmd_common::estados_validos()
@@ -544,12 +559,16 @@ fn main() {
         // T-ONB-08/09: `setup` detecta, muestra el plan y lo aplica tras
         // una confirmación (o con --yes); no abre el índice para decidir.
         if raw.first().map(String::as_str) == Some("setup") {
-            std::process::exit(cmd_setup::run(&raw[1..]));
+            let code = cmd_setup::run(&raw[1..]);
+            cmd_common::warn_state_link();
+            std::process::exit(code);
         }
         // T-ONB-13: `doctor` solo lee (misma detección que `setup`); no
         // abre el índice ni escribe nada.
         if raw.first().map(String::as_str) == Some("doctor") {
-            std::process::exit(cmd_doctor::run(&raw[1..]));
+            let code = cmd_doctor::run(&raw[1..]);
+            cmd_common::warn_state_link();
+            std::process::exit(code);
         }
     }
     let args = parse_args();
@@ -573,7 +592,9 @@ fn main() {
     // --init runs before config discovery, like `mcview.py --init`: it exists
     // for the repo that does not have a config yet.
     if modo == Modo::Init {
-        std::process::exit(init::run(args.json, args.force));
+        let code = init::run(args.json, args.force);
+        cmd_common::warn_state_link();
+        std::process::exit(code);
     }
 
     // --check-dead runs before config discovery: it verifies candidates
@@ -583,13 +604,15 @@ fn main() {
         let Some(root) = args.check_root else {
             usage_error("--check-dead needs --root");
         };
-        std::process::exit(check_dead::run(
+        let code = check_dead::run(
             root,
             args.check_symbols,
             args.json_stdin,
             args.check_git,
             args.json,
-        ));
+        );
+        cmd_common::warn_state_link();
+        std::process::exit(code);
     }
 
     let cfg_path = resolve_config(&args);
@@ -640,14 +663,23 @@ fn main() {
     // worktree, removed afterwards).
     if let Some(reference) = &args.diff {
         cmd_diff::run(&args, &cfg_path, reference);
+        cmd_common::warn_state_link();
         return;
     }
 
     // --debt --since runs before the index opens, like --diff: the
     // before panel is computed over a detached worktree of REF,
-    // removed afterwards (T-RUST-19BV).
+    // removed afterwards (T-RUST-19BV). `--diagram --since REF`
+    // takes the same pre-index path (T-DIA-05): its before diagram
+    // comes from that worktree too. `--debt` keeps command priority.
     if let Some(reference) = &args.debt_since {
+        if args.diagram && !args.debt {
+            cmd_diagram::run_since(&args, &cfg_path, reference);
+            cmd_common::warn_state_link();
+            return;
+        }
         cmd_debt::run_since(&args, &cfg_path, reference);
+        cmd_common::warn_state_link();
         return;
     }
 
@@ -664,10 +696,12 @@ fn main() {
                     r.reparsed,
                     t.elapsed().as_secs_f64()
                 );
+                cmd_common::warn_state_link();
                 return;
             }
             Err(e) => {
                 eprintln!("{e}");
+                cmd_common::warn_state_link();
                 std::process::exit(1);
             }
         }
@@ -677,6 +711,7 @@ fn main() {
     // before opening the index, it does not load the whole cache.
     if let Some(file) = &args.exists {
         cmd_exists::run_exists(&cfg_path, file, args.lang.as_deref(), args.json);
+        cmd_common::warn_state_link();
         return;
     }
     let mut index = match Index::open(Path::new(&cfg_path)) {
@@ -796,6 +831,7 @@ fn finish(ctx: &Ctx, code: i32) -> ! {
     use std::io::Write as _;
     let _ = std::io::stdout().flush();
     ctx.index.save_cache();
+    cmd_common::warn_state_link();
     std::process::exit(code);
 }
 

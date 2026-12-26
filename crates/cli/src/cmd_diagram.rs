@@ -5,8 +5,10 @@
 //! HTML page with the drawing embedded.
 
 use super::Ctx;
-use super::cmd_common::{json_for_display, status_map_from};
-use mcview_views::diagram::{Diagram, EdgeKind, OmitReason};
+use super::cmd_common::{config_dir_abs, json_for_display, repo_of, status_map_from};
+use mcview_index::Index;
+use mcview_views::diagram::{ChangeState, Diagram, DiagramDiff, EdgeKind, OmitReason};
+use mcview_views::display_message;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -14,19 +16,25 @@ use std::path::Path;
 /// Longest path an archify citation accepts (`sourceReferences.path`).
 const CITATION_PATH_MAX: usize = 240;
 
-pub(crate) fn run(ctx: &mut Ctx) -> i32 {
-    let pcfg = ctx.pcfg.clone();
-    let rank = ctx.rank.clone();
-    let status_map = status_map_from(&ctx.census.levels);
-    let min_refs = ctx.args.min_refs;
-    let index = &mut ctx.index;
+/// The diagram over `idx` grouped by `pcfg`: with `sin_umbral`, the
+/// raw model [`mcview_views::diagram::compare`] diffs; otherwise
+/// [`mcview_views::diagram::build`] with its threshold, exactly as
+/// the plain `--diagram` has always drawn it.
+fn diagram_desde(
+    idx: &mut Index,
+    pcfg: &mcview_views::ProjectConfig,
+    min_refs: Option<usize>,
+    sin_umbral: bool,
+) -> Diagram {
+    let rank = idx.pagerank().clone();
+    let status_map = status_map_from(&idx.census().levels);
 
     // The test predicate is settled before the graph is borrowed again:
     // `test_scope` borrows the index immutably and `views_graph` mutably.
     // A symbol is test code by scope (`#[cfg(test)]`/`#[test]`), by its
     // file, or by a `test` area — the rules `--status`/`--debt` carve out.
     let sitios: Vec<(String, u32, String)> = {
-        let vgraph = index.views_graph();
+        let vgraph = idx.views_graph();
         vgraph
             .symbols
             .iter()
@@ -34,7 +42,7 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
             .collect()
     };
     let en_test: BTreeSet<(String, u32, String)> = {
-        let scope = index.test_scope();
+        let scope = idx.test_scope();
         sitios
             .into_iter()
             .filter(|(file, line, name)| {
@@ -45,83 +53,93 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
             .collect()
     };
 
-    // Candidate source per node: its symbols strongest first (rank, then
-    // file/line/name), so the archify `sources` can take the heaviest
-    // symbol whose file the pinned commit can actually cite.
+    let vgraph = idx.views_graph();
+    let sym_idx = vgraph.index();
+    let roots: BTreeSet<String> = vgraph
+        .product_roots
+        .iter()
+        .filter(|r| {
+            sym_idx
+                .get(r)
+                .map(|s| pcfg.is_product(&s.file))
+                .unwrap_or(false)
+        })
+        .cloned()
+        .collect();
+    let es_test = |file: &str, line: u32, name: &str| {
+        en_test.contains(&(file.to_owned(), line, name.to_owned()))
+    };
+    if sin_umbral {
+        mcview_views::diagram::build_unthresholded(vgraph, pcfg, &rank, &status_map, &roots, es_test)
+    } else {
+        mcview_views::diagram::build(vgraph, pcfg, &rank, &status_map, &roots, es_test, min_refs)
+    }
+}
+
+/// Candidate source per node: its symbols strongest first (rank, then
+/// file/line/name), so the archify `sources` can take the heaviest
+/// symbol whose file the pinned commit can actually cite.
+fn candidatos_de(
+    idx: &mut Index,
+    pcfg: &mcview_views::ProjectConfig,
+    rank: &BTreeMap<String, f64>,
+) -> BTreeMap<String, Vec<(String, u32)>> {
+    let vgraph = idx.views_graph();
+    let mut por_nodo: BTreeMap<String, Vec<(f64, String, u32, String)>> = BTreeMap::new();
+    for s in &vgraph.symbols {
+        por_nodo
+            .entry(pcfg.module_of(&s.file))
+            .or_default()
+            .push((
+                rank.get(&s.id).copied().unwrap_or(0.0),
+                s.file.clone(),
+                s.line,
+                s.name.clone(),
+            ));
+    }
+    por_nodo
+        .into_iter()
+        .map(|(nodo, mut v)| {
+            v.sort_by(|a, b| {
+                b.0.partial_cmp(&a.0)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| a.1.cmp(&b.1))
+                    .then_with(|| a.2.cmp(&b.2))
+                    .then_with(|| a.3.cmp(&b.3))
+            });
+            let mut locs: Vec<(String, u32)> = Vec::new();
+            for (_, f, l, _) in v {
+                if !locs.contains(&(f.clone(), l)) {
+                    locs.push((f, l));
+                }
+            }
+            (nodo, locs)
+        })
+        .collect()
+}
+
+fn titulo_de(pcfg: &mcview_views::ProjectConfig) -> String {
+    if pcfg.name.is_empty() {
+        "mcview diagram".to_owned()
+    } else {
+        pcfg.name.clone()
+    }
+}
+
+pub(crate) fn run(ctx: &mut Ctx) -> i32 {
+    let pcfg = ctx.pcfg.clone();
+    let rank = ctx.rank.clone();
+    let min_refs = ctx.args.min_refs;
+    let diagram = diagram_desde(&mut ctx.index, &pcfg, min_refs, false);
+    let title = titulo_de(&pcfg);
+
     // The native drawing cites nothing against a pinned commit, so
     // the archify candidates (and, below, the git evidence) are only
     // built on the `--archify` path.
     let candidatos: BTreeMap<String, Vec<(String, u32)>> = if ctx.args.archify {
-        {
-            let vgraph = index.views_graph();
-            let mut por_nodo: BTreeMap<String, Vec<(f64, String, u32, String)>> = BTreeMap::new();
-            for s in &vgraph.symbols {
-                por_nodo
-                    .entry(pcfg.module_of(&s.file))
-                    .or_default()
-                    .push((
-                        rank.get(&s.id).copied().unwrap_or(0.0),
-                        s.file.clone(),
-                        s.line,
-                        s.name.clone(),
-                    ));
-            }
-            por_nodo
-                .into_iter()
-                .map(|(nodo, mut v)| {
-                    v.sort_by(|a, b| {
-                        b.0.partial_cmp(&a.0)
-                            .unwrap_or(std::cmp::Ordering::Equal)
-                            .then_with(|| a.1.cmp(&b.1))
-                            .then_with(|| a.2.cmp(&b.2))
-                            .then_with(|| a.3.cmp(&b.3))
-                    });
-                    let mut locs: Vec<(String, u32)> = Vec::new();
-                    for (_, f, l, _) in v {
-                        if !locs.contains(&(f.clone(), l)) {
-                            locs.push((f, l));
-                        }
-                    }
-                    (nodo, locs)
-                })
-                .collect()
-        }
+        candidatos_de(&mut ctx.index, &pcfg, &rank)
     } else {
         BTreeMap::new()
-    };
-
-    let (diagram, title) = {
-        let vgraph = index.views_graph();
-        let sym_idx = vgraph.index();
-        let roots: BTreeSet<String> = vgraph
-            .product_roots
-            .iter()
-            .filter(|r| {
-                sym_idx
-                    .get(r)
-                    .map(|s| pcfg.is_product(&s.file))
-                    .unwrap_or(false)
-            })
-            .cloned()
-            .collect();
-        let es_test = |file: &str, line: u32, name: &str| {
-            en_test.contains(&(file.to_owned(), line, name.to_owned()))
-        };
-        let d = mcview_views::diagram::build(
-            vgraph,
-            &pcfg,
-            &rank,
-            &status_map,
-            &roots,
-            es_test,
-            min_refs,
-        );
-        let title = if pcfg.name.is_empty() {
-            "mcview diagram".to_owned()
-        } else {
-            pcfg.name.clone()
-        };
-        (d, title)
     };
     if ctx.args.archify {
         let raiz = if pcfg.index_root.as_os_str().is_empty() {
@@ -147,6 +165,91 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
     }
     println!("{}", mcview_views::diagram_page(&diagram, &title));
     0
+}
+
+/// `--diagram --since REF` (T-DIA-05): the before diagram comes from
+/// a detached worktree of REF (`Index::with_ref_index`, the same
+/// mechanism `--diff` and `--debt --since` use, cleaned up even on
+/// failure); both sides are grouped by the *current* config, so a
+/// module renamed in `mcview.toml` is one node on both sides. The
+/// union is drawn with added green `+`, removed red dashed `−` and
+/// modified `antes → después`; with no dependency changes it says
+/// so in one line and exits 0. A REF starting with `-` is rejected
+/// before git ever sees it (as `--diff`, `next_value` already took
+/// it as the flag's value, never as another flag).
+pub(crate) fn run_since(args: &super::Args, cfg_path: &str, reference: &str) {
+    fn salir(e: String) -> ! {
+        eprintln!("mcview: {}", display_message(&e));
+        std::process::exit(1);
+    }
+    if reference.starts_with('-') {
+        salir(format!(
+            "--since {}: a ref must not start with '-'",
+            display_message(reference)
+        ));
+    }
+    let repo = match repo_of(&config_dir_abs(cfg_path)) {
+        Ok(r) => r,
+        Err(e) => salir(e),
+    };
+    let min_refs = args.min_refs;
+    let all = args.todas;
+    let want_candidatos = args.archify;
+    // The after side first: its config is the current one both sides
+    // use (point 4), read before the ref worktree opens.
+    let (pcfg, after, candidatos) =
+        match Index::with_ref_index(&repo, None, Path::new(cfg_path), |idx| {
+            let pcfg = idx.project_config().clone();
+            let candidatos = if want_candidatos {
+                let rank = idx.pagerank().clone();
+                candidatos_de(idx, &pcfg, &rank)
+            } else {
+                BTreeMap::new()
+            };
+            let after = diagram_desde(idx, &pcfg, min_refs, true);
+            (pcfg, after, candidatos)
+        }) {
+            Ok(v) => v,
+            Err(e) => salir(e),
+        };
+    let before = match Index::with_ref_index(&repo, Some(reference), Path::new(cfg_path), |idx| {
+        diagram_desde(idx, &pcfg, min_refs, true)
+    }) {
+        Ok(d) => d,
+        Err(e) => salir(e),
+    };
+    let diff = mcview_views::diagram::compare(&before, &after, min_refs, all, reference);
+    if !diff.has_changes() {
+        println!(
+            "mcview: no dependency changes since {}",
+            display_message(reference)
+        );
+        return;
+    }
+    let title = titulo_de(&pcfg);
+    if args.archify {
+        let raiz = if pcfg.index_root.as_os_str().is_empty() {
+            pcfg.project_root.clone()
+        } else {
+            pcfg.index_root.clone()
+        };
+        let evidencia = evidencia_repo(&raiz, &diff.diagram, &candidatos);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_for_display(archify_diff(
+                &diff,
+                &title,
+                &evidencia
+            )))
+            .unwrap()
+        );
+        return;
+    }
+    if args.svg {
+        println!("{}", mcview_views::diagram_svg_diff(&diff, &title));
+        return;
+    }
+    println!("{}", mcview_views::diagram_page_diff(&diff, &title));
 }
 
 /// One valid, collision-free archify id per node name.
@@ -465,6 +568,21 @@ fn evidencia_repo(
 /// `layout.mode: "auto"`, every node `backend`). Deterministic: node and
 /// connection order are the model's, citations are capped at 3.
 fn archify(diagram: &Diagram, title: &str, evidencia: &EvidenciaRepo) -> Value {
+    archify_inner(diagram, title, evidencia, None)
+}
+
+/// `archify` of a `--since` union: the same document plus every
+/// connection's and component's `change` (T-DIA-05, point 8).
+fn archify_diff(diff: &DiagramDiff, title: &str, evidencia: &EvidenciaRepo) -> Value {
+    archify_inner(&diff.diagram, title, evidencia, Some(diff))
+}
+
+fn archify_inner(
+    diagram: &Diagram,
+    title: &str,
+    evidencia: &EvidenciaRepo,
+    diff: Option<&DiagramDiff>,
+) -> Value {
     let ids = ids_arquify(diagram);
     let mut components: Vec<Value> = diagram
         .nodes
@@ -476,6 +594,11 @@ fn archify(diagram: &Diagram, title: &str, evidencia: &EvidenciaRepo) -> Value {
                 "label": if n.name.is_empty() { n.id.as_str() } else { n.name.as_str() },
                 "sublabel": format!("{:.1}% mass - {} symbols", n.mass_pct, n.symbols),
             });
+            if let Some(d) = diff {
+                if let Some(state) = d.node_change(&n.id) {
+                    c["change"] = json!(state.as_str());
+                }
+            }
             if let EvidenciaRepo::ConPin { fuente, .. } = evidencia {
                 if let Some((path, line)) = fuente.get(&n.id) {
                     if path.chars().count() <= CITATION_PATH_MAX && *line >= 1 {
@@ -501,8 +624,26 @@ fn archify(diagram: &Diagram, title: &str, evidencia: &EvidenciaRepo) -> Value {
             "from": ids[&e.from],
             "to": ids[&e.to],
         });
+        let ec = diff.and_then(|d| d.edge_change(&e.from, &e.to, e.kind));
+        if let Some(ec) = ec {
+            c["change"] = json!(ec.change.as_str());
+        }
         match e.kind {
-            EdgeKind::Uses => c["label"] = json!(e.weight.to_string()),
+            EdgeKind::Uses => {
+                let label = match ec.map(|c| c.change) {
+                    Some(ChangeState::Added) => format!("+{}", e.weight),
+                    Some(ChangeState::Removed) => {
+                        format!("−{}", ec.map(|c| c.before_weight).unwrap_or(e.weight))
+                    }
+                    Some(ChangeState::Modified) => format!(
+                        "{} → {}",
+                        ec.map(|c| c.before_weight).unwrap_or(e.weight),
+                        e.weight
+                    ),
+                    _ => e.weight.to_string(),
+                };
+                c["label"] = json!(label);
+            }
             EdgeKind::Implements => {
                 c["label"] = json!("implements");
                 c["variant"] = json!("dashed");
@@ -591,6 +732,7 @@ mod tests {
             mass_pct: 1.0,
             symbols: 1,
             files: vec!["a/x.rs".to_owned()],
+            sublabel: None,
         }
     }
 
@@ -731,5 +873,44 @@ mod tests {
             items.iter().any(|i| i.contains("no git repository found")),
             "{items:?}"
         );
+    }
+
+    /// T-DIA-05 punto 8: en modo diff, cada conexión trae `change`
+    /// y la etiqueta lleva el signo o el `antes → después`; sin
+    /// diff, el documento es el de siempre (sin la clave).
+    #[test]
+    fn archify_diff_escribe_change_y_solo_en_diff() {
+        use mcview_views::diagram::compare;
+        let flecha = |from: &str, to: &str, weight: usize| mcview_views::diagram::DiagramEdge {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            kind: EdgeKind::Uses,
+            weight,
+            evidence: vec![],
+        };
+        let nodos = || vec![nodo("A"), nodo("B")];
+        let before = Diagram {
+            nodes: nodos(),
+            edges: vec![flecha("A", "B", 7)],
+            omitted: vec![],
+        };
+        let after = Diagram {
+            nodes: nodos(),
+            edges: vec![flecha("A", "B", 8)],
+            omitted: vec![],
+        };
+        let diff = compare(&before, &after, Some(8), true, "base");
+        let ev = EvidenciaRepo::SinPin {
+            motivo: "sin pin".to_owned(),
+        };
+        let doc = archify_diff(&diff, "dia", &ev);
+        let con = &doc["connections"][0];
+        assert_eq!(con["change"], "modified", "{con}");
+        assert_eq!(con["label"], "7 → 8", "{con}");
+        assert!(doc["components"][0].get("change").is_some(), "{doc}");
+
+        let plano = archify(&after, "dia", &ev);
+        assert!(plano["connections"][0].get("change").is_none(), "{plano}");
+        assert_eq!(plano["connections"][0]["label"], "8", "{plano}");
     }
 }

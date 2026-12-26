@@ -243,6 +243,34 @@ fn k_a_file_created_by_the_write_tool_is_not_blamed_on_the_shell() {
     assert!(out.contains("app/util.py was changed by a shell command"), "{out}");
 }
 
+fn pre_bash_home(dir: &Path, command: &str, home: &Path) -> String {
+    let ev = serde_json::json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": "s1",
+        "tool_name": "Bash",
+        "cwd": dir.to_str().unwrap(),
+        "tool_input": {"command": command},
+    });
+    let mut child = Command::new(bin())
+        .arg("hook")
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(ev.to_string().as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    if text.trim().is_empty() {
+        return String::new();
+    }
+    let v: Value = serde_json::from_str(&text).unwrap();
+    v["hookSpecificOutput"]["additionalContext"].as_str().unwrap_or("").to_owned()
+}
+
 #[test]
 fn l_a_file_created_by_a_redirection_is_not_oriented_afterwards() {
     let p = project("l");
@@ -253,4 +281,48 @@ fn l_a_file_created_by_a_redirection_is_not_oriented_afterwards() {
     std::fs::write(p.0.join("app/nuevo.py"), "def n():\n    return 1\n").unwrap();
     let out = hook(&p.0, "PostToolUse", Some("Bash"));
     assert!(out.is_empty(), "{out}");
+}
+
+#[test]
+fn m_python_heredoc_with_a_variable_open_write_warns_and_reads_do_not() {
+    let p = project("m-pyvar");
+    hook(&p.0, "SessionStart", None);
+    let read = "python3 - <<'EOF'\np='app/main.py'\nopen(p)\nEOF";
+    assert!(pre_bash(&p.0, read).is_empty());
+    let read_mode = "python3 - <<'EOF'\np='app/main.py'\nopen(p,'r')\nEOF";
+    assert!(pre_bash(&p.0, read_mode).is_empty());
+    let write = "python3 - <<'EOF'\np='app/main.py'\nopen(p,'w').write('x')\nEOF";
+    let out = pre_bash(&p.0, write);
+    assert!(out.contains("mcview orientation for app/main.py"), "{out}");
+}
+
+#[test]
+fn n_shell_variable_in_a_sed_target_warns() {
+    let p = project("n-shellvar");
+    hook(&p.0, "SessionStart", None);
+    assert!(pre_bash(&p.0, "sed -i 's/a/b/' $NOPE99").is_empty());
+    let out = pre_bash(&p.0, "F=app/util.py; sed -i 's/a/b/' $F");
+    assert!(out.contains("mcview orientation for app/util.py"), "{out}");
+}
+
+#[test]
+fn o_cd_with_tilde_and_home_destination_warn() {
+    let p = project("o-tilde");
+    hook(&p.0, "SessionStart", None);
+    // The fixture's parent plays the home folder for the hook child, so
+    // `~/<name>` is this very project and no real configuration is read.
+    let name = p.0.file_name().unwrap().to_string_lossy().into_owned();
+    let home = p.0.parent().unwrap().to_path_buf();
+    let out = pre_bash_home(&p.0, &format!("cd ~/{name}; sed -i 's/a/b/' app/util.py"), &home);
+    assert!(out.contains("mcview orientation for app/util.py"), "{out}");
+    let out = pre_bash_home(&p.0, &format!("sed -i 's/a/b/' $HOME/{name}/app/main.py"), &home);
+    assert!(out.contains("mcview orientation for app/main.py"), "{out}");
+}
+
+#[test]
+fn p_cd_and_sed_on_separate_lines_resolve_together() {
+    let p = project("p-newline");
+    hook(&p.0, "SessionStart", None);
+    let out = pre_bash(&p.0, "cd app\nsed -i 's/a/b/' util.py");
+    assert!(out.contains("mcview orientation for app/util.py"), "{out}");
 }

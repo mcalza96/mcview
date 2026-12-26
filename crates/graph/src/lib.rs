@@ -20,6 +20,7 @@ mod intern;
 mod receptor;
 mod reexports;
 mod resolve_index;
+mod valores;
 
 #[cfg(test)]
 mod tmp_test;
@@ -706,6 +707,9 @@ struct RsCtx {
     /// T-RUST-19EU: archivo -> módulo que el extractor dedujo de su ruta
     /// (el espejo contra el que se calcula el sufijo en línea de un símbolo).
     modulos_archivo: BTreeMap<String, String>,
+    /// Modules of the project called `std`, `core` or `alloc`, and the ones
+    /// right inside them (`core::parse`).
+    modulos_homonimos: BTreeSet<String>,
     has_crates_dir: bool,
     root_is_crates: bool,
     /// The package at the repository root (`[package]` in `<root>/Cargo.toml`
@@ -785,7 +789,9 @@ impl PaqueteRaiz {
 }
 
 impl RsCtx {
-    fn load(root: &std::path::Path) -> Self {
+    /// `rels` are the files read: each says which package it is in, so a
+    /// workspace counts wherever it is in the repository.
+    fn load<'a>(root: &std::path::Path, rels: impl Iterator<Item = &'a String>) -> Self {
         let crates_dir = root.join("crates");
         let root_is_crates = root
             .file_name()
@@ -805,14 +811,16 @@ impl RsCtx {
             raiz: PaqueteRaiz::load(root),
             ..Default::default()
         };
-        let Some(base) = base else { return ctx };
-        let mut dirs: Vec<std::path::PathBuf> = Vec::new();
-        if let Ok(rd) = std::fs::read_dir(&base) {
-            for e in rd.flatten() {
-                dirs.push(e.path());
-            }
+        let mut dirs: BTreeSet<std::path::PathBuf> = rels
+            .filter(|rel| rel.ends_with(".rs"))
+            .filter_map(|rel| mcview_extract::rust_extract::package_dir_of_rel(rel))
+            .collect::<BTreeSet<&str>>()
+            .into_iter()
+            .map(|dir| root.join(dir))
+            .collect();
+        if let Some(rd) = base.and_then(|b| std::fs::read_dir(b).ok()) {
+            dirs.extend(rd.flatten().map(|e| e.path()));
         }
-        dirs.sort();
         let mut crate_dirs: Vec<(String, std::path::PathBuf)> = Vec::new();
         for d in dirs {
             let Some(dir_name) = d.file_name().and_then(|n| n.to_str()) else {
@@ -834,9 +842,13 @@ impl RsCtx {
             }
             ctx.nombre_a_dir.insert(dir_id.clone(), dir_id.clone());
             ctx.nombre_a_dir.insert(pkg_id, dir_id.clone());
-            ctx.pkgs.insert(dir_name.to_string(), pkg);
+            // Two packages in directories of the same name are one name for
+            // the extractor: what either declares is declared.
+            ctx.pkgs.entry(dir_name.to_string()).or_insert(pkg);
             ctx.deps
-                .insert(dir_name.to_string(), cargo_dep_names(&txt));
+                .entry(dir_name.to_string())
+                .or_default()
+                .extend(cargo_dep_names(&txt));
             crate_dirs.push((dir_name.to_string(), d));
         }
         ctx.cargar_reexports(&crate_dirs);
@@ -983,6 +995,11 @@ impl RsCtx {
     /// Espejo de `_rs_crate_dir_memo`: `crates/<dir>` de un archivo, o `None`
     /// fuera del layout. Devuelve prestado (T-RUST-19BW): sin clonar por sitio.
     fn crate_dir<'a>(&self, rel: &'a str) -> Option<&'a str> {
+        // The package with a `Cargo.toml` of its own, wherever it is.
+        let propio = reexports::crate_dir_de_rel(rel).filter(|d| self.pkgs.contains_key(*d));
+        if propio.is_some() {
+            return propio;
+        }
         if let Some(rest) = rel.strip_prefix("crates/") {
             if !self.has_crates_dir {
                 return None;
@@ -999,14 +1016,24 @@ impl RsCtx {
     /// workspace (`std::time::Instant::now`, `serde_json::from_str`) names
     /// that crate's item, never a project symbol that shares its last
     /// segment. External means std/core/alloc, or a dependency the calling
-    /// crate declares that is not a workspace package.
+    /// crate declares that is not a workspace package. A module of the
+    /// caller's own package wins: `crate::b::f` in `crates/core` arrives as
+    /// `core::b::f`, and so does `crate::core::f` in the root package. So
+    /// does one of a package it depends on: `my_core::b::f` is read as
+    /// `core::b::f` when the directory of `my-core` is `core`.
     fn ruta_externa(&self, rel: &str, path: &str) -> bool {
         let first = match path.split_once("::") {
             Some((f, _)) => f.trim_start_matches("::"),
             None => return false,
         };
         if matches!(first, "std" | "core" | "alloc") {
-            return true;
+            let a_la_vista = self.crate_dir(rel).is_none_or(|d| {
+                d == first
+                    || self.pkgs.get(first).is_some_and(|pkg| {
+                        self.deps.get(d).is_some_and(|ds| ds.contains(pkg))
+                    })
+            });
+            return !(a_la_vista && self.en_modulo_homonimo(path));
         }
         let es_del_workspace = self.pkgs.iter().any(|(dir, pkg)| {
             como_ruta(dir, first) || como_ruta(pkg, first)
@@ -1023,6 +1050,37 @@ impl RsCtx {
                 .map(|p| &p.deps),
         };
         deps.is_some_and(|ds| ds.iter().any(|d| como_ruta(d, first)))
+    }
+
+    /// Whether `path`, which starts like a crate of the language, goes into
+    /// a module of the project of the same name: to an item of it
+    /// (`core::run`), to a type of it (`core::Engine::new`; the real ones
+    /// have none at their root) or to a module it has (`core::parse::run`,
+    /// not `core::mem::swap`).
+    fn en_modulo_homonimo(&self, path: &str) -> bool {
+        let mut partes = path.split("::");
+        let (Some(first), Some(second)) = (partes.next(), partes.next()) else {
+            return false;
+        };
+        if partes.next().is_none() || second.starts_with(|c: char| c.is_uppercase()) {
+            return self.modulos_homonimos.contains(first);
+        }
+        self.modulos_homonimos.contains(&format!("{first}::{second}"))
+    }
+
+    /// Reads which modules of the project are called `std`, `core` or
+    /// `alloc`, and which ones they have right inside.
+    fn cargar_modulos_homonimos(&mut self, g: &Graph) {
+        let mut out = BTreeSet::new();
+        for m in g.symmod.values().chain(self.modulos_archivo.values()) {
+            let mut partes = m.split("::");
+            let first = partes.next().unwrap_or("");
+            if matches!(first, "std" | "core" | "alloc") {
+                out.insert(first.to_owned());
+                out.extend(partes.next().map(|second| format!("{first}::{second}")));
+            }
+        }
+        self.modulos_homonimos = out;
     }
 
     /// `crate::cache::Store` in the root package arrives as `cache::Store`,
@@ -1224,9 +1282,12 @@ fn glob_trae_del_proyecto(stmt: &str) -> bool {
     !matches!(root, "super" | "std" | "core" | "alloc")
 }
 
-/// Nombres bajo la cabecera exacta `[dependencies]`, tal como se declaran.
-/// Espejo de `_cargo_dep_names` (solo esa sección: ni dev/build ni target),
-/// más sus dos formas habituales de declarar la misma dependencia:
+/// Nombres de las dependencias que un paquete declara, tal como se
+/// declaran: las de siempre, las de pruebas (`[dev-dependencies]`), las de
+/// `build.rs` (`[build-dependencies]`) y las de una plataforma
+/// (`[target.….dependencies]`), y el paquete real de una renombrada
+/// (`foo = { package = "bar" }`). No las de `[workspace.dependencies]`, que
+/// solo fijan la versión. Con las formas habituales de declararlas:
 /// `nombre.workspace = true` (la dependencia vive en
 /// `[workspace.dependencies]`) y la tabla propia `[dependencies.nombre]`
 /// (lo que sigue ya no son entradas sueltas: `version = …` no es un crate).
@@ -1236,15 +1297,14 @@ fn cargo_dep_names(txt: &str) -> BTreeSet<String> {
     for ln in txt.lines() {
         let s = ln.trim();
         if s.starts_with('[') {
-            in_dep = s == "[dependencies]";
+            let seccion = s.split(']').next().unwrap_or("").trim_start_matches('[').trim();
+            let de_deps = |t: &str| {
+                t.ends_with("dependencies") && !t.starts_with("workspace") && !t.starts_with("patch")
+            };
+            in_dep = de_deps(seccion);
             if !in_dep {
-                if let Some(rest) = s.strip_prefix("[dependencies.") {
-                    let nombre = rest
-                        .split([']', '.'])
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .trim_matches('"');
+                if let Some((_, nombre)) = seccion.rsplit_once('.').filter(|(t, _)| de_deps(t)) {
+                    let nombre = nombre.trim().trim_matches('"');
                     if !nombre.is_empty()
                         && nombre
                             .chars()
@@ -1283,6 +1343,11 @@ fn cargo_dep_names(txt: &str) -> BTreeSet<String> {
         }
         if rest.starts_with('=') {
             out.insert(name.to_string());
+            let real = rest.split([',', '{']).find_map(|campo| {
+                let valor = campo.trim_start().strip_prefix("package")?.trim_start();
+                valor.strip_prefix('=')?.trim_start().strip_prefix('"')?.split('"').next()
+            });
+            out.extend(real.map(str::to_owned));
         }
     }
     out
@@ -1580,7 +1645,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     let mut rs_ctx = if cfg.language == "rust"
         || (multi && hay_familia(facts_by_file, "rust"))
     {
-        Some(RsCtx::load(&cfg.root))
+        Some(RsCtx::load(&cfg.root, facts_by_file.keys()))
     } else {
         None
     };
@@ -1590,6 +1655,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         let rels: BTreeSet<String> = facts_by_file.keys().cloned().collect();
         ctx.cargar_modulos_ruta(&cfg.root, &rels);
         ctx.apartar_modulos_raiz(&g);
+        ctx.cargar_modulos_homonimos(&g);
     }
     // T-RUST-19B: en TypeScript la resolución de estáticos no relativos lee
     // los tsconfig/jsconfig bajo `cfg.root` (perezoso con memo, como `RsCtx`
@@ -1758,13 +1824,15 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     }
     drop(alias_by_file);
     root_acc.merge_into(&mut g);
-    // T-RUST-19EY: los usos indirectos por constante se resuelven aquí,
-    // con el índice aún vivo (dueños, locales y cadena de reexports) y
-    // antes de materializar: no emiten aristas, solo llenan
-    // `via_uses`/`const_member_lines` para la ficha.
+    // T-RUST-19EY: what is reached through a module-level value, with the
+    // index still alive (owners, locals, re-exports) and before building
+    // the edges: it adds none.
     if ts_ctx.is_some() {
-        let mut ts_via = ts_ctx.as_mut();
-        enlazar_constantes_19ey(&mut g, &idx, facts_by_file, &mut ts_via);
+        valores_ts(&g, &idx, facts_by_file, &mut ts_ctx.as_mut()).enlazar(&mut g, &idx);
+    }
+    if !modulos_py.is_empty() {
+        valores::valores_py(&g, &idx, facts_by_file, &py_enlaces, &modulos_py)
+            .enlazar(&mut g, &idx);
     }
     let intern = idx.into_intern();
     materialize_edges(
@@ -6624,13 +6692,6 @@ fn const_destino_19ey(
     None
 }
 
-/// T-RUST-19EY: lo que nombra un miembro de una tabla en su archivo
-/// definidor: otra constante (cadena) o símbolos directos.
-enum MiembroResuelto {
-    Constante(String, String),
-    Simbolos(Vec<String>),
-}
-
 /// T-RUST-19EY: resuelve un miembro tal como está escrito en `archivo`
 /// (definidor de la tabla): namespace por especificador, nombre pelado
 /// contra tabla local o importada (un import que no resuelve a un
@@ -6646,7 +6707,7 @@ fn resolver_miembro_19ey(
     ts: &mut Option<&mut TsCtx>,
     archivo: &str,
     miembro: &mcview_facts::ConstMember,
-) -> MiembroResuelto {
+) -> valores::Nombrado {
     let por_nombre_global = |nombre: &str| -> Vec<String> {
         g.by_name
             .get(nombre)
@@ -6664,14 +6725,14 @@ fn resolver_miembro_19ey(
     if !miembro.spec.is_empty() {
         let Some(sig) = resolver_spec_ts(archivo, &miembro.spec, g, ts, Some(miembro.name.as_str()))
         else {
-            return MiembroResuelto::Simbolos(Vec::new());
+            return valores::Nombrado::Simbolos(Vec::new());
         };
         if let Some(dest) =
             const_destino_19ey(g, tablas, ts, &sig, &miembro.name, 0, &mut BTreeSet::new())
         {
-            return MiembroResuelto::Constante(dest.0, dest.1);
+            return valores::Nombrado::Valor(dest);
         }
-        return MiembroResuelto::Simbolos(destinos_por_cadena(
+        return valores::Nombrado::Simbolos(destinos_por_cadena(
             g, idx, ts, &sig, &miembro.name,
         ));
     }
@@ -6679,7 +6740,7 @@ fn resolver_miembro_19ey(
         .get(archivo)
         .is_some_and(|m| m.contains_key(&miembro.name))
     {
-        return MiembroResuelto::Constante(archivo.to_owned(), miembro.name.clone());
+        return valores::Nombrado::Valor((archivo.to_owned(), miembro.name.clone()));
     }
     if let Some((importado, spec)) = imports
         .get(archivo)
@@ -6690,17 +6751,17 @@ fn resolver_miembro_19ey(
             if let Some(dest) =
                 const_destino_19ey(g, tablas, ts, &sig, &importado, 0, &mut BTreeSet::new())
             {
-                return MiembroResuelto::Constante(dest.0, dest.1);
+                return valores::Nombrado::Valor(dest);
             }
-            return MiembroResuelto::Simbolos(destinos_por_cadena(
+            return valores::Nombrado::Simbolos(destinos_por_cadena(
                 g, idx, ts, &sig, &importado,
             ));
         }
-        return MiembroResuelto::Simbolos(Vec::new());
+        return valores::Nombrado::Simbolos(Vec::new());
     }
     let directos = directos_por_nombre(g, archivo, &miembro.name);
     if !directos.is_empty() || g.es_modules.contains(archivo) {
-        return MiembroResuelto::Simbolos(directos);
+        return valores::Nombrado::Simbolos(directos);
     }
     let mut globales = por_nombre_global(&miembro.name);
     if mcview_extract::is_javascript_path(archivo) {
@@ -6712,62 +6773,24 @@ fn resolver_miembro_19ey(
             })
         });
     }
-    MiembroResuelto::Simbolos(globales)
+    valores::Nombrado::Simbolos(globales)
 }
 
-/// T-RUST-19EY: símbolos que una constante alcanza, siguiendo la cadena
-/// de constantes que nombran sus miembros (`A = {f}`, `B = {a: A}`).
-/// `vistos` corta los ciclos entre constantes.
-#[allow(clippy::too_many_arguments)]
-fn expandir_constante_19ey(
+/// The values of the TypeScript and JavaScript files (T-RUST-19EY): what
+/// each `const` names and who uses it in execution (`const_uses`), own,
+/// imported or through a namespace.
+fn valores_ts(
     g: &Graph,
-    idx: &ResolveIndex,
-    tablas: &BTreeMap<String, BTreeMap<String, &mcview_facts::ConstTable>>,
-    imports: &BTreeMap<String, BTreeMap<String, (String, String)>>,
-    ts: &mut Option<&mut TsCtx>,
-    archivo: &str,
-    nombre: &str,
-    vistos: &mut BTreeSet<(String, String)>,
-    destino: &mut BTreeSet<String>,
-) {
-    if !vistos.insert((archivo.to_owned(), nombre.to_owned())) {
-        return;
-    }
-    let Some(tabla) = tablas
-        .get(archivo)
-        .and_then(|m| m.get(nombre))
-        .copied()
-    else {
-        return;
-    };
-    for miembro in &tabla.members {
-        match resolver_miembro_19ey(g, idx, tablas, imports, ts, archivo, miembro) {
-            MiembroResuelto::Constante(f, n) => {
-                expandir_constante_19ey(g, idx, tablas, imports, ts, &f, &n, vistos, destino)
-            }
-            MiembroResuelto::Simbolos(ids) => destino.extend(ids),
-        }
-    }
-}
-
-/// T-RUST-19EY: la pasada de constantes. Por cada uso en ejecución de
-/// un nombre plausible (`const_uses` de los hechos) resuelve la
-/// constante —propia, importada o por namespace— y expande su cadena
-/// hasta los símbolos que nombra, anotando un `ViaUse` por destino. En
-/// paralelo deja la línea real de cada miembro directo por
-/// (archivo, destino). Sin aristas ni raíces: la ficha no se mueve de
-/// sitio en el grafo, solo gana el campo `via`.
-fn enlazar_constantes_19ey(
-    g: &mut Graph,
     idx: &ResolveIndex,
     facts_by_file: &BTreeMap<String, FileFacts>,
     ts: &mut Option<&mut TsCtx>,
-) {
+) -> valores::Valores {
     let mut tablas: BTreeMap<String, BTreeMap<String, &mcview_facts::ConstTable>> =
         BTreeMap::new();
     let mut imports: BTreeMap<String, BTreeMap<String, (String, String)>> = BTreeMap::new();
     for (rel, facts) in facts_by_file {
-        if !facts.const_tables.is_empty() {
+        let es_ts = mcview_extract::language_family_for_path(rel) != Some("python");
+        if es_ts && !facts.const_tables.is_empty() {
             let mapa = tablas.entry(rel.clone()).or_default();
             for t in &facts.const_tables {
                 mapa.entry(t.name.clone()).or_insert(t);
@@ -6784,81 +6807,29 @@ fn enlazar_constantes_19ey(
             );
         }
     }
+    let mut out = valores::Valores::default();
     if tablas.is_empty() {
-        return;
+        return out;
     }
-    // Línea real de cada miembro directo, por archivo definidor.
-    let mut member_lines: BTreeMap<String, BTreeMap<String, u32>> = BTreeMap::new();
-    // T-RUST-19FL (punto A): un miembro que llega a otra constante de
-    // otro archivo (`accion` nombra a `conSesion`, que vive en base)
-    // deja además una fila de módulo en el archivo definidor de la
-    // constante intermedia, a la línea del miembro: ese archivo
-    // también depende del destino, aunque nadie use después la
-    // constante exterior. La expansión se recuerda por constante.
-    let mut via_uses: BTreeMap<String, Vec<ViaUse>> = BTreeMap::new();
-    let mut expandidas: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
     for (rel, mapa) in &tablas {
-        for tabla in mapa.values() {
-            for miembro in &tabla.members {
-                match resolver_miembro_19ey(g, idx, &tablas, &imports, ts, rel, miembro) {
-                    MiembroResuelto::Simbolos(ids) => {
-                        for sid in ids {
-                            let entrada = member_lines.entry(rel.to_owned()).or_default();
-                            let cur = entrada.entry(sid).or_insert(miembro.line);
-                            if miembro.line < *cur {
-                                *cur = miembro.line;
-                            }
-                        }
-                    }
-                    MiembroResuelto::Constante(f, n) => {
-                        if f != *rel {
-                            let targets = expandidas
-                                .entry((f.clone(), n.clone()))
-                                .or_insert_with_key(|(df, dn)| {
-                                    let mut targets: BTreeSet<String> = BTreeSet::new();
-                                    let mut vistos: BTreeSet<(String, String)> =
-                                        BTreeSet::new();
-                                    expandir_constante_19ey(
-                                        g,
-                                        idx,
-                                        &tablas,
-                                        &imports,
-                                        ts,
-                                        df,
-                                        dn,
-                                        &mut vistos,
-                                        &mut targets,
-                                    );
-                                    targets
-                                });
-                            for sid in targets.iter() {
-                                let fila = ViaUse {
-                                    origin: String::new(),
-                                    symbol: String::new(),
-                                    file: rel.clone(),
-                                    line: miembro.line,
-                                    via: miembro.name.clone(),
-                                };
-                                let lista = via_uses.entry(sid.clone()).or_default();
-                                if !lista.contains(&fila) {
-                                    lista.push(fila);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        for (nombre, tabla) in mapa {
+            let miembros = tabla
+                .members
+                .iter()
+                .map(|m| valores::Miembro {
+                    line: m.line,
+                    name: m.name.clone(),
+                    es: resolver_miembro_19ey(g, idx, &tablas, &imports, ts, rel, m),
+                })
+                .collect();
+            out.miembros.insert((rel.clone(), nombre.clone()), miembros);
         }
     }
-    g.const_member_lines = member_lines;
-    // Usos: identidad de la constante según el import o el namespace
-    // del archivo que la usa; el dueño sale del índice (sus locales
-    // tapan al nombre, como en cualquier sitio léxico).
     // T-RUST-19FJ: una constante exportada por un paquete propio se usa
-    // en cientos de sitios; su definición y su expansión se buscan una
-    // vez por (archivo, nombre).
-    let mut definidas: BTreeMap<(String, String), Option<(String, String)>> = BTreeMap::new();
-    let mut definir = |g: &Graph, ts: &mut Option<&mut TsCtx>, sig: String, nombre: &str| {
+    // en cientos de sitios; su definición se busca una vez por (archivo,
+    // nombre).
+    let mut definidas: BTreeMap<valores::Clave, Option<valores::Clave>> = BTreeMap::new();
+    let mut definir = |ts: &mut Option<&mut TsCtx>, sig: String, nombre: &str| {
         definidas
             .entry((sig, nombre.to_owned()))
             .or_insert_with_key(|(sig, nombre)| {
@@ -6868,77 +6839,38 @@ fn enlazar_constantes_19ey(
     };
     for (rel, facts) in facts_by_file {
         for uso in &facts.const_uses {
-            let owner = idx.owner(rel, uso.line as i64);
-            if uso.spec.is_empty() {
-                if let Some(o) = owner {
-                    if idx
-                        .locales(o)
-                        .is_some_and(|ligados| ligados.contains(&uso.name))
-                    {
-                        continue;
-                    }
-                }
+            if uso.spec.is_empty()
+                && idx
+                    .owner(rel, uso.line as i64)
+                    .and_then(|o| idx.locales(o))
+                    .is_some_and(|ligados| ligados.contains(&uso.name))
+            {
+                continue;
             }
-            let destino_const = if !uso.spec.is_empty() {
-                resolver_spec_ts(rel, &uso.spec, g, ts, Some(uso.name.as_str())).and_then(|sig| {
-                    definir(g, ts, sig, &uso.name)
-                })
+            let valor = if !uso.spec.is_empty() {
+                resolver_spec_ts(rel, &uso.spec, g, ts, Some(uso.name.as_str()))
+                    .and_then(|sig| definir(ts, sig, &uso.name))
             } else if tablas.get(rel).is_some_and(|m| m.contains_key(&uso.name)) {
                 Some((rel.clone(), uso.name.clone()))
             } else if let Some((importado, spec)) =
-                imports.get(rel).and_then(|m| m.get(&uso.name)).cloned()
+                imports.get(rel).and_then(|m| m.get(&uso.name))
             {
-                resolver_spec_ts(rel, &spec, g, ts, Some(importado.as_str())).and_then(|sig| {
-                    definir(g, ts, sig, &importado)
-                })
+                resolver_spec_ts(rel, spec, g, ts, Some(importado.as_str()))
+                    .and_then(|sig| definir(ts, sig, importado))
             } else {
                 None
             };
-            let Some((dfile, dname)) = destino_const else {
-                continue;
-            };
-            let targets = expandidas
-                .entry((dfile, dname))
-                .or_insert_with_key(|(dfile, dname)| {
-                    let mut targets: BTreeSet<String> = BTreeSet::new();
-                    let mut vistos: BTreeSet<(String, String)> = BTreeSet::new();
-                    expandir_constante_19ey(
-                        g,
-                        idx,
-                        &tablas,
-                        &imports,
-                        ts,
-                        dfile,
-                        dname,
-                        &mut vistos,
-                        &mut targets,
-                    );
-                    targets
-                });
-            let (origin, symbol) = match owner {
-                Some(o) => (idx.sym_key(o).to_owned(), idx.name(o).to_owned()),
-                None => (String::new(), String::new()),
-            };
-            for sid in targets.iter() {
-                let fila = ViaUse {
-                    origin: origin.clone(),
-                    symbol: symbol.clone(),
-                    file: rel.clone(),
+            if let Some(valor) = valor {
+                out.usos.push(valores::Uso {
+                    rel: rel.clone(),
                     line: uso.line,
-                    via: uso.name.clone(),
-                };
-                let lista = via_uses.entry(sid.clone()).or_default();
-                if !lista.contains(&fila) {
-                    lista.push(fila);
-                }
+                    name: uso.name.clone(),
+                    valor,
+                });
             }
         }
     }
-    for lista in via_uses.values_mut() {
-        lista.sort();
-        lista.dedup();
-    }
-    g.via_uses = via_uses;
+    out
 }
 
 /// Sigue la cadena de reexports desde `primero` buscando `importado`
@@ -7597,38 +7529,50 @@ fn destino_py(
     nombre: &str,
     vistos: &mut BTreeSet<(String, String)>,
 ) -> Vec<String> {
+    let declara = |archivo: &str, nombre: &str| -> Vec<String> {
+        g.by_file
+            .get(archivo)
+            .into_iter()
+            .flatten()
+            .filter(|sid| {
+                g.top_level.contains(*sid)
+                    && g.symbols.get(*sid).is_some_and(|s| s.name == nombre)
+            })
+            .cloned()
+            .collect()
+    };
+    let existe = |a: &str| g.by_file.contains_key(a);
+    buscar_py(enlaces, sufijo, &existe, &declara, archivo, nombre, vistos)
+}
+
+/// [`destino_py`] for whatever `declara` says a file declares under a name:
+/// its symbols or its values.
+fn buscar_py<T: Ord>(
+    enlaces: &BTreeMap<String, Vec<mcview_facts::PyImport>>,
+    sufijo: &BTreeMap<String, Vec<String>>,
+    existe: &dyn Fn(&str) -> bool,
+    declara: &dyn Fn(&str, &str) -> Vec<T>,
+    archivo: &str,
+    nombre: &str,
+    vistos: &mut BTreeSet<(String, String)>,
+) -> Vec<T> {
     if !vistos.insert((archivo.to_owned(), nombre.to_owned())) {
         return Vec::new();
     }
-    let directos: Vec<String> = g
-        .by_file
-        .get(archivo)
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|sid| {
-            g.top_level.contains(sid)
-                && g.symbols.get(sid).is_some_and(|s| s.name == nombre)
-        })
-        .collect();
+    let directos = declara(archivo, nombre);
     if !directos.is_empty() {
         return directos;
     }
-    let mut out: BTreeSet<String> = BTreeSet::new();
-    if let Some(ligs) = enlaces.get(archivo) {
-        for l in ligs {
-            if l.local == nombre && l.imported != "*" {
-                for f in archivos_modulo_py(&l.spec, archivo, sufijo, &|a| g.by_file.contains_key(a)) {
-                    out.extend(destino_py(g, enlaces, sufijo, &f, &l.imported, vistos));
-                }
-            }
-        }
-        for l in ligs {
-            if l.imported == "*" {
-                for f in archivos_modulo_py(&l.spec, archivo, sufijo, &|a| g.by_file.contains_key(a)) {
-                    out.extend(destino_py(g, enlaces, sufijo, &f, nombre, vistos));
-                }
-            }
+    let mut out: BTreeSet<T> = BTreeSet::new();
+    let ligs = || enlaces.get(archivo).into_iter().flatten();
+    let nombrados = ligs().filter(|l| l.local == nombre && l.imported != "*");
+    let estrella = ligs().filter(|l| l.imported == "*");
+    for (l, buscado) in nombrados
+        .map(|l| (l, l.imported.as_str()))
+        .chain(estrella.map(|l| (l, nombre)))
+    {
+        for f in archivos_modulo_py(&l.spec, archivo, sufijo, existe) {
+            out.extend(buscar_py(enlaces, sufijo, existe, declara, &f, buscado, vistos));
         }
     }
     out.into_iter().collect()

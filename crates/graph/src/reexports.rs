@@ -11,6 +11,7 @@
 //! límites de caracteres ASCII buscados con `find`: ningún índice de
 //! byte cae dentro de un carácter multibyte.
 
+use mcview_extract::rust_extract::{package_dir_of_rel, rel_in_package};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Prefijo común de las dos lecturas de `use`: visibilidad opcional
@@ -798,20 +799,10 @@ fn decls_mod(src: &str) -> Vec<DeclMod> {
     out
 }
 
-/// Dir de crate de un `rel` (espejo de `crate_dir_of_rel` del extractor):
-/// `crates/<dir>/…`, o `<dir>/…` cuando la raíz es el árbol `crates/`.
-fn crate_dir_de_rel(rel: &str) -> Option<&str> {
-    let partes: Vec<&str> = rel.split('/').collect();
-    if partes.len() >= 4
-        && partes[0] == "crates"
-        && matches!(partes[2], "src" | "tests" | "benches" | "examples")
-    {
-        return Some(partes[1]);
-    }
-    if partes.len() >= 3 && matches!(partes[1], "src" | "tests" | "benches" | "examples") {
-        return Some(partes[0]);
-    }
-    None
+/// The directory name of the package `rel` belongs to, with the extractor's
+/// own rule.
+pub(crate) fn crate_dir_de_rel(rel: &str) -> Option<&str> {
+    package_dir_of_rel(rel).and_then(|dir| dir.rsplit('/').next())
 }
 
 /// El módulo que el extractor deduce de la ruta de `rel`: crate (si lo
@@ -823,17 +814,7 @@ pub(crate) fn modulo_de_rel(rel: &str) -> Vec<String> {
         .map(|d| d.replace('-', "_"))
         .into_iter()
         .collect();
-    let mut rest = rel;
-    if let Some(dir) = crate_dir_de_rel(rel) {
-        let bajo_crates = format!("crates/{dir}/");
-        let pelado = format!("{dir}/");
-        if let Some(s) = rest.strip_prefix(bajo_crates.as_str()) {
-            rest = s;
-        } else if let Some(s) = rest.strip_prefix(pelado.as_str()) {
-            rest = s;
-        }
-    }
-    let Some((top, tail)) = rest.split_once('/') else {
+    let Some((top, tail)) = rel_in_package(rel).split_once('/') else {
         return out;
     };
     match top {
@@ -860,17 +841,7 @@ fn segmentos_padre(rel: &str) -> Vec<String> {
 /// `main.rs` a un nivel). Un `mod.rs` de ayuda bajo `tests/` no siembra:
 /// llega por el árbol desde su test.
 fn es_raiz_crate(rel: &str) -> bool {
-    let mut rest = rel;
-    if let Some(dir) = crate_dir_de_rel(rel) {
-        let bajo_crates = format!("crates/{dir}/");
-        let pelado = format!("{dir}/");
-        if let Some(s) = rest.strip_prefix(bajo_crates.as_str()) {
-            rest = s;
-        } else if let Some(s) = rest.strip_prefix(pelado.as_str()) {
-            rest = s;
-        }
-    }
-    let Some((top, tail)) = rest.split_once('/') else {
+    let Some((top, tail)) = rel_in_package(rel).split_once('/') else {
         return false;
     };
     let segs: Vec<&str> = tail.split('/').filter(|s| !s.is_empty()).collect();

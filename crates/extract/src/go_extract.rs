@@ -431,12 +431,16 @@ impl<'a> PaseGo<'a> {
                     matches!(m.tipo, "var_declaration" | "const_declaration")
                 }) && self.arriba(decl + 1).is_some_and(|m| m.tipo == "source_file");
                 if top {
+                    // What is written inside a value belongs to it (a table
+                    // of functions, a function literal). `var a, b = …`
+                    // does not say which of the two.
+                    let unico = directos.len() == 1;
                     for (line, name) in directos {
                         self.symbols.push(SymbolFact {
                             name: name.clone(),
                             kind: "type".to_owned(),
                             line,
-                            end: line,
+                            end: if unico { end_of(node) } else { line },
                             module: self.paquete.clone(),
                         });
                         self.exportar(&name);

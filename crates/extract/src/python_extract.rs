@@ -9,7 +9,7 @@
 use crate::builtins::is_builtin;
 use crate::py_ast::{Ctx, Kind, PyNode, Translator};
 use crate::py_skeleton::{blocks_of, skeleton_of, slice as sliced};
-use mcview_facts::{BlockEntry, BranchMark, DecoratorEntry, FileFacts, LocaleScope, RefSite, SkeletonEntry, SymbolFact};
+use mcview_facts::{BlockEntry, BranchMark, ConstMember, ConstTable, DecoratorEntry, FileFacts, LocaleScope, RefSite, SkeletonEntry, SymbolFact};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 const ATTRIBUTE_WEIGHT: f64 = 0.25;
@@ -282,15 +282,15 @@ fn visit_locales(
 /// que cuelga el acceso (el grafo decide si es módulo del proyecto o
 /// paquete externo); relativo, `KNOWN_RECEIVER_PATH_PREFIX` + la vía
 /// escrita (un import relativo nunca es externo). Un nombre sin ligar
-/// ni tapar no lleva marca (`Clase.metodo`, un global): sin
-/// seguimiento de ámbitos fino, solo se afirma desconocido lo que el
-/// archivo muestra ligado como parámetro o `Store`, o una raíz que
-/// no es un nombre (el resultado de una llamada).
+/// ni tapar no lleva marca (`Clase.metodo`, un global): solo se afirma
+/// desconocido lo que el archivo muestra ligado como parámetro o `Store`
+/// donde está el sitio, o una raíz que no es un nombre (el resultado de
+/// una llamada).
 fn marca_receptor_modulo(
     nodo: &PyNode,
     absolutos: &BTreeMap<String, String>,
     relativos: &BTreeMap<String, String>,
-    tapados: &BTreeSet<String>,
+    tapado: &dyn Fn(&str) -> bool,
 ) -> String {
     let desconocido = |nombre: &str| {
         format!("{}{nombre}", mcview_facts::UNKNOWN_RECEIVER_PATH_PREFIX)
@@ -310,7 +310,7 @@ fn marca_receptor_modulo(
                 }
             }
             Kind::Name { id, ctx: Ctx::Load } => {
-                if tapados.contains(id) {
+                if tapado(id) {
                     return desconocido(id);
                 }
                 if let Some(modulo) = absolutos.get(id) {
@@ -338,6 +338,28 @@ fn marca_receptor_modulo(
             _ => return desconocido(""),
         }
     }
+}
+
+/// The innermost function whose body holds each name or attribute, by node.
+/// The defaults and decorators of a function are evaluated outside of it.
+fn funcion_por_nodo(tree: &PyNode) -> BTreeMap<usize, (u32, String)> {
+    let mut out = BTreeMap::new();
+    let mut cola: Vec<(&PyNode, Option<(u32, &str)>)> = vec![(tree, None)];
+    while let Some((n, dentro)) = cola.pop() {
+        if let (Kind::Attribute { .. } | Kind::Name { .. }, Some((line, name))) =
+            (&n.kind, dentro) {
+            out.insert(n as *const PyNode as usize, (line, name.to_owned()));
+        }
+        let propia = match &n.kind {
+            Kind::Function { name, body, .. } => Some((body, (n.line.unwrap_or(0), name.as_str()))),
+            _ => None,
+        };
+        for (i, hijo) in n.children.iter().enumerate() {
+            let suyo = propia.as_ref().filter(|(body, _)| body.contains(&i)).map(|(_, f)| *f);
+            cola.push((hijo, suyo.or(dentro)));
+        }
+    }
+    out
 }
 
 /// T-RUST-19FF (punto 1): nombres locales con que se importa `overload`
@@ -401,6 +423,57 @@ fn listas_sentencias(node: &PyNode) -> Vec<&[PyNode]> {
         | Kind::ExceptHandler { body, .. } => vec![&node.children[body.clone()]],
         _ => vec![&node.children[..]],
     }
+}
+
+/// Module-level `X = …` whose value names something: the names written in
+/// it, with their line. What each one is, and who uses `X`, is read from
+/// `ref_sites`.
+fn tablas_py(tree: &PyNode) -> Vec<ConstTable> {
+    fn sentencias(lista: &[PyNode], out: &mut Vec<ConstTable>) {
+        for n in lista {
+            let (destinos, valor) = match (&n.kind, n.children.as_slice()) {
+                (Kind::Generic { op: "Assign" }, [destinos @ .., valor]) => (destinos, valor),
+                (Kind::AnnAssign { .. }, [destino, _, valor]) => {
+                    (std::slice::from_ref(destino), valor)
+                }
+                (
+                    Kind::If { .. } | Kind::Try { .. } | Kind::ExceptHandler { .. },
+                    _,
+                ) => {
+                    listas_sentencias(n).into_iter().for_each(|l| sentencias(l, out));
+                    continue;
+                }
+                _ => continue,
+            };
+            let mut members: Vec<ConstMember> = Vec::new();
+            for m in walk(valor) {
+                if let Kind::Name { id: name, ctx: Ctx::Load }
+                | Kind::Attribute { attr: name, ctx: Ctx::Load } = &m.kind
+                {
+                    let line = m.line.unwrap_or(0);
+                    if !is_builtin(name) && !members.iter().any(|x| x.line == line && x.name == *name) {
+                        members.push(ConstMember { name: name.clone(), line, spec: String::new() });
+                    }
+                }
+            }
+            if members.is_empty() {
+                continue;
+            }
+            for d in destinos {
+                if let Kind::Name { id, .. } = &d.kind {
+                    out.push(ConstTable {
+                        name: id.clone(),
+                        line: n.line.unwrap_or(0),
+                        members: members.clone(),
+                        exports: Vec::new(),
+                    });
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    sentencias(&tree.children, &mut out);
+    out
 }
 
 /// T-RUST-19FF (punto 1): punteros a nodo de las firmas de sobrecarga de
@@ -826,16 +899,18 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
     // T-RUST-19FG: nombres que este archivo liga con un import, para
     // marcar el receptor de los sitios de atributo. Absolutos: nombre
     // local → ruta de módulo punteada. Relativos (`from . import x`):
-    // nombre local → vía escrita. Tapados: todo nombre ligado como
-    // `Store` o parámetro en el archivo (una asignación o un parámetro
-    // con el mismo nombre que el import tapa el módulo en su ámbito;
-    // sin seguimiento de ámbitos fino, ante la duda no hay marca).
+    // nombre local → vía escrita. Tapados: lo que liga la función del
+    // sitio o una que la envuelve. `def os(self, os)` tapa al módulo ahí
+    // dentro, no en el resto del archivo.
     let mut mod_absolutos: BTreeMap<String, String> = BTreeMap::new();
     let mut mod_relativos: BTreeMap<String, String> = BTreeMap::new();
-    let mut tapados_import: BTreeSet<String> = BTreeSet::new();
-    for (_, bound) in &locales_map {
-        tapados_import.extend(bound.iter().cloned());
-    }
+    let funciones = funcion_por_nodo(tree);
+    let locales_de = |n: &PyNode| {
+        funciones.get(&(n as *const PyNode as usize)).and_then(|f| locales_map.get(f))
+    };
+    // Lo que se liga fuera de toda función (o con `global`) tapa en todo
+    // el archivo.
+    let mut tapados_modulo: BTreeSet<String> = BTreeSet::new();
     for n in walk(tree) {
         match &n.kind {
             Kind::Import { aliases } => {
@@ -884,7 +959,9 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                 }
             }
             Kind::Name { id, ctx: Ctx::Store } => {
-                tapados_import.insert(id.clone());
+                if !locales_de(n).is_some_and(|bound| bound.contains(id)) {
+                    tapados_modulo.insert(id.clone());
+                }
             }
             _ => {}
         }
@@ -933,7 +1010,15 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                 attr.clone(),
                 ATTRIBUTE_WEIGHT,
                 false,
-                marca_receptor_modulo(n, &mod_absolutos, &mod_relativos, &tapados_import),
+                marca_receptor_modulo(
+                    n,
+                    &mod_absolutos,
+                    &mod_relativos,
+                    &|id| {
+                        tapados_modulo.contains(id)
+                            || locales_de(n).is_some_and(|bound| bound.contains(id))
+                    },
+                ),
             )),
             _ => None,
         };
@@ -1074,7 +1159,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         deferred_receivers: Vec::new(),
         fn_returns: Vec::new(),
         type_aliases: Vec::new(),
-        const_tables: Vec::new(),
+        const_tables: tablas_py(tree),
         const_uses: Vec::new(),
         py_imports,
         types: Default::default(),

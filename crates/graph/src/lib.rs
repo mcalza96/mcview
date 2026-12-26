@@ -38,7 +38,7 @@ use std_methods::es_metodo_std_rust;
 pub use mcview_facts::{split_surface_target, Config, FileFacts};
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -710,6 +710,12 @@ struct RsCtx {
     /// Modules of the project called `std`, `core` or `alloc`, and the ones
     /// right inside them (`core::parse`).
     modulos_homonimos: BTreeSet<String>,
+    /// File -> its crate directory, and that name with `_` for `-`. It is
+    /// asked once per candidate of every use, so it is worked out only once.
+    crate_de_archivo: HashMap<String, Option<(String, String)>>,
+    /// Crate -> the ones it declares and the ones those re-export, with `_`
+    /// for `-`.
+    a_la_vista: HashMap<String, HashSet<String>>,
     has_crates_dir: bool,
     root_is_crates: bool,
     /// The package at the repository root (`[package]` in `<root>/Cargo.toml`
@@ -811,8 +817,9 @@ impl RsCtx {
             raiz: PaqueteRaiz::load(root),
             ..Default::default()
         };
+        let rels: Vec<&String> = rels.filter(|rel| rel.ends_with(".rs")).collect();
         let mut dirs: BTreeSet<std::path::PathBuf> = rels
-            .filter(|rel| rel.ends_with(".rs"))
+            .iter()
             .filter_map(|rel| mcview_extract::rust_extract::package_dir_of_rel(rel))
             .collect::<BTreeSet<&str>>()
             .into_iter()
@@ -852,6 +859,27 @@ impl RsCtx {
             crate_dirs.push((dir_name.to_string(), d));
         }
         ctx.cargar_reexports(&crate_dirs);
+        ctx.a_la_vista = ctx
+            .deps
+            .iter()
+            .map(|(dir, ds)| {
+                let mut vistos: HashSet<String> = HashSet::new();
+                for d in ds {
+                    let d = d.replace('-', "_");
+                    let reexporta = ctx.nombre_a_dir.get(&d).and_then(|o| ctx.pub_reach.get(o));
+                    vistos.extend(reexporta.into_iter().flatten().cloned());
+                    vistos.insert(d);
+                }
+                (dir.clone(), vistos)
+            })
+            .collect();
+        ctx.crate_de_archivo = rels
+            .into_iter()
+            .map(|rel| {
+                let dir = ctx.crate_dir_de_ruta(rel);
+                (rel.clone(), dir.map(|d| (d.to_owned(), d.replace('-', "_"))))
+            })
+            .collect();
         ctx
     }
 
@@ -994,7 +1022,22 @@ impl RsCtx {
 
     /// Espejo de `_rs_crate_dir_memo`: `crates/<dir>` de un archivo, o `None`
     /// fuera del layout. Devuelve prestado (T-RUST-19BW): sin clonar por sitio.
-    fn crate_dir<'a>(&self, rel: &'a str) -> Option<&'a str> {
+    fn crate_dir<'a>(&'a self, rel: &'a str) -> Option<&'a str> {
+        match self.crate_de_archivo.get(rel) {
+            Some(leido) => leido.as_ref().map(|(dir, _)| dir.as_str()),
+            None => self.crate_dir_de_ruta(rel),
+        }
+    }
+
+    /// [`Self::crate_dir`] with `_` for `-`, as paths write it.
+    fn crate_norm(&self, rel: &str) -> Option<Cow<'_, str>> {
+        match self.crate_de_archivo.get(rel) {
+            Some(leido) => leido.as_ref().map(|(_, norm)| Cow::Borrowed(norm.as_str())),
+            None => self.crate_dir_de_ruta(rel).map(|d| Cow::Owned(d.replace('-', "_"))),
+        }
+    }
+
+    fn crate_dir_de_ruta<'a>(&self, rel: &'a str) -> Option<&'a str> {
         // The package with a `Cargo.toml` of its own, wherever it is.
         let propio = reexports::crate_dir_de_rel(rel).filter(|d| self.pkgs.contains_key(*d));
         if propio.is_some() {
@@ -1146,22 +1189,10 @@ impl RsCtx {
             return true;
         }
         let pkg_b = self.pkgs.get(b).map(String::as_str).unwrap_or(b);
-        let b_norm = b.replace('-', "_");
-        if self.deps.get(a).is_some_and(|ds| {
-            ds.contains(pkg_b) || ds.iter().any(|d| d.replace('-', "_") == b_norm)
-        }) {
-            return true;
-        }
-        if let Some(ds) = self.deps.get(a) {
-            for d in ds {
-                if let Some(o) = self.nombre_a_dir.get(&d.replace('-', "_")) {
-                    if self.pub_reach.get(o).is_some_and(|s| s.contains(&b_norm)) {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
+        self.deps.get(a).is_some_and(|ds| ds.contains(pkg_b))
+            || self.a_la_vista.get(a).is_some_and(|vistos| {
+                self.crate_norm(target_rel).is_some_and(|b| vistos.contains(b.as_ref()))
+            })
     }
 }
 
@@ -4106,8 +4137,7 @@ fn refer_rust_inner(
     // crate, y por cualquier `use` del crate origen cuando el llamante está
     // en él; un crate que no reexporta nada de D no enlaza a D.
     let caller_crate_norm = ctx
-        .crate_dir(rel)
-        .map(|d| d.replace('-', "_"))
+        .crate_norm(rel)
         .unwrap_or_default();
     let mut pool: Vec<SymId> = targets.to_vec();
     if es_macro {
@@ -4129,15 +4159,14 @@ fn refer_rust_inner(
     }
     let path = en_biblioteca.unwrap_or(path);
     if let Some(origen) = ctx.crate_origen(path) {
-        pool.retain(|&t| match ctx.crate_dir(idx.file(t)) {
+        pool.retain(|&t| match ctx.crate_norm(idx.file(t)) {
             None => true,
-            Some(d) => {
-                let dn = d.replace('-', "_");
+            Some(dn) => {
                 dn == origen
                     || if caller_crate_norm == origen {
-                        ctx.any_reach.get(&origen).is_some_and(|s| s.contains(&dn))
+                        ctx.any_reach.get(&origen).is_some_and(|s| s.contains(dn.as_ref()))
                     } else {
-                        ctx.pub_reach.get(&origen).is_some_and(|s| s.contains(&dn))
+                        ctx.pub_reach.get(&origen).is_some_and(|s| s.contains(dn.as_ref()))
                     }
             }
         });
@@ -4213,7 +4242,7 @@ fn refer_rust_inner(
     // asociados a un dueño o trait (su visibilidad la gobierna el
     // `impl`, no la línea del ítem). Sin crate conocido en algún lado,
     // o sin dato de visibilidad, no se recorta nada.
-    let caller_crate = ctx.crate_dir(rel).map(|d| d.replace('-', "_"));
+    let caller_crate = ctx.crate_norm(rel);
     let pool: Vec<SymId> = pool
         .into_iter()
         .filter(|&t| {
@@ -4223,8 +4252,8 @@ fn refer_rust_inner(
             if idx.dueno(t).is_some() || idx.impl_traits(t).is_some() {
                 return true;
             }
-            match (&caller_crate, ctx.crate_dir(idx.file(t))) {
-                (Some(a), Some(b)) => a == &b.replace('-', "_"),
+            match (&caller_crate, ctx.crate_norm(idx.file(t))) {
+                (Some(a), Some(b)) => *a == b,
                 _ => true,
             }
         })
@@ -4552,9 +4581,7 @@ fn refer_rust_inner(
     // módulo ⇒ firme; solo nombre en el mismo crate ⇒ débil.
     if es_macro {
         for &m in &chosen {
-            let macro_crate = ctx
-                .crate_dir(idx.file(m))
-                .map(|d| d.replace('-', "_"));
+            let macro_crate = ctx.crate_norm(idx.file(m));
             for ruta in idx.macro_crate_paths(m).to_vec() {
                 // Sin `::` la ruta es un nombre de la raíz del crate definidor.
                 let (rmods, rname) = match ruta.rsplit_once("::") {
@@ -4587,9 +4614,9 @@ fn refer_rust_inner(
                         .filter(|&t| {
                             let modu = idx.symmod(t).unwrap_or("");
                             let base = match &macro_crate {
-                                Some(c) if modu == c.as_str() => "",
+                                Some(c) if modu == c.as_ref() => "",
                                 Some(c) => modu
-                                    .strip_prefix(c.as_str())
+                                    .strip_prefix(c.as_ref())
                                     .and_then(|r| r.strip_prefix("::"))
                                     .unwrap_or(modu),
                                 None => modu,
@@ -4612,9 +4639,7 @@ fn refer_rust_inner(
                         .filter(|&t| {
                             // Sin crate conocido en ambos lados es el mismo
                             // crate (proyecto de un solo crate): vale débil.
-                            let tc = ctx
-                                .crate_dir(idx.file(t))
-                                .map(|d| d.replace('-', "_"));
+                            let tc = ctx.crate_norm(idx.file(t));
                             match (&macro_crate, &tc) {
                                 (Some(mc), Some(tc)) => mc == tc,
                                 (None, None) => true,
@@ -6725,7 +6750,7 @@ fn resolver_miembro_19ey(
     if !miembro.spec.is_empty() {
         let Some(sig) = resolver_spec_ts(archivo, &miembro.spec, g, ts, Some(miembro.name.as_str()))
         else {
-            return valores::Nombrado::Simbolos(Vec::new());
+            return valores::Nombrado::Simbolos([].into());
         };
         if let Some(dest) =
             const_destino_19ey(g, tablas, ts, &sig, &miembro.name, 0, &mut BTreeSet::new())
@@ -6734,7 +6759,7 @@ fn resolver_miembro_19ey(
         }
         return valores::Nombrado::Simbolos(destinos_por_cadena(
             g, idx, ts, &sig, &miembro.name,
-        ));
+        ).into());
     }
     if tablas
         .get(archivo)
@@ -6755,13 +6780,13 @@ fn resolver_miembro_19ey(
             }
             return valores::Nombrado::Simbolos(destinos_por_cadena(
                 g, idx, ts, &sig, &importado,
-            ));
+            ).into());
         }
-        return valores::Nombrado::Simbolos(Vec::new());
+        return valores::Nombrado::Simbolos([].into());
     }
     let directos = directos_por_nombre(g, archivo, &miembro.name);
     if !directos.is_empty() || g.es_modules.contains(archivo) {
-        return valores::Nombrado::Simbolos(directos);
+        return valores::Nombrado::Simbolos(directos.into());
     }
     let mut globales = por_nombre_global(&miembro.name);
     if mcview_extract::is_javascript_path(archivo) {
@@ -6773,7 +6798,7 @@ fn resolver_miembro_19ey(
             })
         });
     }
-    valores::Nombrado::Simbolos(globales)
+    valores::Nombrado::Simbolos(globales.into())
 }
 
 /// The values of the TypeScript and JavaScript files (T-RUST-19EY): what
@@ -6818,7 +6843,7 @@ fn valores_ts(
                 .iter()
                 .map(|m| valores::Miembro {
                     line: m.line,
-                    name: m.name.clone(),
+                    name: m.name.as_str().into(),
                     es: resolver_miembro_19ey(g, idx, &tablas, &imports, ts, rel, m),
                 })
                 .collect();

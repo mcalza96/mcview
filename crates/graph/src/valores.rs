@@ -8,7 +8,8 @@
 //! No edges and no roots: only `via_uses` and `const_member_lines`, for the
 //! brief. Rust and Go do not need it, their constants are symbols.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 use mcview_facts::{FileFacts, PyImport, RefSite};
 
@@ -18,17 +19,19 @@ use crate::{archivos_modulo_py, buscar_py, Graph, ViaUse};
 /// A value: the file that declares it and its name there.
 pub(crate) type Clave = (String, String);
 
-/// What a name written inside a value is.
+/// What a name written inside a value is. A file of thousands of values
+/// names the same few symbols in all of them, so the list is shared.
+#[derive(Clone)]
 pub(crate) enum Nombrado {
     /// Another value: the chain goes on.
     Valor(Clave),
-    Simbolos(Vec<String>),
+    Simbolos(Rc<[String]>),
 }
 
 pub(crate) struct Miembro {
     pub(crate) line: u32,
     /// As written.
-    pub(crate) name: String,
+    pub(crate) name: Rc<str>,
     pub(crate) es: Nombrado,
 }
 
@@ -75,10 +78,17 @@ impl Valores {
             for m in miembros {
                 match &m.es {
                     Nombrado::Simbolos(ids) => {
-                        let lineas = g.const_member_lines.entry(rel.clone()).or_default();
-                        for sid in ids {
-                            let cur = lineas.entry(sid.clone()).or_insert(m.line);
-                            *cur = m.line.min(*cur);
+                        if !g.const_member_lines.contains_key(rel) {
+                            g.const_member_lines.insert(rel.clone(), Default::default());
+                        }
+                        let lineas = g.const_member_lines.get_mut(rel).expect("just added");
+                        for sid in ids.iter() {
+                            match lineas.get_mut(sid) {
+                                Some(cur) => *cur = m.line.min(*cur),
+                                None => {
+                                    lineas.insert(sid.clone(), m.line);
+                                }
+                            }
                         }
                     }
                     // The file of the outer value depends on what the inner
@@ -90,7 +100,7 @@ impl Valores {
                                 symbol: String::new(),
                                 file: rel.clone(),
                                 line: m.line,
-                                via: m.name.clone(),
+                                via: m.name.to_string(),
                             });
                         }
                     }
@@ -150,48 +160,76 @@ pub(crate) fn valores_py(
         let hay = tablas.get(archivo).is_some_and(|m| m.contains_key(nombre));
         hay.then(|| (archivo.to_owned(), nombre.to_owned())).into_iter().collect()
     };
+    let mut de_modulo: HashMap<(&str, &str), Vec<&String>> = HashMap::new();
+    for (archivo, ids) in &g.by_file {
+        if mcview_extract::language_family_for_path(archivo) != Some("python") {
+            continue;
+        }
+        for sid in ids.iter().filter(|sid| g.top_level.contains(*sid)) {
+            if let Some(s) = g.symbols.get(sid) {
+                de_modulo.entry((archivo, &s.name)).or_default().push(sid);
+            }
+        }
+    }
     let simbolo_en = |archivo: &str, nombre: &str| -> Vec<String> {
-        let de_modulo = |sid: &&String| {
-            g.top_level.contains(*sid) && g.symbols.get(*sid).is_some_and(|s| s.name == nombre)
-        };
-        g.by_file.get(archivo).into_iter().flatten().filter(de_modulo).cloned().collect()
+        de_modulo.get(&(archivo, nombre)).into_iter().flatten().map(|sid| (*sid).clone()).collect()
     };
     // Names that can lead to a value: its own, or the one an import gives it.
-    let mut plausibles: BTreeSet<&str> = tablas.values().flat_map(|m| m.keys().copied()).collect();
+    let mut plausibles: HashSet<&str> = tablas.values().flat_map(|m| m.keys().copied()).collect();
     let importados = enlaces.values().flatten();
     plausibles.extend(importados.filter(|l| l.local != l.imported).map(|l| l.local.as_str()));
     for (rel, f) in hechos {
         let propias = tablas.get(rel.as_str());
+        let escritos: HashSet<(u32, &str)> =
+            propias.into_iter().flat_map(|m| m.values().flatten().copied()).collect();
+        // The same name is written the same way many times in a file.
+        let mut valores: HashMap<(&str, &str, bool), Vec<Clave>> = HashMap::new();
         let mut de_linea: BTreeMap<(u32, &str), Vec<&RefSite>> = BTreeMap::new();
         for s in &f.ref_sites {
-            if propias.is_some() && idx.owner(rel, s.line as i64).is_none() {
-                de_linea.entry((s.line, s.name.as_str())).or_default().push(s);
+            let sitio = (s.line, s.name.as_str());
+            if escritos.contains(&sitio) && idx.owner(rel, s.line as i64).is_none() {
+                de_linea.entry(sitio).or_default().push(s);
             }
             if !plausibles.contains(s.name.as_str()) || tapado(idx, rel, s) {
                 continue;
             }
-            for valor in destinos_py(rel, s, enlaces, modulos, &existe, &valor_en) {
+            let nombrados = valores
+                .entry((s.path.as_str(), s.name.as_str(), s.lexico))
+                .or_insert_with(|| destinos_py(rel, s, enlaces, modulos, &existe, &valor_en));
+            for valor in nombrados.iter() {
                 // Inside its own file, a use out of any function is part of
                 // building the module.
                 if valor.0 == *rel && idx.owner(rel, s.line as i64).is_none() {
                     continue;
                 }
-                out.usos.push(Uso { rel: rel.clone(), line: s.line, name: s.name.clone(), valor });
+                out.usos.push(Uso {
+                    rel: rel.clone(),
+                    line: s.line,
+                    name: s.name.clone(),
+                    valor: valor.clone(),
+                });
             }
         }
+        let mut nombrados: HashMap<(&str, &str, bool), Vec<Nombrado>> = HashMap::new();
+        let mut escritura: HashMap<&str, Rc<str>> = HashMap::new();
         for (nombre, dentro) in propias.into_iter().flatten() {
             let mut miembros = Vec::new();
             for &(line, name) in dentro {
                 for s in de_linea.get(&(line, name)).into_iter().flatten() {
-                    let ids = destinos_py(rel, s, enlaces, modulos, &existe, &simbolo_en);
-                    let mut con = |es| miembros.push(Miembro { line, name: name.to_owned(), es });
-                    if !ids.is_empty() {
-                        con(Nombrado::Simbolos(ids));
-                        continue;
-                    }
-                    for v in destinos_py(rel, s, enlaces, modulos, &existe, &valor_en) {
-                        con(Nombrado::Valor(v));
-                    }
+                    let son = nombrados
+                        .entry((s.path.as_str(), s.name.as_str(), s.lexico))
+                        .or_insert_with(|| {
+                            let ids = destinos_py(rel, s, enlaces, modulos, &existe, &simbolo_en);
+                            if !ids.is_empty() {
+                                return vec![Nombrado::Simbolos(ids.into())];
+                            }
+                            let v = destinos_py(rel, s, enlaces, modulos, &existe, &valor_en);
+                            v.into_iter().map(Nombrado::Valor).collect()
+                        });
+                    let name = escritura.entry(name).or_insert_with(|| name.into());
+                    miembros.extend(
+                        son.iter().map(|es| Miembro { line, name: name.clone(), es: es.clone() }),
+                    );
                 }
             }
             out.miembros.insert((rel.clone(), (*nombre).to_owned()), miembros);

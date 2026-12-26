@@ -183,6 +183,37 @@ finished run was discarded.
 How complete `--impact` is on other repositories is in the
 [0.7.0 notes](../CHANGELOG.md#070---2026-12-25).
 
+#### The same question in a Go project
+
+Measured on 2026-12-26 with an opencode agent running Hy4 flash, on
+[grype](https://github.com/anchore/grype) at `be23f5f`, with mcview 0.7.4. For five functions drawn at
+random, list every product `.go` file that reaches them. The answer key came from Go's own type
+checker, not from mcview. Each run had its own container without internet access, 6 GB of memory and a
+45-minute limit; the two sides ran at the same time. The rule to call it a saving was written before
+the runs: median at least 20% lower, p below 0.05, and a score no more than 0.05 worse.
+
+| median of 8 runs | without mcview | mcview 0.7.4 |
+|---|---|---|
+| tokens read, cache included | 2.22 M | 1.23 M |
+| tokens read, not cached | 80 k | 55 k |
+| tokens written, reasoning included | 19.8 k | 10.5 k |
+| actions | 53.5 | 40.5 |
+| F1 against the key | 1.000 | 1.000 |
+
+- 44% fewer tokens read (exact permutation test, p = 0.035; 95% interval from 14% to 53% fewer).
+  The uncached part alone is 32% lower (p = 0.037).
+- **The result is close to the limit.** In one run without mcview the memory limit killed an analyzer
+  the agent had written. It counts, because the rule set beforehand says so. Without it the drop is
+  45% with p = 0.055, which would not pass.
+- A first pair of runs was discarded and is not in the table. The limits were then 4 GB and 25
+  minutes, and they held back only the side without mcview (8.69 M tokens against 1.42 M). Both limits
+  were raised for both sides and the pair was run again.
+- Grype was drawn at random, after skipping two repositories below our size limit, and then kept because mcview passed 0.95 in precision and coverage on 60
+  of its functions (0.995 and 0.991). The reserve project, golangci-lint, did not pass: 1.000 and
+  0.735. The result holds for projects where mcview is accurate.
+- In these five functions the product files mcview lists are exactly the key.
+- The machine was doing other work during the runs, so the times are left out.
+
 ### Tokens to follow what a function calls
 
 Measured on 2026-12-25 with an opencode agent running Hy4 flash, on

@@ -84,13 +84,13 @@ them. Figures (2026-12-15, main after T-RUST-19AH):
 
 ### How many affected files are right
 
-`--orient <file>::<symbol> --impact`, 0.7.2 against the next version. In each project, up to 60
+`--orient <file>::<symbol> --impact`, 0.7.2 against 0.7.3. In each project, up to 60
 functions and methods with 3 or more affected files, drawn with a fixed seed, compared with what the
 language's own tool says (`go/types`, `tsc`, pyright, rust-analyzer). Tests are left out. Each cell is
 **precision / coverage**: of the files listed, how many are right; of the right ones, how many are
 listed. Only the confirmed list counts.
 
-| Language | Project | 0.7.2 | next |
+| Language | Project | 0.7.2 | 0.7.3 |
 |---|---|---|---|
 | Go | apache/answer | .466 / .421 | .597 / .729 |
 | Go | TwiN/gatus | .809 / .820 | .910 / .935 |

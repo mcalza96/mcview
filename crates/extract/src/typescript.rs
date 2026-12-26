@@ -3154,8 +3154,8 @@ fn receptor_tabla_conocida(
 /// (con o sin valor), propiedad o método de una clase, propiedad o
 /// método de una interfaz o de un tipo, o la clave de una
 /// desestructuración— y no un acceso a una propiedad existente.
-fn es_declaracion_de_propiedad(n: Node) -> bool {
-    n.parent().is_some_and(|p| {
+fn es_declaracion_de_propiedad(padre: Option<Node>) -> bool {
+    padre.is_some_and(|p| {
         matches!(
             p.kind(),
             "enum_assignment"
@@ -4009,7 +4009,10 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 // marca de clave y el grafo lo omite entero. La forma
                 // abreviada (`{ ok }`) sí lo es y viaja como
                 // `shorthand_property_identifier`, no por aquí.
-                if n.parent().is_some_and(|p| p.kind() == "pair") {
+                // Asked once: `parent()` walks down from the root every time.
+                let padre = n.parent();
+                let de = |tipo: &str| padre.is_some_and(|p| p.kind() == tipo);
+                if de("pair") {
                     ref_sites.push(RefSite {
                         is_call: false,
                         line: (n.start_position().row + 1) as u32,
@@ -4029,8 +4032,11 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 // desestructuración) no es uso de ningún homónimo:
                 // viaja con la marca de declaración y el grafo omite
                 // el sitio entero.
-                if let Some(spec) =
-                    spec_clave_require(n, src).filter(|s| spec_marcable(s))
+                let en_patron = de("pair_pattern");
+                if let Some(spec) = en_patron
+                    .then(|| spec_clave_require(n, src))
+                    .flatten()
+                    .filter(|s| spec_marcable(s))
                 {
                     add_marcado(
                         n,
@@ -4047,7 +4053,9 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 // miembro del módulo, no una declaración: sitio con la
                 // ruta pelada, como el desestructurado abreviado de
                 // 18M, antes del corte de declaración de abajo.
-                if let Some(spec) = spec_clave_import_dinamico(n, src) {
+                if let Some(spec) =
+                    en_patron.then(|| spec_clave_import_dinamico(n, src)).flatten()
+                {
                     ref_sites.push(RefSite {
                         is_call: false,
                         line: (n.start_position().row + 1) as u32,
@@ -4059,7 +4067,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     });
                     continue;
                 }
-                if es_declaracion_de_propiedad(n) {
+                if es_declaracion_de_propiedad(padre) {
                     ref_sites.push(RefSite {
                         is_call: false,
                         line: (n.start_position().row + 1) as u32,
@@ -4079,25 +4087,23 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 // todo especificador (también el relativo), y el miembro
                 // de una tabla constante local lleva la de receptor
                 // conocido: en ambos casos el origen se conoce.
-                let spec_marcado = spec_receptor_de_propiedad(n, src, &receptores, &mut tapados)
-                    .or_else(|| spec_clave_require(n, src).filter(|s| spec_marcable(s)));
-                // T-RUST-19FK retorno (casos 3, 4 y 5): la clave de un
-                // desestructurado de `[await] import(…)`, el miembro de
+                let es_miembro = de("member_expression");
+                let spec_marcado = es_miembro
+                    .then(|| spec_receptor_de_propiedad(n, src, &receptores, &mut tapados))
+                    .flatten();
+                // T-RUST-19FK retorno (casos 4 y 5): el miembro de
                 // un `await import` pelado y el tipo de un
                 // `import("…").T` nombran miembros del módulo del
                 // especificador: sitio con la ruta pelada, como el
                 // desestructurado abreviado de 18M, para que el grafo
                 // resuelva por módulo y nunca por nombre único.
-                let spec_pelado = spec_clave_import_dinamico(n, src)
-                    .or_else(|| spec_tipo_import(n, src))
-                    .or_else(|| {
-                        let padre = n.parent()?;
-                        if padre.kind() != "member_expression" {
-                            return None;
-                        }
-                        let obj = padre.child_by_field_name("object")?;
-                        spec_import_pelado_de(obj, src)
-                    });
+                let spec_pelado = if es_miembro {
+                    padre
+                        .and_then(|p| p.child_by_field_name("object"))
+                        .and_then(|obj| spec_import_pelado_de(obj, src))
+                } else {
+                    spec_tipo_import(n, src)
+                };
                 if let Some(spec) = spec_pelado {
                     ref_sites.push(RefSite {
                         is_call: propiedad_llamada(n),
@@ -4125,8 +4131,9 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     ) {
                         sitio.origin = format!("{}{x}", mcview_facts::MEMBER_OF_ORIGIN_PREFIX);
                     }
-                } else if let Some(raiz_tabla) =
-                    receptor_tabla_conocida(n, src, &const_tables, &mut tapados)
+                } else if let Some(raiz_tabla) = es_miembro
+                    .then(|| receptor_tabla_conocida(n, src, &const_tables, &mut tapados))
+                    .flatten()
                 {
                     ref_sites.push(RefSite {
                         is_call: propiedad_llamada(n),
@@ -4217,7 +4224,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 }
             }
             // `this.#x`: solo se nombra dentro de su clase.
-            "private_property_identifier" if !es_declaracion_de_propiedad(n) => add(
+            "private_property_identifier" if !es_declaracion_de_propiedad(n.parent()) => add(
                 n,
                 ATTRIBUTE_WEIGHT,
                 false,

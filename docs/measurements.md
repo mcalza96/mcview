@@ -82,6 +82,54 @@ them. Figures (2026-12-15, main after T-RUST-19AH):
 - Honest reading: `DEAD_CANDIDATE` precision is still low. That is why it is a hypothesis to
   read, never a deletion order, as the caveats section already says.
 
+### How many affected files are right
+
+`--orient <file>::<symbol> --impact`, 0.7.2 against the next version. In each project, up to 60
+functions and methods with 3 or more affected files, drawn with a fixed seed, compared with what the
+language's own tool says (`go/types`, `tsc`, pyright, rust-analyzer). Tests are left out. Each cell is
+**precision / coverage**: of the files listed, how many are right; of the right ones, how many are
+listed. Only the confirmed list counts.
+
+| Language | Project | 0.7.2 | next |
+|---|---|---|---|
+| Go | apache/answer | .466 / .421 | .597 / .729 |
+| Go | TwiN/gatus | .809 / .820 | .910 / .935 |
+| Go | fish2018/pansou | 1.000 / .782 | 1.000 / .992 |
+| Go | Jguer/yay | .948 / .802 | .974 / .998 |
+| Go | gogf/gf | .582 / .513 | .949 / .964 |
+| Go | jpillora/chisel | .930 / .887 | .990 / .995 |
+| TypeScript | jackyzha0/quartz | 1.000 / .673 | 1.000 / .734 |
+| TypeScript | C4illin/ConvertX | 1.000 / .876 | 1.000 / .876 |
+| TypeScript | GLips/Figma-Context-MCP | .921 / .932 | .926 / 1.000 |
+| TypeScript | Vendicated/Vencord (*) | .998 / .688 | .998 / .847 |
+| TypeScript | graphql/graphiql | .837 / .845 | .869 / .884 |
+| TypeScript | darkroomengineering/lenis | 1.000 / .191 | 1.000 / .896 |
+| Python | cactus-compute/cactus (*) | .904 / .696 | .947 / .981 |
+| Python | Gallopsled/pwntools (*) | .813 / .373 | .833 / .601 |
+| Python | vibrantlabsai/ragas (*) | .800 / .222 | .880 / .553 |
+| Python | aio-libs/aiohttp | .969 / .166 | .991 / .580 |
+| Python | FareedKhan-dev/train-llm-from-scratch | .988 / .797 | .987 / .774 |
+| Python | laramies/theHarvester | .895 / .150 | .979 / .313 |
+| Rust | universal-android-debloater-next-generation | .936 / .569 | .977 / .749 |
+| Rust | run-llama/liteparse | .927 / .491 | .942 / .557 |
+| Rust | cloudflare/quiche | .429 / .233 | .643 / .360 |
+| Rust | huggingface/tokenizers | .576 / .540 | .863 / .724 |
+| Rust | Automattic/harper | .036 / .401 | .877 / .173 |
+| Rust | serde-rs/serde | .795 / .916 | .958 / .521 |
+
+- **The projects were drawn at random before measuring**, in three rounds of eight. The first round
+  exposed a fault in pwntools and the second one in Vencord and in ragas; they were fixed, so the
+  four projects marked (*) helped to write the code and are not proof. The third round found one
+  more, and nothing was changed after it.
+- **That fault is still there.** In train-llm-from-scratch, 4 functions lose 9 correct files each. The
+  variable is declared with a type of a library, and the code checks with `isinstance`, inside a
+  conditional expression, that it is one of the project's own.
+- **Rust now has two lists.** Files reached only through a type go apart, as possible. That is why
+  the confirmed coverage of harper and serde goes down. Both lists together never lose a correct
+  file there (harper .679, serde .989), but they are much less precise (.056 and .542).
+- Coverage is far from complete in several projects. Dynamic calls, macros and what a library calls
+  back are not seen. A missing file is not proof that nothing depends on the function.
+
 ### Tokens to find what a change affects
 
 Measured on 2026-12-24 and 2026-12-25 with an opencode agent running Hy4 flash, on one private

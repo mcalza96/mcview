@@ -15,6 +15,7 @@
 mod common;
 use common::*;
 use mcview_extract::{entry_for_language, entry_for_path, extract_for_language, extract_for_path, extract_typescript, FileFacts, LocaleScope, RefSite, SymbolFact};
+use mcview_facts::{DeclField, DeferredReceiver, FnReturn, MethodOwner, ReceiverStep};
 use std::collections::BTreeMap;
 
 
@@ -29,6 +30,55 @@ fn golden_facts() -> BTreeMap<String, FileFacts> {
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("missing golden {}: {e}", path.display()));
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("golden does not parse: {e}"))
+}
+
+/// `Greeter.greet` (util.ts:10-12) and the two receivers of main.ts:5-6.
+fn apartar_metodos_y_tipos(rel: &str, got: &mut FileFacts) {
+    let t = |s: &str| s.to_owned();
+    let campos = std::mem::take(&mut got.decl_fields);
+    let retornos = std::mem::take(&mut got.fn_returns);
+    let duenos = std::mem::take(&mut got.method_owners);
+    let receptores = std::mem::take(&mut got.deferred_receivers);
+    if rel == "src/main.ts" {
+        assert!(campos.is_empty() && retornos.is_empty() && duenos.is_empty());
+        let greeter = ReceiverStep::Root { name: t("Greeter"), path: t("./util::Greeter") };
+        let greet = ReceiverStep::MethodReturn { method: t("greet"), unwrapped: true };
+        let text = ReceiverStep::Field { field: t("text"), index: None };
+        let sitio = |line, method: &str, steps| DeferredReceiver {
+            line,
+            method: t(method),
+            receiver: String::new(),
+            steps,
+        };
+        let esperados = vec![
+            sitio(5, "greet", vec![greeter.clone()]),
+            sitio(6, "length", vec![greeter, greet, text]),
+        ];
+        assert_eq!(receptores, esperados, "{rel}: receivers");
+        return;
+    }
+    let metodo = SymbolFact { name: t("greet"), kind: t("function"), line: 10, end: 12, module: t("") };
+    let local = LocaleScope { line: 10, name: t("greet"), names: vec![t("name")] };
+    let antes = (got.symbols.len(), got.locales.len());
+    got.symbols.retain(|s| *s != metodo);
+    got.locales.retain(|l| *l != local);
+    assert_eq!((got.symbols.len(), got.locales.len()), (antes.0 - 1, antes.1 - 1), "{rel}: greet");
+    let cuerpo = "return_statement(object(pair(property_identifier,identifier)))";
+    let forma = got.skeletons.pop().expect("the method has a body");
+    assert_eq!((forma.line, forma.name.as_str(), forma.skeleton.as_deref()), (10, "greet", Some(cuerpo)));
+    assert_eq!(duenos, [MethodOwner { line: 10, name: t("greet"), owner: t("Greeter") }]);
+    let retorno = FnReturn {
+        line: 10,
+        name: t("greet"),
+        owner: t("Greeter"),
+        type_name: t("Label"),
+        type_path: t("Label"),
+        ..FnReturn::default()
+    };
+    assert_eq!(retornos, [retorno], "{rel}: returns");
+    let interfaz = DeclField { owner: t("Label"), variant: t("<abierto>"), ..DeclField::default() };
+    assert_eq!(campos, [interfaz], "{rel}: declared types");
+    assert!(receptores.is_empty(), "{rel}: receivers");
 }
 
 #[test]
@@ -57,6 +107,11 @@ fn ts_fixture_facts_match_golden_field_by_field() {
                 r.origin.clear();
             }
         }
+
+        // The frozen oracle knows neither class methods nor types: what this
+        // extractor adds is checked here by hand and then set apart, so the
+        // rest is still compared whole against the golden.
+        apartar_metodos_y_tipos(rel, &mut got);
 
         assert_eq!(got.symbols, expected.symbols, "{rel}: symbols");
         assert_eq!(got.locales, expected.locales, "{rel}: locales");
@@ -96,7 +151,7 @@ fn typescript_enters_the_registry_as_data_and_dispatches() {
     let direct = extract_typescript(&src).expect("direct");
     assert_eq!(by_path, by_language);
     assert_eq!(by_path, direct);
-    assert_eq!(by_path.symbols.len(), 3);
+    assert_eq!(by_path.symbols.len(), 4, "the interface, the function, the class and its method");
 }
 
 #[test]

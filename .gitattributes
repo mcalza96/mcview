@@ -6,3 +6,6 @@ crates/facts/tests/ts_fixture/** linguist-vendored
 # Windows, donde core.autocrlf los extraería con CRLF.
 .opencode/plugin/mcview.js text eol=lf
 crates/cli/src/hook_opencode.js text eol=lf
+# Se incluye en la prueba y sus renglones `===` son rutas: con CRLF, la ruta no
+# es válida en Windows.
+crates/cli/tests/receiver_matrix.txt text eol=lf

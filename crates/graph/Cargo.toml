@@ -10,6 +10,7 @@ mcview-facts = { path = "../facts" }
 # `mcview-extract` (`language_family_for_path`); el grafo no lleva otra
 # lista de extensiones para decidir el lenguaje de un archivo.
 mcview-extract = { path = "../extract" }
+rayon = "1"
 serde = { version = "1.0", features = ["derive"] }
 # `float_roundtrip`: sin él, el parser de serde_json puede quedar 1 ulp fuera
 # en decimales como los del golden `graph.json` (medido: 3 pesos).

@@ -486,7 +486,7 @@ fn constructed_type(node: Node, src: &str) -> Option<String> {
 /// Segments of a path node, outermost first: `super::real::cita` →
 /// `["super", "real", "cita"]`. `None` only for non-paths (generics live
 /// on the parent `generic_function`, never here).
-fn path_segments(node: Node, src: &str) -> Option<Vec<String>> {
+pub(crate) fn path_segments(node: Node, src: &str) -> Option<Vec<String>> {
     match node.kind() {
         "identifier" | "type_identifier" | "self" | "super" | "crate" => {
             Some(vec![text(node, src).to_owned()])
@@ -812,7 +812,7 @@ fn qualifier_of(segs: &[String]) -> Option<(String, Vec<String>)> {
 /// Prelude type names that never name a same-file symbol unless the file
 /// defines them itself: a bare `Option`/`Result` type use must not
 /// weak-match a user type of the same name in a sibling file.
-const PRELUDE_TYPES: &[&str] = &["String", "Vec", "Box", "Option", "Result"];
+pub(crate) const PRELUDE_TYPES: &[&str] = &["String", "Vec", "Box", "Option", "Result"];
 
 /// Whether a type-position identifier is a use of a named type
 /// (T-RUST-04Q3 (a)): field types, parameter/return/let annotations,
@@ -3174,7 +3174,12 @@ fn macro_bare_idents(token_text: &str) -> Vec<(usize, String)> {
         let word = &clean[i..j];
         let prev_imm = if i == 0 { b'\0' } else { bytes[i - 1] };
         let next_imm = if j >= bytes.len() { b'\0' } else { bytes[j] };
-        if !is_macro_noise(word)
+        // `x.name` without a call is a field, never the function of that name.
+        let campo = prev_imm == b'.'
+            && (i < 2 || bytes[i - 2] != b'.')
+            && next_sig(bytes, j) != Some(b'(');
+        if !campo
+            && !is_macro_noise(word)
             && !prev_is_path_sep(bytes, i)
             && next_sig(bytes, j) != Some(b':')
             && next_imm != b'!'
@@ -3361,7 +3366,7 @@ fn use_bindings(arg: Node, prefix: &[String], src: &str, out: &mut Vec<(String, 
 /// is kept as written (external crate). `None` = not resolvable
 /// per-file (bare unknown names, `Self::`, `super::` past the root):
 /// the consumer falls back to the bare name.
-fn resolve_path(
+pub(crate) fn resolve_path(
     caller: &[String],
     own_crate: Option<&str>,
     use_map: &BTreeMap<String, Vec<String>>,
@@ -5712,6 +5717,11 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                     }
                 }
             }
+            // `'name`, as a lifetime or as a loop label, is not a use of the
+            // function `name`.
+            "identifier"
+                if parent_in(n, &parents)
+                    .is_some_and(|p| matches!(p.kind(), "lifetime" | "label")) => {}
             "identifier" => {
                 // T-RUST-04Q2 T0: a name in expression position (`for x
                 // in CONST`, `.unwrap_or(CONST)`) is a use of the
@@ -5904,6 +5914,18 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         });
     }
 
+    let types = crate::rust_receptores::tipos_rust(
+        root,
+        src,
+        crate::rust_receptores::Vista {
+            base: &file_base,
+            own_crate: own_crate.as_deref(),
+            use_map: &use_map,
+            mod_decls: &mod_decls,
+            same_file: &same_file,
+            con_glob: nodes.iter().any(|n| n.kind() == "use_wildcard"),
+        },
+    );
     Some(FileFacts {
         symbols,
         locales,
@@ -5948,6 +5970,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         const_tables: Vec::new(),
         const_uses: Vec::new(),
         py_imports: Vec::new(),
+        types,
     })
 }
 

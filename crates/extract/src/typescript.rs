@@ -27,9 +27,10 @@
 //! finds no Python def and yields `[]` for every TS file.
 
 use crate::children_of;
+use crate::ts_receptores;
 use mcview_facts::{
     AwaitStep, ConstMember, ConstTable, ConstUse, DecoratorEntry, FileFacts, FunctionWaits,
-    ImportBinding, LocaleScope, Reexport, RefSite, SkeletonEntry, SuspenseBoundary, SymbolFact,
+    ImportBinding, LocaleScope, MethodOwner, Reexport, RefSite, SkeletonEntry, SuspenseBoundary, SymbolFact,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
@@ -3153,8 +3154,8 @@ fn receptor_tabla_conocida(
 /// (con o sin valor), propiedad o método de una clase, propiedad o
 /// método de una interfaz o de un tipo, o la clave de una
 /// desestructuración— y no un acceso a una propiedad existente.
-fn es_declaracion_de_propiedad(n: Node) -> bool {
-    n.parent().is_some_and(|p| {
+fn es_declaracion_de_propiedad(padre: Option<Node>) -> bool {
+    padre.is_some_and(|p| {
         matches!(
             p.kind(),
             "enum_assignment"
@@ -3562,10 +3563,13 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     // Inventory, walk order first (`ts.py:_build` step 1).
     let mut symbols_walk: Vec<SymbolFact> = Vec::new();
     let mut por_nodo: BTreeMap<(u32, String), Node> = BTreeMap::new();
+    let mut method_owners: Vec<MethodOwner> = Vec::new();
     for &n in &nodes {
         let kind = if let Some(k) = declares_kind(n.kind()) {
             k
         } else if n.kind() == "variable_declarator" && is_functional(n, src) {
+            "function"
+        } else if ts_receptores::es_metodo(n, src) {
             "function"
         } else {
             continue;
@@ -3577,14 +3581,26 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         if bajo_augmentacion(n, &augmentacion) {
             continue;
         }
-        let Some(name) = declared_name(n, src).filter(|s| !s.is_empty()) else {
+        let miembro = ts_receptores::nombre_miembro(n, src).map(str::to_owned);
+        let Some(name) = miembro.clone().or_else(|| declared_name(n, src)).filter(|s| !s.is_empty())
+        else {
             continue;
         };
         if firmas_suprimidas.contains(&n.id()) {
             continue;
         }
-        let line = (n.start_position().row + 1) as u32;
+        let line = match miembro {
+            Some(_) => ts_receptores::linea_de_miembro(n),
+            None => (n.start_position().row + 1) as u32,
+        };
         let end = (n.end_position().row + 1) as u32;
+        if miembro.is_some() {
+            method_owners.push(MethodOwner {
+                line,
+                name: name.clone(),
+                owner: ts_receptores::clase_de(n, src).unwrap_or_default().to_owned(),
+            });
+        }
         por_nodo.insert((line, name.clone()), n);
         symbols_walk.push(SymbolFact {
             name,
@@ -3993,7 +4009,10 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 // marca de clave y el grafo lo omite entero. La forma
                 // abreviada (`{ ok }`) sí lo es y viaja como
                 // `shorthand_property_identifier`, no por aquí.
-                if n.parent().is_some_and(|p| p.kind() == "pair") {
+                // Asked once: `parent()` walks down from the root every time.
+                let padre = n.parent();
+                let de = |tipo: &str| padre.is_some_and(|p| p.kind() == tipo);
+                if de("pair") {
                     ref_sites.push(RefSite {
                         is_call: false,
                         line: (n.start_position().row + 1) as u32,
@@ -4013,8 +4032,11 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 // desestructuración) no es uso de ningún homónimo:
                 // viaja con la marca de declaración y el grafo omite
                 // el sitio entero.
-                if let Some(spec) =
-                    spec_clave_require(n, src).filter(|s| spec_marcable(s))
+                let en_patron = de("pair_pattern");
+                if let Some(spec) = en_patron
+                    .then(|| spec_clave_require(n, src))
+                    .flatten()
+                    .filter(|s| spec_marcable(s))
                 {
                     add_marcado(
                         n,
@@ -4031,7 +4053,9 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 // miembro del módulo, no una declaración: sitio con la
                 // ruta pelada, como el desestructurado abreviado de
                 // 18M, antes del corte de declaración de abajo.
-                if let Some(spec) = spec_clave_import_dinamico(n, src) {
+                if let Some(spec) =
+                    en_patron.then(|| spec_clave_import_dinamico(n, src)).flatten()
+                {
                     ref_sites.push(RefSite {
                         is_call: false,
                         line: (n.start_position().row + 1) as u32,
@@ -4043,7 +4067,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     });
                     continue;
                 }
-                if es_declaracion_de_propiedad(n) {
+                if es_declaracion_de_propiedad(padre) {
                     ref_sites.push(RefSite {
                         is_call: false,
                         line: (n.start_position().row + 1) as u32,
@@ -4063,25 +4087,23 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 // todo especificador (también el relativo), y el miembro
                 // de una tabla constante local lleva la de receptor
                 // conocido: en ambos casos el origen se conoce.
-                let spec_marcado = spec_receptor_de_propiedad(n, src, &receptores, &mut tapados)
-                    .or_else(|| spec_clave_require(n, src).filter(|s| spec_marcable(s)));
-                // T-RUST-19FK retorno (casos 3, 4 y 5): la clave de un
-                // desestructurado de `[await] import(…)`, el miembro de
+                let es_miembro = de("member_expression");
+                let spec_marcado = es_miembro
+                    .then(|| spec_receptor_de_propiedad(n, src, &receptores, &mut tapados))
+                    .flatten();
+                // T-RUST-19FK retorno (casos 4 y 5): el miembro de
                 // un `await import` pelado y el tipo de un
                 // `import("…").T` nombran miembros del módulo del
                 // especificador: sitio con la ruta pelada, como el
                 // desestructurado abreviado de 18M, para que el grafo
                 // resuelva por módulo y nunca por nombre único.
-                let spec_pelado = spec_clave_import_dinamico(n, src)
-                    .or_else(|| spec_tipo_import(n, src))
-                    .or_else(|| {
-                        let padre = n.parent()?;
-                        if padre.kind() != "member_expression" {
-                            return None;
-                        }
-                        let obj = padre.child_by_field_name("object")?;
-                        spec_import_pelado_de(obj, src)
-                    });
+                let spec_pelado = if es_miembro {
+                    padre
+                        .and_then(|p| p.child_by_field_name("object"))
+                        .and_then(|obj| spec_import_pelado_de(obj, src))
+                } else {
+                    spec_tipo_import(n, src)
+                };
                 if let Some(spec) = spec_pelado {
                     ref_sites.push(RefSite {
                         is_call: propiedad_llamada(n),
@@ -4109,8 +4131,9 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     ) {
                         sitio.origin = format!("{}{x}", mcview_facts::MEMBER_OF_ORIGIN_PREFIX);
                     }
-                } else if let Some(raiz_tabla) =
-                    receptor_tabla_conocida(n, src, &const_tables, &mut tapados)
+                } else if let Some(raiz_tabla) = es_miembro
+                    .then(|| receptor_tabla_conocida(n, src, &const_tables, &mut tapados))
+                    .flatten()
                 {
                     ref_sites.push(RefSite {
                         is_call: propiedad_llamada(n),
@@ -4200,6 +4223,14 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     }
                 }
             }
+            // `this.#x`: solo se nombra dentro de su clase.
+            "private_property_identifier" if !es_declaracion_de_propiedad(n.parent()) => add(
+                n,
+                ATTRIBUTE_WEIGHT,
+                false,
+                propiedad_llamada(n),
+                &mut ref_sites,
+            ),
             "shorthand_property_identifier" => {
                 add_estatico(n, 1.0, true, false, &mut ref_sites)
             }
@@ -4379,6 +4410,14 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         &valores_tabla,
         &augmentacion,
     );
+    // Qué tipo tiene cada receptor (`x` en `x.m()`).
+    let mut nombres: ts_receptores::Importados = BTreeMap::new();
+    for (local, (importado, spec)) in valor_importado.iter().chain(&tipos) {
+        nombres.entry(local).or_insert((importado, spec));
+    }
+    let mut espacios = espacios_ns.clone();
+    espacios.extend(espacios_tipo_ns.clone());
+    let tipado = ts_receptores::tipos_ts(root, src, &nombres, &espacios);
     Some(FileFacts {
         symbols,
         locales,
@@ -4397,7 +4436,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         ambient: ambiente,
         reexports: reexps,
         impl_methods: Vec::new(),
-        method_owners: Vec::new(),
+        method_owners,
         cfg_conds: Vec::new(),
         // T-RUST-19AE retorno M-722: solo la fila Rust registra usos de
         // macro de otro archivo.
@@ -4405,14 +4444,15 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         waits: esperas,
         suspense: bordes,
         directive: directriz,
-        decl_fields: Vec::new(),
+        decl_fields: tipado.decl_fields,
         pattern_receivers: Vec::new(),
-        deferred_receivers: Vec::new(),
-        fn_returns: Vec::new(),
+        deferred_receivers: tipado.deferred_receivers,
+        fn_returns: tipado.fn_returns,
         type_aliases: Vec::new(),
         const_tables,
         const_uses,
         py_imports: Vec::new(),
+        types: Default::default(),
     })
 }
 
@@ -4443,6 +4483,8 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
     let mut bordes: Vec<SuspenseBoundary> = Vec::new();
     let mut const_tables: Vec<ConstTable> = Vec::new();
     let mut const_uses: Vec<ConstUse> = Vec::new();
+    // Dueños de métodos y tipos de receptor de las islas.
+    let mut tipado: (Vec<MethodOwner>, Vec<_>, Vec<_>, Vec<_>) = Default::default();
     for (code, base) in astro_chunks(src) {
         if code.trim().is_empty() {
             continue;
@@ -4451,6 +4493,19 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
             continue;
         };
         modulo = modulo || facts.is_module;
+        tipado.0.extend(facts.method_owners.drain(..).map(|mut m| {
+            m.line += base;
+            m
+        }));
+        tipado.1.append(&mut facts.decl_fields);
+        tipado.2.extend(facts.deferred_receivers.drain(..).map(|mut d| {
+            d.line += base;
+            d
+        }));
+        tipado.3.extend(facts.fn_returns.drain(..).map(|mut r| {
+            r.line += base;
+            r
+        }));
         for (local, importado) in std::mem::take(&mut facts.alias) {
             alias.entry(local).or_insert(importado);
         }
@@ -4537,7 +4592,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         ambient: ambiente.into_iter().collect(),
         reexports: reexps,
         impl_methods: Vec::new(),
-        method_owners: Vec::new(),
+        method_owners: tipado.0,
         cfg_conds: Vec::new(),
         // T-RUST-19AE retorno M-722: solo la fila Rust registra usos de
         // macro de otro archivo.
@@ -4545,14 +4600,15 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         waits: esperas,
         suspense: bordes,
         directive: String::new(),
-        decl_fields: Vec::new(),
+        decl_fields: tipado.1,
         pattern_receivers: Vec::new(),
-        deferred_receivers: Vec::new(),
-        fn_returns: Vec::new(),
+        deferred_receivers: tipado.2,
+        fn_returns: tipado.3,
         type_aliases: Vec::new(),
         const_tables,
         const_uses,
         py_imports: Vec::new(),
+        types: Default::default(),
     })
 }
 

@@ -701,6 +701,35 @@ pub struct FileFacts {
     /// skipped when empty so goldens without them read as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub py_imports: Vec<PyImport>,
+    /// What this file says about types, in the vocabulary every language
+    /// shares, for the rows whose older facts use another one (Rust).
+    /// Skipped when empty.
+    #[serde(default, skip_serializing_if = "TypeFacts::is_empty")]
+    pub types: TypeFacts,
+}
+
+/// Declared types of one file and the receiver of each `x.m()` in it. A
+/// name here carries its module (`shop::Crate`), so an `impl` written in
+/// another file still finds its type.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TypeFacts {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decl_fields: Vec<DeclField>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fn_returns: Vec<FnReturn>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub method_owners: Vec<MethodOwner>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "crate::compact_receivers")]
+    pub deferred_receivers: Vec<DeferredReceiver>,
+}
+
+impl TypeFacts {
+    pub fn is_empty(&self) -> bool {
+        self.decl_fields.is_empty()
+            && self.fn_returns.is_empty()
+            && self.method_owners.is_empty()
+            && self.deferred_receivers.is_empty()
+    }
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@ mod common;
 use common::*;
 
 use mcview_extract::{extract_for_path, extract_rust, FileFacts, LocaleScope};
-use mcview_facts::{BlockEntry, DecoratorEntry, FnReturn, MethodOwner, RefSite, SkeletonEntry, SymbolFact};
+use mcview_facts::{BlockEntry, DecoratorEntry, FnReturn, MethodOwner, RefSite, SkeletonEntry, SymbolFact, TypeFacts};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -207,6 +207,25 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         const_tables: Vec::new(),
         const_uses: Vec::new(),
         py_imports: Vec::new(),
+        types: TypeFacts {
+            // `nuevo` is written `-> Self`: its receiver's own type.
+            fn_returns: vec![FnReturn {
+                line: 16,
+                name: "nuevo".to_owned(),
+                owner: "Contador".to_owned(),
+                type_name: "<propio>".to_owned(),
+                type_path: "<propio>".to_owned(),
+                ..FnReturn::default()
+            }],
+            method_owners: [(16, "nuevo"), (19, "incrementar")]
+                .map(|(line, name)| MethodOwner {
+                    line,
+                    name: name.to_owned(),
+                    owner: "Contador".to_owned(),
+                })
+                .to_vec(),
+            ..TypeFacts::default()
+        },
     };
     let expected_util = FileFacts {
         // T-RUST-04Q: `src/util.rs` defines the `util` module.
@@ -255,6 +274,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         const_tables: Vec::new(),
         const_uses: Vec::new(),
         py_imports: Vec::new(),
+        types: TypeFacts::default(),
     };
 
     let mut total_symbols = 0usize;

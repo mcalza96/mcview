@@ -81,7 +81,9 @@ fn metodos_sobrecargados_no_crean_simbolos() {
          }\n",
     );
     let nombres: Vec<&str> = f.symbols.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(nombres, vec!["Caja"], "solo la clase, sin métodos repetidos: {:?}", f.symbols);
+    assert_eq!(nombres, vec!["abre", "Caja"], "la clase y su método, una vez: {:?}", f.symbols);
+    let abre = f.symbols.iter().find(|s| s.name == "abre").map(|s| (s.line, s.end));
+    assert_eq!(abre, Some((4, 4)), "el que tiene cuerpo, no sus firmas");
 }
 
 // Trampa (punto 1): mismo nombre en ámbitos o ramas distintas no es

@@ -3132,6 +3132,15 @@ fn ruta_de_tipo_concreto(
     g.dueno.values().any(|d| nombres.contains(d))
 }
 
+/// Función de nivel superior sin dueño de `impl` ni `trait`: `f()` la llama,
+/// `x.f()` no.
+fn es_funcion_libre(g: &Graph, idx: &ResolveIndex, id: SymId) -> bool {
+    idx.top_level(id)
+        && idx.dueno(id).is_none()
+        && idx.impl_traits(id).is_none()
+        && g.symbols.get(idx.sym_key(id)).is_some_and(|s| s.kind == "function")
+}
+
 /// T-RUST-19EP: ¿el segmento dueño de una ruta `X::m` nombra un tipo del
 /// proyecto (símbolo `type` del grafo, tras el alias del archivo)?
 /// `Self` lo es por definición (el `impl` envolvente es del proyecto).
@@ -4216,6 +4225,18 @@ fn refer_rust_inner(
                 None => return,
             }
         };
+    // Una llamada por receptor (`x.m()`, la única con `lexico=false`) nunca
+    // invoca a una función libre: que `m` sea el único homónimo del proyecto
+    // no la prueba, el método es de un tipo que no se ve (`conn.execute()`
+    // sobre un tipo de otro crate). Queda la evidencia débil, porque un
+    // método generado por macro tampoco trae dueño. La función de un `trait`
+    // tampoco lo trae, pero está dentro de él y conserva su arista firme.
+    let libre_por_receptor =
+        !lexico && !es_macro && matches!(chosen[..], [c] if es_funcion_libre(g, idx, c));
+    if libre_por_receptor {
+        resolution = "by-name-only".to_owned();
+    }
+    let weak_only = weak_only || libre_por_receptor;
     let unambiguous = idx.one_destination(&chosen) && !weak_only;
     let cuota = fuerza / chosen.len() as f64;
     let cuota_extra = fuerza / (chosen.len() + extra.len().max(1)) as f64;

@@ -4,6 +4,7 @@
 
 // mod comun primero: los modulos lo traen con `use crate::common::*;`.
 mod common;
+mod build_script_mass_073;
 
 mod atlas_dia03;
 mod atlas_parity;

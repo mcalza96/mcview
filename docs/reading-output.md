@@ -10,48 +10,47 @@ Everything below is mcview measuring **itself**, over this very workspace.
   HEAT MAP — mcview-rust
   expected usage mass, derived from structure (without executing anything)
 
-  5 files concentrate 50% of usage · 15 hold 80%   (of 134)
+  7 files concentrate 50% of usage · 14 hold 80%   (of 153)
 
-  30.21% ██████████████████████████████████████████ crates/cli/src/main.rs
-   5.97% ████████                                   crates/cli/src/cmd_hook.rs
-   5.56% ███████                                    crates/facts/src/config.rs
-   4.88% ██████                                     crates/extract/src/cache.rs
-   4.67% ██████                                     crates/index/src/lib.rs
-   4.61% ██████                                     crates/cli/src/mcp.rs
-   4.14% █████                                      crates/extract/build.rs
-   3.32% ████                                       crates/index/build.rs
-   3.00% ████                                       crates/cli/src/cmd_status.rs
-   2.88% ████                                       crates/cli/src/cmd_sequence.rs
-   2.83% ███                                        crates/cli/src/cmd_diff.rs
-   2.78% ███                                        crates/cli/src/init/mod.rs
-   2.75% ███                                        crates/cli/src/cmd_orient.rs
-   2.06% ██                                         crates/views/src/homonyms.rs
-   1.76% ██                                         crates/cli/src/cmd_common.rs
-   1.38% █                                          crates/cli/src/modo.rs
-   1.31% █                                          crates/views/src/flow.rs
-   1.22% █                                          crates/views/src/diff.rs
-   1.18% █                                          crates/views/src/seams.rs
-   1.01% █                                          crates/views/src/sequence.rs
-   0.98% █                                          crates/graph/src/intern.rs
-   0.95% █                                          crates/views/src/config.rs
-   0.81% █                                          crates/cli/src/init/common.rs
-   0.78% █                                          crates/views/src/graph.rs
-   0.65% █                                          crates/index/src/timings.rs
-   0.56% █                                          crates/views/src/signals.rs
-   0.54% █                                          crates/facts/src/exclude.rs
-   0.51% █                                          crates/views/src/page.rs
-   0.45% █                                          crates/cli/src/init/render.rs
-   0.43% █                                          crates/graph/src/contracts.rs
+  12.38% ██████████████████████████████████████████ crates/facts/src/display.rs
+  12.32% █████████████████████████████████████████  crates/cli/src/cmd_hook.rs
+   8.16% ███████████████████████████                crates/cli/src/mcp.rs
+   5.96% ████████████████████                       crates/cli/src/main.rs
+   5.49% ██████████████████                         crates/cli/src/init/mod.rs
+   5.47% ██████████████████                         crates/cli/src/cmd_status.rs
+   5.39% ██████████████████                         crates/cli/src/cmd_orient.rs
+   5.06% █████████████████                          crates/cli/src/cmd_sequence.rs
+   5.04% █████████████████                          crates/cli/src/cmd_diff.rs
+   4.44% ███████████████                            crates/facts/src/config.rs
+   4.40% ██████████████                             crates/cli/src/cmd_common.rs
+   3.24% ██████████                                 crates/index/src/lib.rs
+   1.78% ██████                                     crates/views/src/sequence.rs
+   1.60% █████                                      crates/views/src/flow.rs
+   1.47% ████                                       crates/views/src/diff.rs
+   1.40% ████                                       crates/views/src/seams.rs
+   1.30% ████                                       crates/graph/src/intern.rs
+   1.14% ███                                        crates/cli/src/init/common.rs
+   0.92% ███                                        crates/cli/src/init/render.rs
+   0.87% ██                                         crates/views/src/page.rs
+   0.87% ██                                         crates/views/src/graph.rs
+   0.81% ██                                         crates/extract/src/cache.rs
+   0.77% ██                                         crates/views/src/config.rs
+   0.76% ██                                         crates/index/src/timings.rs
+   0.61% ██                                         crates/views/src/signals.rs
+   0.53% █                                          crates/views/src/orient.rs
+   0.52% █                                          crates/cli/src/procedencia.rs
+   0.50% █                                          crates/cli/src/modo.rs
+   0.48% █                                          crates/views/src/decisions.rs
+   0.43% █                                          crates/views/src/homonyms.rs
 
-  40 product files with mass < 0.01% — cold periphery.
+  70 product files with mass < 0.01% — cold periphery.
   They are not DEAD_CANDIDATE: they are referenced, but the system
   barely goes through them. It is where entropy piles up unsignalled.
 ```
 
 Read it against the caveat, not around it: this is structural centrality, and it is *measured*
-not to predict execution (AUC 0.506). `crates/cli/src/main.rs` holding 30% of the mass says
-every command and MCP call goes through one dispatch in the CLI crate, not that it is the most
-important file.
+not to predict execution (AUC 0.506). `crates/facts/src/display.rs` holding 12% of the mass says
+that almost every command prints through it, not that it is the most important file.
 
 `--orient <target> --flow --mermaid map` gives the neighbourhood — who reaches a target, what
 it reaches, and what every path crosses first:

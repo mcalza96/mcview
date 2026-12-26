@@ -736,6 +736,11 @@ struct RsCtx {
     /// `crate::raiz`) → (ruta real arraigada, es `pub use`): ata una ruta
     /// escrita vía alias/reexport con el módulo definidor.
     aliases: BTreeMap<String, (String, bool)>,
+    /// T-RUST-19FX: la misma ruta ligada con todos sus destinos, para
+    /// que el receptor no afirme un solo tipo cuando dos `pub use` del
+    /// mismo nombre (p. ej. bajo `cfg` opuestos) llegan a tipos
+    /// distintos; si llegan al mismo, el conjunto colapsa a uno.
+    aliases_todos: BTreeMap<String, Vec<(String, bool)>>,
     /// T-RUST-19EU: archivo -> módulo real que la cadena de `mod` desde la
     /// raíz del crate le asigna (con `#[path]` puede diferir del módulo de
     /// archivo); solo archivos alcanzados desde una raíz.
@@ -902,6 +907,15 @@ impl RsCtx {
                 .extend(cargo_dep_names(&txt));
             crate_dirs.push((dir_name.to_string(), d));
         }
+        // T-RUST-19FX: el paquete de la raíz también reexporta; su
+        // escaneo va con el nombre vacío (módulo sin segmento de
+        // crate) y su nombre de biblioteca equivale a su raíz.
+        if let Some(lib) = ctx.raiz.as_ref().and_then(|r| r.biblioteca.clone()) {
+            ctx.nombre_a_dir.insert(lib, String::new());
+        }
+        if ctx.raiz.is_some() {
+            crate_dirs.push((String::new(), root.to_path_buf()));
+        }
         ctx.cargar_reexports(&crate_dirs);
         ctx.a_la_vista = ctx
             .deps
@@ -931,10 +945,12 @@ impl RsCtx {
     /// `use` de nivel superior que reexportan nombres de otro crate y los
     /// alias que ligan (la lectura vive en `reexports`).
     fn cargar_reexports(&mut self, dirs: &[(String, std::path::PathBuf)]) {
-        let (pub_reach, any_reach, aliases) = reexports::cargar(dirs, &self.nombre_a_dir);
+        let (pub_reach, any_reach, aliases, aliases_todos) =
+            reexports::cargar(dirs, &self.nombre_a_dir);
         self.pub_reach = pub_reach;
         self.any_reach = any_reach;
         self.aliases = aliases;
+        self.aliases_todos = aliases_todos;
     }
 
     /// T-RUST-19EU: recorre el árbol de módulos de los archivos analizados
@@ -996,8 +1012,22 @@ impl RsCtx {
                 })
                 .or_insert(vis);
         }
+        // T-RUST-19FX: los `mod x;` declarados, con su visibilidad; un
+        // comodín también trae los módulos del destino.
+        let mut mods: BTreeMap<String, reexports::VisMod> = BTreeMap::new();
+        for (rel, src) in &fuentes {
+            if !src.contains("mod") {
+                continue;
+            }
+            let filemod = reexports::modulo_de_rel(rel);
+            for (padre, nombre, vis) in reexports::mods_declarados(src, &filemod) {
+                let full =
+                    if padre.is_empty() { nombre } else { format!("{padre}::{nombre}") };
+                mods.entry(full).or_insert(vis);
+            }
+        }
         let (resuelto, contextos) =
-            reexports::cargar_globs(&fuentes, &declarados, &self.nombre_a_dir);
+            reexports::cargar_globs(&fuentes, &declarados, &mods, &self.nombre_a_dir);
         self.glob_resuelto = resuelto;
         self.glob_contextos = contextos;
     }
@@ -1130,6 +1160,66 @@ impl RsCtx {
         reexports::alias_de(&self.aliases, path, caller)
     }
 
+    /// T-RUST-19FX: la ruta real única que `path` nombra tras seguir la
+    /// cadena de alias/reexportes (`pub use` incluidos) visibles desde
+    /// `rel`, o `None` si ningún alias visible aplica, si la cadena
+    /// cicla o si dos destinos distintos quedan en pie. La visibilidad
+    /// es la de [`Self::alias_de`] (`pub use` desde cualquier crate, el
+    /// resto solo desde el propio), con el paquete de la raíz como su
+    /// propio crate: sus alias pelados solo valen dentro de él y los
+    /// de un crate del workspace solo desde ese crate o vía `pub`.
+    /// El llamante (el receptor) pone el tope de consultas con su
+    /// memo por archivo; acá el tope de vueltas es contra ciclos.
+    fn alias_real_unico(&self, rel: &str, path: &str) -> Option<String> {
+        let caller = self.crate_norm(rel).map(|c| c.into_owned()).unwrap_or_default();
+        let es_raiz_rel = self.raiz.is_some() && PaqueteRaiz::contiene(rel);
+        let es_de_raiz = |first: &str| {
+            self.raiz.is_some()
+                && !self.nombre_a_dir.values().any(|v| !v.is_empty() && v == first)
+        };
+        let visible = |first: &str, es_pub: bool| {
+            if es_de_raiz(first) && !es_raiz_rel {
+                return false;
+            }
+            es_pub || first == caller.as_str() || (es_raiz_rel && es_de_raiz(first))
+        };
+        let mut actual: std::collections::BTreeSet<String> =
+            std::collections::BTreeSet::from([path.to_string()]);
+        let mut vistos: std::collections::BTreeSet<std::collections::BTreeSet<String>> =
+            std::collections::BTreeSet::new();
+        for _ in 0..16 {
+            let mut siguiente: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+            let mut cambio = false;
+            for p in &actual {
+                let expansiones = reexports::expansiones_alias(&self.aliases_todos, p, &visible);
+                if expansiones.len() == 1 && expansiones[0] == *p {
+                    siguiente.insert(p.clone());
+                } else {
+                    cambio = true;
+                    siguiente.extend(expansiones);
+                }
+            }
+            if siguiente.len() > 16 {
+                return None;
+            }
+            actual = siguiente;
+            if !cambio {
+                break;
+            }
+            if !vistos.insert(actual.clone()) {
+                return None;
+            }
+        }
+        (actual.len() == 1).then(|| actual.into_iter().next().expect("uno solo"))
+    }
+
+    /// T-RUST-19FX: si el archivo tiene contextos de comodín conocidos
+    /// (su módulo y los de sus módulos en línea), para no pagar la
+    /// búsqueda de comodín en archivos sin ningún `use …::*`.
+    fn glob_tiene_contextos(&self, rel: &str) -> bool {
+        self.glob_contextos.contains_key(rel)
+    }
+
     /// T-RUST-19CI: a path written with a workspace package's name
     /// (`mcview_views::diff::compare`) in the extractor's naming, which
     /// roots every symbol's module at the crate DIRECTORY (`views::diff`):
@@ -1147,7 +1237,34 @@ impl RsCtx {
                 Some(r) => format!("{dir}::{r}"),
                 None => dir.clone(),
             }),
-            None => Cow::Borrowed(path),
+            None => {
+                // T-RUST-19FX: el nombre de la biblioteca del paquete de
+                // la raíz (el de `[lib] name` si está escrito, si no el
+                // del paquete con `-` → `_`) equivale a su raíz, que no
+                // lleva segmento de crate: `raiz::nucleo::Tipo` se lee
+                // `nucleo::Tipo`, igual que un paquete de subcarpeta se
+                // lee por su directorio.
+                let es_raiz = self
+                    .raiz
+                    .as_ref()
+                    .and_then(|r| r.biblioteca.as_deref())
+                    .is_some_and(|lib| lib == first);
+                if es_raiz {
+                    match rest {
+                        // Solo el nombre: la raíz pelada.
+                        None => Cow::Borrowed(""),
+                        // `raiz::mod::Tipo`: la raíz equivale a pelada.
+                        // `raiz::Tipo` (dos segmentos) se deja tal cual:
+                        // la vía léxica reconoce ese prefijo para
+                        // quedarse con la biblioteca y no con el
+                        // binario o la prueba que escribe (19EG).
+                        Some(r) if r.contains("::") => Cow::Owned(r.to_string()),
+                        Some(_) => Cow::Borrowed(path),
+                    }
+                } else {
+                    Cow::Borrowed(path)
+                }
+            }
         }
     }
 

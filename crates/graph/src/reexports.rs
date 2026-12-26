@@ -306,7 +306,9 @@ fn resolver_escrito(
 ) -> Option<Vec<String>> {
     let head = w.first()?;
     if head == "crate" {
-        let mut r = vec![own.to_string()];
+        // T-RUST-19FX: el paquete de la raíz no tiene segmento de crate
+        // (`own` vacío): su raíz es la ruta pelada.
+        let mut r: Vec<String> = if own.is_empty() { Vec::new() } else { vec![own.to_string()] };
         r.extend(w[1..].iter().cloned());
         return Some(r);
     }
@@ -324,7 +326,8 @@ fn resolver_escrito(
         return Some(r);
     }
     if let Some(d) = nombre_a_dir.get(head) {
-        let mut r = vec![d.clone()];
+        // Ídem: un directorio vacío nombra la raíz del paquete raíz.
+        let mut r: Vec<String> = if d.is_empty() { Vec::new() } else { vec![d.clone()] };
         r.extend(w[1..].iter().cloned());
         return Some(r);
     }
@@ -395,10 +398,16 @@ fn modulo_de_archivo(rel_src: &std::path::Path) -> Vec<String> {
 /// Escanea el `src/` de cada crate buscando los `use` de nivel superior
 /// que reexportan nombres de otro crate (aristas crate→crate, `pub`
 /// aparte del resto) y los alias de módulo/ítem que esos mismos `use`
-/// ligan en cada archivo. Devuelve `(pub_reach, any_reach, aliases)`:
-/// la clausura de crates que cada crate trae a la vista vía `pub use` /
-/// cualquier `use`, y cada ruta ligada (`facade::shapes`, `crate::raiz`)
-/// → (ruta real arraigada, es `pub use`).
+/// ligan en cada archivo. Devuelve `(pub_reach, any_reach, aliases,
+/// aliases_todos)`: la clausura de crates que cada crate trae a la
+/// vista vía `pub use` / cualquier `use`, cada ruta ligada
+/// (`facade::shapes`, `crate::raiz`) → (ruta real arraigada, es
+/// `pub use`), y la misma ruta con *todos* sus destinos (T-RUST-19FX:
+/// dos `pub use` del mismo nombre bajo `cfg` opuestos pueden llegar a
+/// tipos distintos; el mapa simple conserva el primero, como siempre,
+/// y el múltiple es el que el receptor sigue para no afirmar uno solo
+/// cuando hay dos). Un `dirs` con nombre vacío escanea el paquete de
+/// la raíz, cuyo módulo no lleva segmento de crate.
 pub(crate) fn cargar(
     dirs: &[(String, std::path::PathBuf)],
     nombre_a_dir: &BTreeMap<String, String>,
@@ -406,10 +415,12 @@ pub(crate) fn cargar(
     BTreeMap<String, BTreeSet<String>>,
     BTreeMap<String, BTreeSet<String>>,
     BTreeMap<String, (String, bool)>,
+    BTreeMap<String, Vec<(String, bool)>>,
 ) {
     let mut pub_edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut any_edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut aliases: BTreeMap<String, (String, bool)> = BTreeMap::new();
+    let mut aliases_todos: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();
     for (dir_name, dir_path) in dirs {
         let own = dir_name.replace('-', "_");
         let src_dir = dir_path.join("src");
@@ -423,7 +434,8 @@ pub(crate) fn cargar(
             let Ok(rel_src) = f.strip_prefix(&src_dir) else {
                 continue;
             };
-            let mut modulo: Vec<String> = vec![own.clone()];
+            let mut modulo: Vec<String> =
+                if own.is_empty() { Vec::new() } else { vec![own.clone()] };
             modulo.extend(modulo_de_archivo(rel_src));
             // Ligas crudas del archivo y su resolución: primero sin
             // cadena local (`use shapes::…` tras `use facade::shapes`),
@@ -466,9 +478,13 @@ pub(crate) fn cargar(
                     let mut clave = modulo.clone();
                     clave.push(bound.clone());
                     if clave != res {
-                        aliases
-                            .entry(clave.join("::"))
-                            .or_insert_with(|| (res.join("::"), *vis == 1));
+                        let clave_s = clave.join("::");
+                        let par = (res.join("::"), *vis == 1);
+                        aliases.entry(clave_s.clone()).or_insert_with(|| par.clone());
+                        let todos = aliases_todos.entry(clave_s).or_default();
+                        if !todos.contains(&par) {
+                            todos.push(par);
+                        }
                     }
                 }
             }
@@ -478,6 +494,7 @@ pub(crate) fn cargar(
         clausura_crates(&pub_edges),
         clausura_crates(&any_edges),
         aliases,
+        aliases_todos,
     )
 }
 
@@ -510,6 +527,41 @@ pub(crate) fn alias_de(
         }
     }
     None
+}
+
+/// Todas las rutas reales visibles que `path` nombra por el mapa
+/// múltiple de alias (T-RUST-19FX): el nivel más largo (exacto o por
+/// prefijo de módulo) que tenga entradas visibles manda, como en
+/// [`alias_de`], pero sin quedarse con la primera cuando un mismo
+/// nombre llega a destinos distintos. `visible` recibe el primer
+/// segmento de la clave y si el `use` fue `pub`. Sin entradas visibles
+/// devuelve el propio `path`.
+pub(crate) fn expansiones_alias(
+    aliases_todos: &BTreeMap<String, Vec<(String, bool)>>,
+    path: &str,
+    visible: &dyn Fn(&str, bool) -> bool,
+) -> Vec<String> {
+    let segs: Vec<&str> = path.split("::").collect();
+    for n in (1..=segs.len()).rev() {
+        let clave = segs[..n].join("::");
+        let Some(entradas) = aliases_todos.get(&clave) else { continue };
+        let mut out: BTreeSet<String> = BTreeSet::new();
+        for (real, es_pub) in entradas {
+            if !visible(segs[0], *es_pub) {
+                continue;
+            }
+            let mut r = real.clone();
+            for s in &segs[n..] {
+                r.push_str("::");
+                r.push_str(s);
+            }
+            out.insert(r);
+        }
+        if !out.is_empty() {
+            return out.into_iter().collect();
+        }
+    }
+    vec![path.to_string()]
 }
 
 // ---------------------------------------------------------------------
@@ -715,6 +767,10 @@ fn prefijos_modulo(modulo: &str, out: &mut BTreeSet<String>) {
 struct TablaGlobs {
     usos: BTreeMap<String, Vec<UsoMod>>,
     declarados: BTreeMap<String, BTreeMap<String, VisMod>>,
+    /// T-RUST-19FX: módulos hijos declarados con `mod x;`/`mod x {…}`
+    /// por módulo padre (nombre → visibilidad). Un comodín también
+    /// trae los módulos, no solo lo que el módulo declara como ítems.
+    hijos_mod: BTreeMap<String, BTreeMap<String, VisMod>>,
     modulos: BTreeSet<String>,
     nombre_a_dir: BTreeMap<String, String>,
     crate_dirs: BTreeSet<String>,
@@ -845,7 +901,9 @@ impl TablaGlobs {
             return out;
         }
         if let Some(dir) = self.nombre_a_dir.get(head) {
-            let mut c = vec![dir.clone()];
+            // T-RUST-19FX: el directorio vacío es la raíz del paquete
+            // raíz; su candidato no lleva prefijo.
+            let mut c: Vec<String> = if dir.is_empty() { Vec::new() } else { vec![dir.clone()] };
             c.extend(w[1..].iter().cloned());
             push(c, &mut out);
             return out;
@@ -891,6 +949,17 @@ impl TablaGlobs {
         }
         if let Some(decls) = self.declarados.get(modulo) {
             if let Some(vis) = decls.get(nombre) {
+                return self.visible(vis, modulo, querier).then(|| {
+                    let mut s = Self::segs(modulo);
+                    s.push(nombre.to_owned());
+                    s
+                });
+            }
+        }
+        // T-RUST-19FX: un módulo hijo declarado (`mod x;`) también es
+        // un nombre que el módulo pone en juego, con su visibilidad.
+        if let Some(mods) = self.hijos_mod.get(modulo) {
+            if let Some(vis) = mods.get(nombre) {
                 return self.visible(vis, modulo, querier).then(|| {
                     let mut s = Self::segs(modulo);
                     s.push(nombre.to_owned());
@@ -961,6 +1030,9 @@ impl TablaGlobs {
         if let Some(decls) = self.declarados.get(modulo) {
             out.extend(decls.keys().cloned());
         }
+        if let Some(mods) = self.hijos_mod.get(modulo) {
+            out.extend(mods.keys().cloned());
+        }
         if let Some(usos) = self.usos.get(modulo) {
             for u in usos {
                 if !u.glob {
@@ -995,6 +1067,7 @@ impl TablaGlobs {
 pub(crate) fn cargar_globs(
     fuentes: &BTreeMap<String, String>,
     declarados: &BTreeMap<String, BTreeMap<String, VisMod>>,
+    mods: &BTreeMap<String, VisMod>,
     nombre_a_dir: &BTreeMap<String, String>,
 ) -> (
     BTreeMap<String, BTreeMap<String, String>>,
@@ -1038,9 +1111,21 @@ pub(crate) fn cargar_globs(
             }
         }
     }
+    // T-RUST-19FX: los `mod x;` declarados son módulos del proyecto y
+    // nombres que un comodín puede traer, con su visibilidad.
+    let mut hijos_mod: BTreeMap<String, BTreeMap<String, VisMod>> = BTreeMap::new();
+    for (full, vis) in mods {
+        modulos.insert(full.clone());
+        let (padre, nombre) = match full.rsplit_once("::") {
+            Some((p, n)) => (p.to_string(), n.to_string()),
+            None => (String::new(), full.clone()),
+        };
+        hijos_mod.entry(padre).or_default().insert(nombre, vis.clone());
+    }
     let tabla = TablaGlobs {
         usos,
         declarados: declarados.clone(),
+        hijos_mod,
         modulos,
         nombre_a_dir: nombre_a_dir.clone(),
         crate_dirs: nombre_a_dir.values().cloned().collect(),
@@ -1067,6 +1152,9 @@ pub(crate) fn cargar_globs(
         let mut tapados: BTreeSet<String> = BTreeSet::new();
         if let Some(decls) = tabla.declarados.get(modulo) {
             tapados.extend(decls.keys().cloned());
+        }
+        if let Some(mods) = tabla.hijos_mod.get(modulo) {
+            tapados.extend(mods.keys().cloned());
         }
         for u in usos_mod {
             if !u.glob {
@@ -1301,6 +1389,43 @@ struct DeclMod {
     /// Módulos en línea que la envuelven, de afuera hacia adentro.
     inline: Vec<String>,
     en_linea: bool,
+    /// Visibilidad escrita ante `mod` (T-RUST-19FX).
+    vis: VisMod,
+}
+
+/// La visibilidad que precede al `mod` en `toks[i]`: `pub`, `pub(…)`
+/// o ninguna (privada), con la misma lectura que los `use`.
+fn vis_antes_mod(toks: &[Tok], i: usize) -> VisMod {
+    if i == 0 {
+        return VisMod::Privada;
+    }
+    if toks[i - 1] == Tok::Ident("pub".to_owned()) {
+        return VisMod::Pub;
+    }
+    if toks[i - 1] == Tok::Punct(')') {
+        for start in i.saturating_sub(16)..i {
+            if toks[start] == Tok::Ident("pub".to_owned())
+                && toks.get(start + 1) == Some(&Tok::Punct('('))
+            {
+                let inner = &toks[start + 2..i - 1];
+                let tiene = |n: &str| inner.contains(&Tok::Ident(n.to_owned()));
+                if tiene("in") {
+                    return VisMod::Desconocida;
+                }
+                if tiene("crate") {
+                    return VisMod::PubCrate;
+                }
+                if tiene("super") {
+                    return VisMod::PubSuper;
+                }
+                if tiene("self") {
+                    return VisMod::Privada;
+                }
+                return VisMod::Desconocida;
+            }
+        }
+    }
+    VisMod::Privada
 }
 
 /// Escanea las declaraciones `mod` de un archivo (cualquier `pub`, con
@@ -1345,6 +1470,7 @@ fn decls_mod(src: &str) -> Vec<DeclMod> {
                             out.push(DeclMod {
                                 nombre: nombre.clone(),
                                 rutas: rutas_en_atributos(&pendientes),
+                                vis: vis_antes_mod(&toks, i),
                                 inline,
                                 en_linea: false,
                             });
@@ -1356,6 +1482,7 @@ fn decls_mod(src: &str) -> Vec<DeclMod> {
                             out.push(DeclMod {
                                 nombre: nombre.clone(),
                                 rutas: Vec::new(),
+                                vis: vis_antes_mod(&toks, i),
                                 inline,
                                 en_linea: true,
                             });
@@ -1387,6 +1514,23 @@ fn decls_mod(src: &str) -> Vec<DeclMod> {
         i += 1;
     }
     out
+}
+
+/// Los `mod` que un archivo declara: (módulo padre, nombre, visibilidad)
+/// con el módulo del archivo ya antepuesto (T-RUST-19FX). Es la misma
+/// lectura [`decls_mod`] que sigue la cadena de módulos reales.
+pub(crate) fn mods_declarados(
+    src: &str,
+    filemod: &[String],
+) -> Vec<(String, String, VisMod)> {
+    decls_mod(src)
+        .into_iter()
+        .map(|d| {
+            let mut padre = filemod.to_vec();
+            padre.extend(d.inline);
+            (padre.join("::"), d.nombre, d.vis)
+        })
+        .collect()
 }
 
 /// The directory name of the package `rel` belongs to, with the extractor's

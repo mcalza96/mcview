@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Rust: a receiver type written through a re-export, a wildcard-brought
+  module or the root package's library name now resolves to the type that
+  declares it, so `x.method()` and `Type::function` stay firm even with a
+  same-named type elsewhere.
 - Rust: a name brought in by `use module::*` now resolves like the same name
   written in a `use`, for plain calls, `Type::function` and receiver types.
 - Python: a file with a syntax error loses only what surrounds the error, not

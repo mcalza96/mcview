@@ -329,6 +329,10 @@ mod tests {
                 ruta: None,
                 estado: crate::cmd_setup_agents_md::EstadoAgentsMd::SinProyecto,
             },
+            claude_md_plan: crate::cmd_setup_agents_md::PlanAgentsMd {
+                ruta: None,
+                estado: crate::cmd_setup_agents_md::EstadoAgentsMd::SinClaude,
+            },
             mcview_on_path: true,
             mcview_path: Some(PathBuf::from("/bin/mcview")),
             // T-ONB-10 plumbing: `doctor` no usa el perfil, solo el

@@ -39,7 +39,7 @@ Two commands to a first answer:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.sh | sh  # macOS/Linux
-cd your-project && mcview setup  # writes mcview.toml, installs the skill, registers the MCP server and updates your PATH
+cd your-project && mcview setup  # writes mcview.toml, installs the skill and the agents' hooks, registers the MCP server, adds the mcview block to AGENTS.md (and CLAUDE.md for Claude Code) and updates your PATH
 ```
 
 Linux on ARM64 and musl systems such as Alpine have their own binaries (since 0.6.0);
@@ -47,7 +47,7 @@ the installer and `mcview update` pick the right one.
 
 On Windows (PowerShell): `irm https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.ps1 | iex`, then the same `mcview setup`.
 If your terminal does not find `mcview` yet, run the full path that the installer prints at the end.
-`mcview setup --agents-md` (since 0.7.0) also adds a short block for mcview to your project's `AGENTS.md`, so an agent that never opens the skill still learns to orient with mcview before anything else.
+`mcview setup` by default also installs the agents' hooks and adds a short block for mcview to your project's `AGENTS.md` (and the same block to `CLAUDE.md` when Claude Code is detected, unless that file already links to or imports `AGENTS.md`), so an agent that never opens the skill still learns to orient with mcview before anything else; `mcview setup --no-hooks` and `mcview setup --no-agents-md` leave those out. (The `--agents-md` option has added the block since 0.7.0.)
 Options, manual download, building from source and first-run setup in full:
 [docs/install.md](docs/install.md).
 

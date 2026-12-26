@@ -262,9 +262,10 @@ fn sin_hooks_no_toca_la_configuracion_y_el_plan_lo_dice() {
     let ajeno = r#"{"theme":"x"}"#;
     fs::write(&settings, ajeno).unwrap();
 
-    // --dry-run --json sin --hooks: el plan lo dice sin escribir.
+    // --dry-run --json con --no-hooks (T-RUST-19FU: los hooks entran por
+    // defecto; sin ellos el plan lo dice sin escribir).
     let (code, out, err) =
-        ejecutar_setup(&raíz, &proyecto, &["setup", "--dry-run", "--json"], &dirs);
+        ejecutar_setup(&raíz, &proyecto, &["setup", "--dry-run", "--json", "--no-hooks"], &dirs);
     assert_eq!(code, 0, "{out} {err}");
     let v = json_de(&out);
     assert_eq!(v["hooks"], false, "{v}");
@@ -273,13 +274,14 @@ fn sin_hooks_no_toca_la_configuracion_y_el_plan_lo_dice() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|p| p["area"] == "hooks" && p["action"] == "not included (add them with --hooks)"),
+            .any(|p| p["area"] == "hooks" && p["action"] == "not included (--no-hooks)"),
         "{v}"
     );
 
-    let (code, out, err) = ejecutar_setup(&raíz, &proyecto, &["setup", "--yes"], &dirs);
+    let (code, out, err) =
+        ejecutar_setup(&raíz, &proyecto, &["setup", "--yes", "--no-hooks"], &dirs);
     assert_eq!(code, 0, "{out} {err}");
-    assert!(out.contains("not included (add them with --hooks)"), "{out}");
+    assert!(out.contains("not included (--no-hooks)"), "{out}");
     assert_eq!(fs::read_to_string(&settings).unwrap(), ajeno, "settings intacta");
     assert!(!home.join(".codex/hooks.json").exists(), "sin hooks de Codex");
     assert!(!home.join(".claude/settings.json.mcview-bak").exists());
@@ -457,16 +459,21 @@ fn grok_se_instala_si_claude_falla_al_aplicar() {
 
 #[test]
 fn con_hooks_sin_mcview_en_path_el_plan_avisa_que_los_hooks_fallaran() {
-    // Devolución 1 (punto 4): con `--hooks` y mcview fuera del PATH,
-    // el plan avisa que los hooks (que llaman a `mcview hook` por
-    // nombre) fallarán en cada sesión. Sin `--hooks`, no.
+    // Devolución 1 (punto 4): con los hooks incluidos y mcview fuera
+    // del PATH, el plan avisa que los hooks (que llaman a `mcview hook`
+    // por nombre) fallarán en cada sesión. Con `--no-hooks`
+    // (T-RUST-19FU: por defecto entran), no.
     let (_guarda, raíz, proyecto) = escenario("sin-path");
     let binfake = raíz.join("bin");
     agente_falso(&binfake, "claude");
     let dirs = vec![binfake.clone()]; // sin bin_real: mcview no está en el PATH
 
-    let (code, out, err) =
-        ejecutar_setup(&raíz, &proyecto, &["setup", "--dry-run", "--json"], &dirs);
+    let (code, out, err) = ejecutar_setup(
+        &raíz,
+        &proyecto,
+        &["setup", "--dry-run", "--json", "--no-hooks"],
+        &dirs,
+    );
     assert_eq!(code, 0, "{out} {err}");
     let v = json_de(&out);
     let sin_hooks: Vec<String> = v["warnings"]
@@ -478,7 +485,7 @@ fn con_hooks_sin_mcview_en_path_el_plan_avisa_que_los_hooks_fallaran() {
         .collect();
     assert!(
         !sin_hooks.iter().any(|w| w.contains("installed hooks run mcview hook")),
-        "sin --hooks no va el aviso: {sin_hooks:?}"
+        "con --no-hooks no va el aviso: {sin_hooks:?}"
     );
 
     let (code, out, err) =

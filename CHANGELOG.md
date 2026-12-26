@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for the language's own library, so its functions keep the uses from other
   crates, and `crate::` starts at the package also when the workspace is not at
   the root of the repository.
+- `mcview … | head` no longer ends in a panic when the reader closes the pipe
+  early. Other printing errors, such as a full disk, still fail (#357).
 
 ## [0.7.3] - 2026-12-26
 

@@ -7426,9 +7426,15 @@ fn filtrar_ts(
         for &t in targets {
             if idx.file_of(t) == rel_id {
                 mismos.push(t);
-            } else if idx.importable(t) {
+            } else {
                 fuera.push(t);
             }
+        }
+        // El módulo no se conoce: el nombre no lleva a lo que otro archivo
+        // no exporta. Descartar a los demás no vuelve cierto al que queda.
+        let exportados = fuera.iter().filter(|&&t| idx.importable(t)).count();
+        if exportados != 1 {
+            fuera.retain(|&t| idx.importable(t));
         }
         mismos.extend(fuera);
         return mismos;

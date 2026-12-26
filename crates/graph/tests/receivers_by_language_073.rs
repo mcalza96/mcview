@@ -391,3 +391,15 @@ export function start(p: Parcel, c: Crate) { return [p, c]; }
     assert_eq!(users(&g, "src/hidden.ts", 1, "Parcel"), set(&["open"]));
     assert_eq!(users(&g, "src/shown.ts", 1, "Crate"), set(&["start"]), "exported: by its name");
 }
+
+#[test]
+fn ts_the_only_exported_homonym_of_an_unknown_import_is_a_doubt() {
+    let hidden = "interface Parcel { id: string }\nexport function open(p: Parcel) { return p.id; }\n";
+    let shown = "export interface Parcel { id: string }\n";
+    let user = "import { Parcel } from 'parcels';\nexport function start(p: Parcel) { return p; }\n";
+    let g = graph(
+        "typescript",
+        &[("src/hidden.ts", hidden), ("src/shown.ts", shown), ("src/bench.ts", user)],
+    );
+    assert_eq!(users(&g, "src/shown.ts", 1, "Parcel"), set(&[]));
+}

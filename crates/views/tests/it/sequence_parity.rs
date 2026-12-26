@@ -292,6 +292,8 @@ fn node(id: &str, name: &str, loc: &str, steps: Vec<StepNode>) -> StepNode {
         times: None,
         already_told: None,
         hidden: None,
+        has_loop: false,
+        inside_loop: false,
     }
 }
 

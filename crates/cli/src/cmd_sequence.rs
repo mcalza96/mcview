@@ -146,6 +146,162 @@ pub(crate) fn unido(config_dir: &Path, entry: &str, to: Option<&str>) -> Result<
     })
 }
 
+/// T-RUST-19FY: marca `has_loop`/`inside_loop` en el árbol de un
+/// `--sequence`, al responder. Solo archivos `.rs` del relato, uno por
+/// archivo; un archivo que no se lee o no se analiza queda sin marca y
+/// sin error. Solo enlaces firmes: un paso llegado por un enlace
+/// ambiguo (fuera de `strong_edges`) no se marca, y una línea con dos
+/// destinos del mismo nombre tampoco. En el tejido (`▸`) no se marca:
+/// las raíces de los otros proyectos no están acá.
+pub(crate) fn marcar_bucles(
+    graph: &Graph,
+    outcome: &mut TraceOutcome,
+    root: &Path,
+) {
+    let TraceOutcome::Traced(r) = outcome else {
+        return;
+    };
+    let idx = graph.index();
+    // Los símbolos del árbol, agrupados por archivo `.rs`: el archivo
+    // se lee una vez y de él solo se analiza el rango de cada función
+    // del relato (línea a fin del símbolo), no el archivo entero.
+    fn ids(n: &mcview_views::sequence::StepNode, out: &mut BTreeSet<String>) {
+        out.insert(n.id.clone());
+        for p in &n.steps {
+            ids(p, out);
+        }
+    }
+    let mut en_el_relato = BTreeSet::new();
+    ids(&r.tree, &mut en_el_relato);
+    let mut por_archivo: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for sid in &en_el_relato {
+        if let Some(sym) = idx.get(sid) {
+            if sym.file.ends_with(".rs") {
+                por_archivo.entry(sym.file.clone()).or_default().push(sid.clone());
+            }
+        }
+    }
+    // Un hilo por tramo de archivos: el relato de `main` en este mismo
+    // repo trae decenas de archivos y `--sequence` no puede demorarse
+    // por reanalizarlos en serie.
+    let analizar = |file: &str, sids: &[String]| -> Vec<(String, mcview_views::graph::Symbol, bool, Vec<mcview_extract::LoopSite>)> {
+        let Ok(src) = std::fs::read_to_string(root.join(file)) else {
+            return Vec::new();
+        };
+        sids.iter()
+            .filter_map(|sid| {
+                let sym = idx.get(sid)?.clone();
+                let m = mcview_extract::loop_marks_range(&src, sym.line, sym.end);
+                let propio = m.fns_with_loop.contains(&sym.line);
+                Some((sid.clone(), sym, propio, m.sites))
+            })
+            .collect()
+    };
+    let archivos: Vec<(String, Vec<String>)> = por_archivo.into_iter().collect();
+    let hilos = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(archivos.len().max(1));
+    // sid -> (símbolo, bucle propio, sitios de su cuerpo)
+    let mut datos: BTreeMap<String, (mcview_views::graph::Symbol, bool, Vec<mcview_extract::LoopSite>)> =
+        BTreeMap::new();
+    let volcar = |pares: Vec<(String, mcview_views::graph::Symbol, bool, Vec<mcview_extract::LoopSite>)>, datos: &mut BTreeMap<String, (mcview_views::graph::Symbol, bool, Vec<mcview_extract::LoopSite>)>| {
+        for (sid, sym, propio, sitios) in pares {
+            datos.insert(sid, (sym, propio, sitios));
+        }
+    };
+    if hilos <= 1 || archivos.len() <= 1 {
+        for (file, sids) in &archivos {
+            volcar(analizar(file, sids), &mut datos);
+        }
+    } else {
+        let trozo = archivos.len().div_ceil(hilos);
+        let grupos: Vec<Vec<(String, mcview_views::graph::Symbol, bool, Vec<mcview_extract::LoopSite>)>> =
+            std::thread::scope(|s| {
+                let mut manijas = Vec::new();
+                for grupo in archivos.chunks(trozo) {
+                    let analizar = &analizar;
+                    manijas.push(s.spawn(move || {
+                        grupo.iter().flat_map(|(f, sids)| analizar(f, sids)).collect::<Vec<_>>()
+                    }));
+                }
+                manijas.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+            });
+        for g in grupos {
+            volcar(g, &mut datos);
+        }
+    }
+    fn aplicar(
+        graph: &Graph,
+        idx: &mcview_views::graph::SymbolIndex,
+        datos: &BTreeMap<String, (mcview_views::graph::Symbol, bool, Vec<mcview_extract::LoopSite>)>,
+        padre: &str,
+        n: &mut mcview_views::sequence::StepNode,
+    ) {
+        let propio = datos.get(&n.id).is_some_and(|d| d.1);
+        let firme = graph
+            .strong_edges
+            .get(padre)
+            .is_some_and(|ds| ds.iter().any(|d| d == &n.id));
+        // Solo enlaces firmes: un paso llegado por un enlace ambiguo no se marca.
+        n.has_loop = propio && firme;
+        if firme {
+            n.inside_loop = llamada_en_bucle(graph, idx, datos, padre, &n.id);
+        }
+        for p in &mut n.steps {
+            aplicar(graph, idx, datos, &n.id, p);
+        }
+    }
+    r.tree.has_loop = datos.get(&r.tree.id).is_some_and(|d| d.1);
+    let root_id = r.tree.id.clone();
+    for p in &mut r.tree.steps {
+        aplicar(graph, &idx, &datos, &root_id, p);
+    }
+}
+
+/// ¿Alguna llamada directa `padre → hijo` corre dentro de un bucle del
+/// padre? Por línea de `call_order` cruzada con los sitios del árbol;
+/// la línea no se marca si dos destinos distintos comparten nombre en
+/// ella o si los sitios de esa línea no concuerdan.
+fn llamada_en_bucle(
+    graph: &Graph,
+    idx: &mcview_views::graph::SymbolIndex,
+    datos: &BTreeMap<String, (mcview_views::graph::Symbol, bool, Vec<mcview_extract::LoopSite>)>,
+    padre: &str,
+    hijo: &str,
+) -> bool {
+    let (Some(psym), Some(csym)) = (idx.get(padre), idx.get(hijo)) else {
+        return false;
+    };
+    let Some(orden) = graph.call_order.get(padre) else {
+        return false;
+    };
+    let Some((_, _, sitios_padre)) = datos.get(padre) else {
+        return false;
+    };
+    for (line, target) in orden {
+        if target != hijo {
+            continue;
+        }
+        let ambiguo = orden.iter().any(|(l, t)| {
+            *l == *line
+                && t != hijo
+                && idx.get(t).is_some_and(|s| s.name == csym.name)
+        });
+        if ambiguo {
+            continue;
+        }
+        let mut sitios = sitios_padre.iter().filter(|s| {
+            s.line == *line && s.name == csym.name && s.fn_line == psym.line
+        });
+        let primero = sitios.next();
+        if primero.is_some_and(|s| s.inside_loop) && sitios.all(|s| s.inside_loop) {
+            return true;
+        }
+    }
+    false
+}
+
 /// `trace_with`, o la entrada ya resuelta si se camina el grafo unido.
 pub(crate) fn trazar(
     graph: &Graph,
@@ -203,6 +359,7 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
     let pcfg = ctx.pcfg.clone();
     let rank = ctx.rank.clone();
     let proven = ctx.proven.clone();
+    let facts_root = ctx.facts_cfg.root.clone();
 if args.sequence.is_some() && args.decisions {
     let entry = args.sequence.clone().expect("checked above");
     let Some(dst) = &args.to else {
@@ -378,7 +535,10 @@ if let Some(entry) = args.sequence.clone() {
         }
         return 0;
     }
-    let outcome = trazar(graph_ref, cfg_ref, rank_ref, &entry, entrada, &opts);
+    let mut outcome = trazar(graph_ref, cfg_ref, rank_ref, &entry, entrada, &opts);
+    if !use_weave {
+        marcar_bucles(graph_ref, &mut outcome, &facts_root);
+    }
     let error = match &outcome {
         TraceOutcome::Error(e) if !resuelven(opts.dst) => Some(e),
         _ => None,

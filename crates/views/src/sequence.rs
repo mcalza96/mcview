@@ -90,6 +90,15 @@ pub struct StepNode {
     pub already_told: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden: Option<usize>,
+    /// T-RUST-19FY: the function itself contains a loop (or an iterator
+    /// traversal). Filled only by `--sequence` at answer time (cli);
+    /// absent (false) everywhere else and in every other command.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_loop: bool,
+    /// T-RUST-19FY: this step's direct call sits inside a loop of its
+    /// caller. Same answer-time filling as `has_loop`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inside_loop: bool,
 }
 
 /// The SHAPE of a subtree (`signature`): name, destination (`id`) and
@@ -290,6 +299,8 @@ fn step(
         times: None,
         already_told: None,
         hidden: None,
+        has_loop: false,
+        inside_loop: false,
     };
     if depth <= 0 || seen.contains(sid) {
         // A cycle is cut and marked, not recursed forever nor omitted.
@@ -1113,8 +1124,14 @@ fn report_descend(
             }
             _ => String::new(),
         };
+        let loop_note = match (p.has_loop, p.inside_loop) {
+            (true, true) => "  loop, inside a loop",
+            (true, false) => "  loop",
+            (false, true) => "  inside a loop",
+            (false, false) => "",
+        };
         f.push(format!(
-            "{indent}{run}{mark}{} {}   [{}]{times}{echo_note}",
+            "{indent}{run}{mark}{} {}   [{}]{times}{echo_note}{loop_note}",
             pad_right(&display(&p.name), 34),
             display(&p.loc),
             display(&lane(idx, cfg, &p.id))
@@ -1138,6 +1155,12 @@ fn report_descend(
     }
 }
 
+/// T-RUST-19FY: algún paso con bucle propio llamado desde dentro de un bucle.
+fn tree_has_loop_inside(n: &StepNode) -> bool {
+    (n.has_loop && n.inside_loop)
+        || n.steps.iter().any(tree_has_loop_inside)
+}
+
 /// `sequence.report` as text. With several candidates it says how to name
 /// another start: the qualified forms of the homonyms, or the declared
 /// `[surfaces]`, or that none is declared.
@@ -1158,7 +1181,12 @@ pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> Str
             "  {} steps (of {} before collapsing repetition)",
             r.steps, r.steps_before_collapse
         ),
-        format!("  starts at {}{}\n", display(&r.starts_at), heaviest),
+        format!(
+            "  starts at {}{}{}\n",
+            display(&r.starts_at),
+            heaviest,
+            if r.tree.has_loop { "  loop" } else { "" }
+        ),
         "  the order is the WRITTEN one, not the executed one: a call inside an `if`".to_owned(),
         "  shows up anyway, and a dynamically dispatched one does not\n".to_owned(),
     ];
@@ -1232,6 +1260,15 @@ pub fn report(graph: &Graph, cfg: &ProjectConfig, outcome: &TraceOutcome) -> Str
         f.push(format!(
             "\n  {types} types are named along the way; they do not run, so they are not steps"
         ));
+    }
+    if tree_has_loop_inside(&r.tree) {
+        // T-RUST-19FY: says where to measure, never what is slow — how
+        // many items each side walks is not something mcview can see.
+        f.push(
+            "\n  loop inside a loop: a step above loops itself and is called from inside a loop.\n  \
+             Measure there first: how many items each side walks is yours to know — mcview does not see the sizes."
+                .to_owned(),
+        );
     }
     f.join("\n") + "\n"
 }

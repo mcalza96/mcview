@@ -196,6 +196,8 @@ fn paso_secuencia(id: &str, name: &str, loc: &str) -> StepNode {
         times: None,
         already_told: None,
         hidden: None,
+        has_loop: false,
+        inside_loop: false,
     }
 }
 

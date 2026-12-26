@@ -147,24 +147,30 @@ agent (opencode with Hy4 flash), with and without mcview, and compared the media
 
 | task | without mcview | with mcview | difference | correct answers (F1) | runs per side |
 |---|---|---|---|---|---|
-| What is affected if I change this function | 5.86 M | 2.18 M | **63% fewer** | 0.998 → 1.000 | 8 |
+| What is affected if I change this function (TypeScript) | 5.86 M | 2.18 M | **63% fewer** | 0.998 → 1.000 | 8 |
+| The same question, in a Go project | 2.22 M | 1.23 M | **44% fewer** | 1.000 → 1.000 | 8 |
 | What this function calls, and which files it reaches | 3.77 M | 1.66 M | **56% fewer** | 0.942 → 0.999 | 8 |
 | Who uses this function | 0.63 M | 0.36 M | **43% fewer** | 1.000 → 1.000 | 8 |
 | Change functions and everything that depends on them | 4.45 M | 4.97 M | no saving shown | 5 → 6 of 7 runs accepted | 7 |
 
-The first three tasks ask about five functions per run. Tokens read include the ones served from the
-provider's cache, which usually cost less. Counting only the uncached ones, the third task keeps its
-saving (63%), and the drop in the first two could be chance. In order, the mcview versions are
-0.7.0, 0.7.2, a build just before 0.7.0, and 0.7.1.
+Every task but the last asks about five functions per run. Tokens read include the ones served from
+the provider's cache, which usually cost less. Counting only the uncached ones, "who uses this
+function" (63%) and the Go project (32%) keep their saving; in the other two the drop could be
+chance. In order, the mcview versions are 0.7.0, 0.7.4, 0.7.2, a build just before 0.7.0, and 0.7.1.
 
 What this does and does not say:
 
-- It is one model and TypeScript only. The first and third tasks ran on the same private
-  application; the second on [Dokploy](https://github.com/Dokploy/dokploy) and the last on
-  [Mantine](https://github.com/mantinedev/mantine), both public.
-- In the first and third tasks the two sides did not run at the same time.
-- The second task was also measured on another repository, with an earlier build: 22% fewer, which
-  could be chance.
+- It is one model, and TypeScript except for the Go row. The first row and "who uses this function"
+  ran on the same private application, and there the two sides did not run at the same time. The
+  others ran on public projects: [grype](https://github.com/anchore/grype) (Go),
+  [Dokploy](https://github.com/Dokploy/dokploy) and
+  [Mantine](https://github.com/mantinedev/mantine) (the last row).
+- The Go result is close to the limit: p = 0.035 against the 0.05 we had set. One run without mcview
+  hit the memory limit; leaving it out gives p = 0.055.
+- Grype and Dokploy were chosen because mcview is accurate there. In another Go project we measured,
+  it misses about a quarter of the affected files.
+- The question about what a function calls was also measured on another repository, with an earlier
+  build: 22% fewer, which could be chance.
 - Earlier runs on ordinary coding tickets showed no demonstrated advantage either.
 - mcview can miss files. How many it finds changes a lot between projects: see
   [accuracy by project](docs/measurements.md#how-many-affected-files-are-right).

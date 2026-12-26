@@ -57,7 +57,7 @@ confirmation (`--yes` skips it). It writes `mcview.toml`, installs the
 skill in each agent it finds, registers the MCP server with each agent's
 own CLI using this binary's full path, and adds this binary's folder to
 your shell profile; `mcview setup --no-path` (since 0.5.0) skips that
-last step. `mcview setup` also installs the hooks of each detected
+last step. `mcview setup` (since 0.5.0) also installs the hooks of each detected
 agent (Claude Code, Codex, Grok and opencode; the option was
 `--hooks` since 0.5.0 and is now the default, so `--no-hooks` leaves
 them out and `--hooks` is still accepted and changes nothing), and

@@ -39,7 +39,7 @@ Two commands to a first answer:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/mcalza96/mcview/main/scripts/install.sh | sh  # macOS/Linux
-cd your-project && mcview setup  # writes mcview.toml, installs the skill and the agents' hooks, registers the MCP server, adds the mcview block to AGENTS.md (and CLAUDE.md for Claude Code) and updates your PATH
+cd your-project && mcview setup  # writes mcview.toml, installs the skill and the agents' hooks, registers the MCP server, adds its block to AGENTS.md (and CLAUDE.md for Claude Code) and updates your PATH
 ```
 
 Linux on ARM64 and musl systems such as Alpine have their own binaries (since 0.6.0);

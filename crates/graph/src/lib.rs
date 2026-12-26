@@ -37,7 +37,7 @@ use std_methods::es_metodo_std_rust;
 pub use mcview_facts::{split_surface_target, Config, FileFacts};
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1685,7 +1685,8 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     let mut edge_build = EdgeStore::default();
     // T-OPT-03: un solo `TsCtx` para toda la construcción (antes se clonaba
     // vacío por archivo): sus memos de resolución valen entre archivos.
-    let go_seed = go_ctx.as_ref().map(|_| GoCtx::load(&cfg.root));
+    // Go igual: lo que recuerda depende solo del disco.
+    let mut go = go_ctx.as_ref().map(|_| GoCtx::load(&cfg.root));
     let mut root_acc = RootAccum::default();
     // Receptores con tipo: la regla es una sola (`receptor`); cada lenguaje
     // aporta cómo se busca un nombre.
@@ -1698,7 +1699,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     let es_ts = |rel: &str| archivo_es_de(cfg, rel, "typescript");
     let mut tipado_ts: BTreeMap<&str, receptor::Destinos> = BTreeMap::new();
     if let Some(ts) = ts_ctx.as_mut() {
-        let nombres = receptor::NombresTs::nuevo(ts, facts_by_file);
+        let nombres = receptor::NombresTs::nuevo(&g, ts, facts_by_file, &es_ts);
         let declarado = receptor::Declarado::juntar(&g, facts_by_file, &nombres, &es_ts);
         for (rel, f) in facts_by_file.iter().filter(|(rel, _)| es_ts(rel)) {
             tipado_ts.insert(rel, declarado.destinos(&g, &nombres, rel, f));
@@ -1717,7 +1718,6 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             es_rust: archivo_es_de(cfg, rel, "rust"),
             site_suppressed: false,
         };
-        let mut go = go_seed.clone();
         let receptores = match &tipado_go {
             Some((nombres, declarado)) if es_go(rel) => {
                 declarado.destinos(&g, nombres, rel, file_facts)
@@ -1810,10 +1810,12 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
 /// archivo) ni para el peso. La dirección test→producto y test→test queda
 /// intacta.
 fn recortar_test(g: &mut Graph, cfg: &Config, multi: bool) {
+    // El área y el producto son del archivo: se preguntan una vez por uno.
+    let mut de_test: HashMap<&str, bool> = HashMap::new();
     let test: BTreeSet<String> = g
         .symbols
         .values()
-        .filter(|s| cfg.area_of(&s.file) == "test")
+        .filter(|s| *de_test.entry(&s.file).or_insert_with(|| cfg.area_of(&s.file) == "test"))
         .map(|s| s.id())
         .collect();
     if test.is_empty() {
@@ -1822,8 +1824,12 @@ fn recortar_test(g: &mut Graph, cfg: &Config, multi: bool) {
     // T-RUST-19FR: en multilenguaje la poda TS solo toca orígenes de
     // archivos TypeScript; el resto del grafo conserva sus aristas.
     let origen_ts = |archivo: &str| !multi || misma_familia(archivo, "typescript");
+    let de_producto: HashMap<&str, bool> = de_test
+        .keys()
+        .map(|f| (*f, origen_ts(f) && cfg.is_product(f)))
+        .collect();
     let producto = |o: &str| match g.symbols.get(o) {
-        Some(s) => origen_ts(&s.file) && cfg.is_product(&s.file),
+        Some(s) => de_producto[s.file.as_str()],
         None => origen_ts(o) && cfg.is_product(o),
     };
     for (o, ds) in g.edges.iter_mut() {
@@ -1875,7 +1881,7 @@ fn recortar_test(g: &mut Graph, cfg: &Config, multi: bool) {
         !ds.is_empty()
     });
     g.weights
-        .retain(|(o, t), _| !(producto(o) && test.contains(t)));
+        .retain(|(o, t), _| !(test.contains(t) && producto(o)));
 }
 
 fn resolve(
@@ -6389,12 +6395,12 @@ fn resolver_espec(
 fn directos_por_nombre(g: &Graph, archivo: &str, nombre: &str) -> Vec<String> {
     g.by_file
         .get(archivo)
-        .cloned()
-        .unwrap_or_default()
         .into_iter()
-        .filter(|sid| g.symbols.get(sid).is_some_and(|s| s.name == nombre))
+        .flatten()
+        .filter(|sid| g.symbols.get(*sid).is_some_and(|s| s.name == nombre))
         // Un método no se nombra suelto ni se importa.
-        .filter(|sid| !g.dueno.contains_key(sid))
+        .filter(|sid| !g.dueno.contains_key(*sid))
+        .cloned()
         .collect()
 }
 

@@ -67,6 +67,32 @@ impl Tipos {
     }
 }
 
+/// Lo que cada lenguaje hace al abrir y al cerrar un nodo.
+pub(crate) trait Visita<'a> {
+    fn entrar(&mut self, n: Node<'a>);
+    fn salir(&mut self, n: Node<'a>);
+}
+
+/// Recorre el árbol entero, de arriba abajo y en orden. Una hoja no abre
+/// nada ni es un receptor: se pasa de largo, que son la mayoría de los nodos.
+pub(crate) fn recorrer<'a>(raiz: Node<'a>, v: &mut impl Visita<'a>) {
+    let mut cursor = raiz.walk();
+    loop {
+        let n = cursor.node();
+        if n.child_count() > 0 {
+            v.entrar(n);
+            cursor.goto_first_child();
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return;
+            }
+            v.salir(cursor.node());
+        }
+    }
+}
+
 pub(crate) fn linea(n: Node) -> u32 {
     n.start_position().row as u32 + 1
 }

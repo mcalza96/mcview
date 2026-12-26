@@ -40,22 +40,7 @@ pub(crate) fn tipos_go<'a>(
         alias_switch: Vec::new(),
         out: Tipos::default(),
     };
-    let mut cursor = raiz.walk();
-    'pase: loop {
-        p.entrar(cursor.node());
-        if cursor.goto_first_child() {
-            continue;
-        }
-        loop {
-            p.salir(cursor.node());
-            if cursor.goto_next_sibling() {
-                break;
-            }
-            if !cursor.goto_parent() {
-                break 'pase;
-            }
-        }
-    }
+    receptor::recorrer(raiz, &mut p);
     p.out
 }
 
@@ -83,11 +68,7 @@ fn abre_ambito(kind: &str) -> bool {
         )
 }
 
-impl<'a> Pase<'a> {
-    fn texto(&self, n: Node) -> &'a str {
-        &self.src[n.start_byte()..n.end_byte()]
-    }
-
+impl<'a> receptor::Visita<'a> for Pase<'a> {
     fn entrar(&mut self, n: Node<'a>) {
         let kind = n.kind();
         if abre_ambito(kind) {
@@ -141,6 +122,12 @@ impl<'a> Pase<'a> {
         if abre_ambito(kind) {
             self.ambitos.cerrar();
         }
+    }
+}
+
+impl<'a> Pase<'a> {
+    fn texto(&self, n: Node) -> &'a str {
+        &self.src[n.start_byte()..n.end_byte()]
     }
 
     /// `func F[T any]`, `type L[T any]` y el `T` de `func (l *L[T])`.

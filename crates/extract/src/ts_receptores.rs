@@ -9,7 +9,7 @@
 use crate::children_of;
 use crate::receptor::{self, linea, Tipos, Ambitos, Cadena, Ligadura, ABIERTO, BASE, ELEMENTO, LLAMADA};
 use mcview_facts::{DeferredReceiver, ReceiverStep};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 /// Lo que importa el archivo: nombre local → (nombre en origen, módulo).
@@ -75,29 +75,22 @@ pub(crate) fn tipos_ts<'a>(
         funciones: Vec::new(),
         out: Tipos::default(),
     };
-    let mut cursor = raiz.walk();
-    'pase: loop {
-        p.entrar(cursor.node());
-        if cursor.goto_first_child() {
-            continue;
-        }
-        loop {
-            p.salir(cursor.node());
-            if cursor.goto_next_sibling() {
-                break;
-            }
-            if !cursor.goto_parent() {
-                break 'pase;
-            }
-        }
-    }
-    let mut conocidos: BTreeMap<(u32, String), bool> = BTreeMap::new();
-    for d in &p.out.deferred_receivers {
-        *conocidos.entry((d.line, d.method.clone())).or_default() |= !d.steps.is_empty();
-    }
-    p.out
+    receptor::recorrer(raiz, &mut p);
+    let conocidos: BTreeSet<(u32, String)> = p
+        .out
         .deferred_receivers
-        .retain(|d| conocidos[&(d.line, d.method.clone())]);
+        .iter()
+        .filter(|d| !d.steps.is_empty())
+        .map(|d| (d.line, d.method.clone()))
+        .collect();
+    let con_dato: Vec<bool> = p
+        .out
+        .deferred_receivers
+        .iter()
+        .map(|d| !d.steps.is_empty() || conocidos.contains(&(d.line, d.method.clone())))
+        .collect();
+    let mut con_dato = con_dato.into_iter();
+    p.out.deferred_receivers.retain(|_| con_dato.next().unwrap_or(false));
     p.out
 }
 
@@ -148,11 +141,7 @@ pub(crate) fn clase_de<'a>(n: Node, src: &'a str) -> Option<&'a str> {
     Some(&src[nombre.start_byte()..nombre.end_byte()])
 }
 
-impl<'a> Pase<'a> {
-    fn texto(&self, n: Node) -> &'a str {
-        &self.src[n.start_byte()..n.end_byte()]
-    }
-
+impl<'a> receptor::Visita<'a> for Pase<'a> {
     fn entrar(&mut self, n: Node<'a>) {
         match n.kind() {
             "program" | "statement_block" | "switch_case" | "switch_default" => {
@@ -217,6 +206,12 @@ impl<'a> Pase<'a> {
             | "method_definition" => self.cerrar_funcion(n),
             _ => {}
         }
+    }
+}
+
+impl<'a> Pase<'a> {
+    fn texto(&self, n: Node) -> &'a str {
+        &self.src[n.start_byte()..n.end_byte()]
     }
 
     // ------------------------------------------------------------ tipos

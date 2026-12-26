@@ -432,13 +432,32 @@ impl Nombres for NombresGo {
 /// de otro, quizá a través de varios reexportes.
 pub(crate) struct NombresTs<'a> {
     ctx: RefCell<&'a mut TsCtx>,
+    /// Lo que cada archivo declara a nivel de módulo; un método no se nombra
+    /// suelto. `None`: el nombre está dos veces.
+    por_archivo: HashMap<String, HashMap<String, Option<String>>>,
     /// Variables de módulo con tipo conocido que no son símbolos.
     variables: HashMap<&'a str, BTreeSet<&'a str>>,
     vistos: RefCell<HashMap<(String, String, String), Option<String>>>,
 }
 
 impl<'a> NombresTs<'a> {
-    pub(crate) fn nuevo(ctx: &'a mut TsCtx, hechos: &'a BTreeMap<String, FileFacts>) -> Self {
+    pub(crate) fn nuevo(
+        g: &Graph,
+        ctx: &'a mut TsCtx,
+        hechos: &'a BTreeMap<String, FileFacts>,
+        es_ts: &dyn Fn(&str) -> bool,
+    ) -> Self {
+        let mut por_archivo: HashMap<String, HashMap<String, Option<String>>> = HashMap::new();
+        for (rel, ids) in g.by_file.iter().filter(|(rel, _)| es_ts(rel)) {
+            let nombres = por_archivo.entry(rel.clone()).or_default();
+            for sid in ids.iter().filter(|s| g.top_level.contains(*s) && !g.dueno.contains_key(*s)) {
+                let Some(s) = g.symbols.get(sid) else { continue };
+                nombres
+                    .entry(s.name.clone())
+                    .and_modify(|v| *v = None)
+                    .or_insert_with(|| Some(sid.clone()));
+            }
+        }
         let variables = hechos
             .iter()
             .map(|(rel, f)| {
@@ -446,23 +465,16 @@ impl<'a> NombresTs<'a> {
                 (rel.as_str(), sueltas.map(|r| r.name.as_str()).collect())
             })
             .collect();
-        NombresTs { ctx: RefCell::new(ctx), variables, vistos: RefCell::default() }
+        NombresTs { ctx: RefCell::new(ctx), por_archivo, variables, vistos: RefCell::default() }
     }
 
     /// Lo que declara el archivo mismo con ese nombre.
-    fn propio(&self, g: &Graph, rel: &str, nombre: &str) -> Option<String> {
-        let mut hay = crate::directos_por_nombre(g, rel, nombre)
-            .into_iter()
-            .filter(|sid| g.top_level.contains(sid));
-        match (hay.next(), hay.next()) {
-            (Some(uno), None) => Some(uno),
-            (None, _) => self
-                .variables
-                .get(rel)?
-                .contains(nombre)
-                .then(|| format!("{rel}#{nombre}")),
-            _ => None,
+    fn propio(&self, rel: &str, nombre: &str) -> Option<String> {
+        if let Some(hay) = self.por_archivo.get(rel).and_then(|m| m.get(nombre)) {
+            return hay.clone();
         }
+        let suelta = self.variables.get(rel)?.contains(nombre);
+        suelta.then(|| format!("{rel}#{nombre}"))
     }
 
     fn importado(&self, g: &Graph, rel: &str, modulo: &str, nombre: &str) -> Option<String> {
@@ -482,7 +494,7 @@ impl<'a> NombresTs<'a> {
                 "default" => g.default_exports.get(&archivo).and_then(|n| n.first()).or(Some(&buscado)),
                 b => g.export_aliases.get(&archivo).and_then(|m| m.get(b)).or(Some(&buscado)),
             };
-            if let Some(id) = local.and_then(|n| self.propio(g, &archivo, n)) {
+            if let Some(id) = local.and_then(|n| self.propio(&archivo, n)) {
                 return Some(id);
             }
             for (exp, orig, spec) in g.reexports.get(&archivo).into_iter().flatten() {
@@ -503,7 +515,7 @@ impl<'a> NombresTs<'a> {
 impl Nombres for NombresTs<'_> {
     fn buscar(&self, g: &Graph, rel: &str, modulo: &str, nombre: &str) -> Option<String> {
         if modulo.is_empty() {
-            return self.propio(g, rel, nombre);
+            return self.propio(rel, nombre);
         }
         let clave = (rel.to_owned(), modulo.to_owned(), nombre.to_owned());
         if let Some(hit) = self.vistos.borrow().get(&clave) {

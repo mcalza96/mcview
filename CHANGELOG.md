@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Rust: a method call (`conn.execute()`) is no longer a firm use of a free
+  function that happens to be the only `execute` of the project. It stays as
+  weak evidence. In one project such a function showed 37 firm uses, 1 of them
+  real; since 0.3.0.
+- Rust: the `main` of a `build.rs` no longer seeds the heat map when the
+  project has another entry point: it runs when the project is compiled, not
+  when it is used. In a project with several build scripts, they and their
+  shared helper held 37 % of the mass; since 0.4.0 this pushed the application
+  down the map. They are still alive, and mass figures of Rust projects with
+  build scripts change.
+
 ## [0.7.2] - 2026-12-25
 
 Following what a function calls costs an agent less, and more of those calls

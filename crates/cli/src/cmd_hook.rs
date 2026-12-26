@@ -1137,6 +1137,27 @@ fn py_string(chars: &[char], i: usize) -> Option<(String, usize)> {
     if q != '\'' && q != '"' {
         return None;
     }
+    // A triple-quoted literal runs to its triple closing quote, so an
+    // apostrophe inside it (`'''it's'''`) cannot misalign the quotes.
+    if chars.get(i + 1) == Some(&q) && chars.get(i + 2) == Some(&q) {
+        let mut j = i + 3;
+        let mut body = String::new();
+        while j < chars.len() {
+            let c = chars[j];
+            if c == '\\' && j + 1 < chars.len() {
+                body.push(c);
+                body.push(chars[j + 1]);
+                j += 2;
+                continue;
+            }
+            if c == q && chars.get(j + 1) == Some(&q) && chars.get(j + 2) == Some(&q) {
+                return Some((body, j + 3));
+            }
+            body.push(c);
+            j += 1;
+        }
+        return None;
+    }
     let mut j = i + 1;
     let mut body = String::new();
     while j < chars.len() {
@@ -1271,16 +1292,168 @@ fn py_assignment_value(chars: &[char], rhs: usize) -> PyValue {
     None
 }
 
+/// Body of the first heredoc in `chars`, up to its closing delimiter
+/// line (or the end when unterminated).
+fn first_heredoc_body(chars: &[char]) -> Option<String> {
+    let mut quote = None;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        match quote {
+            Some(q) => {
+                if c == q && i > 0 && chars[i - 1] != '\\' {
+                    quote = None;
+                }
+                i += 1;
+            }
+            None if c == '\'' || c == '"' => {
+                quote = Some(c);
+                i += 1;
+            }
+            None if c == '<'
+                && chars.get(i + 1) == Some(&'<')
+                && chars.get(i + 2) != Some(&'<') =>
+            {
+                if let Some((delim, strip_tabs, len)) = parse_heredoc_op(chars, i) {
+                    let nl = chars[i + len..].iter().position(|&x| x == '\n')?;
+                    let start = i + len + nl + 1;
+                    let mut end = chars.len();
+                    let mut line_start = start;
+                    while line_start < chars.len() {
+                        let line_end = chars[line_start..]
+                            .iter()
+                            .position(|&x| x == '\n')
+                            .map_or(chars.len(), |p| line_start + p);
+                        let mut text: String = chars[line_start..line_end]
+                            .iter()
+                            .collect::<String>()
+                            .trim_end_matches('\r')
+                            .to_string();
+                        if strip_tabs {
+                            text = text.trim_start_matches('\t').to_string();
+                        }
+                        if text == delim {
+                            end = line_start;
+                            break;
+                        }
+                        line_start = line_end + 1;
+                    }
+                    return Some(chars[start..end].iter().collect());
+                }
+                i += 1;
+            }
+            None => i += 1,
+        }
+    }
+    None
+}
+
+/// Shell-quoted (or bare) arguments of every `-c` word in `chars`.
+fn dash_c_args(chars: &[char]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\'' || c == '"' {
+            // Skip a quoted span that is not a `-c` argument.
+            let q = c;
+            i += 1;
+            while i < chars.len() && chars[i] != q {
+                if q == '"' && chars[i] == '\\' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        let after_c = chars.get(i + 2).copied();
+        if c == '-'
+            && chars.get(i + 1) == Some(&'c')
+            && (i == 0 || chars[i - 1].is_whitespace())
+            && (after_c.is_none()
+                || after_c.is_some_and(|x| x.is_whitespace() || x == '\'' || x == '"'))
+        {
+            let mut j = py_skip_ws(chars, i + 2);
+            if j >= chars.len() {
+                break;
+            }
+            let q = chars[j];
+            if q == '\'' || q == '"' {
+                let mut body = String::new();
+                j += 1;
+                while j < chars.len() {
+                    let ch = chars[j];
+                    if q == '"' && ch == '\\' && j + 1 < chars.len() {
+                        let nxt = chars[j + 1];
+                        if matches!(nxt, '"' | '\\' | '$' | '`') {
+                            body.push(nxt);
+                        } else {
+                            body.push(ch);
+                            body.push(nxt);
+                        }
+                        j += 2;
+                        continue;
+                    }
+                    if ch == q {
+                        j += 1;
+                        break;
+                    }
+                    body.push(ch);
+                    j += 1;
+                }
+                out.push(body);
+                i = j;
+            } else {
+                let start = j;
+                while j < chars.len() && !chars[j].is_whitespace() {
+                    j += 1;
+                }
+                out.push(chars[start..j].iter().collect());
+                i = j;
+            }
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Write paths in the Python text of `segment` only: a heredoc body when
+/// the segment opens one (the shell quotes around `<<'…'` are not code),
+/// else the argument of `python … -c`. Scanning the whole segment would
+/// take shell quotes for Python strings and misalign every literal.
 fn python_write_paths(segment: &str) -> Vec<String> {
     if !segment.contains("python") {
         return Vec::new();
     }
     let chars: Vec<char> = segment.chars().collect();
+    let sources = match first_heredoc_body(&chars) {
+        Some(body) => vec![body],
+        None => dash_c_args(&chars),
+    };
+    let mut out = Vec::new();
+    for source in &sources {
+        out.extend(python_write_paths_in(source));
+    }
+    out
+}
+
+fn python_write_paths_in(source: &str) -> Vec<String> {
+    let chars: Vec<char> = source.chars().collect();
     let mut vars: HashMap<String, PyValue> = HashMap::new();
     let mut out = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
+        if c == '#' {
+            // A comment runs to end of line; an apostrophe in it must not
+            // be taken for a string delimiter.
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
         if c == '\'' || c == '"' {
             // String contents hold no assignments or calls to settle.
             i = py_string(&chars, i).map_or(i + 1, |(_, next)| next);
@@ -2676,6 +2849,43 @@ mod tests {
         assert!(shell_write_targets(&heredoc("p='src/'+'a.rs'\nopen(p,'w')"), cwd).is_empty());
         assert!(shell_write_targets(&heredoc("open('src/'+'a.rs','w')"), cwd).is_empty());
         assert!(shell_write_targets(&heredoc("p=f'src/{x}.rs'\nopen(p,'w')"), cwd).is_empty());
+    }
+
+    #[test]
+    fn shell_write_targets_read_python_dash_c_comments_and_triple_strings() {
+        let cwd = Path::new("/repo");
+        let heredoc = |body: &str| format!("python3 - <<'EOF'\n{body}\nEOF");
+        // `-c` in double quotes, single quotes, `Path(…).write_text(` and
+        // with a variable: the shell quotes are not Python strings.
+        for cmd in [
+            "python3 -c \"open('src/a.rs','w').write('x')\"",
+            "python3 -c 'open(\"src/a.rs\",\"w\")'",
+            "python3 -c \"Path('src/a.rs').write_text('x')\"",
+            "python3 -c \"p='src/a.rs';open(p,'w')\"",
+            "python3 -c 'p=\"src/a.rs\";open(p,\"w\")'",
+        ] {
+            let t = shell_write_targets(cmd, cwd);
+            assert_eq!(t.len(), 1, "{cmd}");
+            assert_eq!(t[0].1, "src/a.rs", "{cmd}");
+        }
+        // An apostrophe in a comment or inside a triple-quoted string
+        // before the assignment must not misalign the scan.
+        for body in [
+            "# don't touch\np='src/a.rs'\nopen(p,'w')",
+            "s='''it's'''\np='src/a.rs'\nopen(p,'w')",
+        ] {
+            let t = shell_write_targets(&heredoc(body), cwd);
+            assert_eq!(t.len(), 1, "{body}");
+            assert_eq!(t[0].1, "src/a.rs", "{body}");
+        }
+        // Reads stay silent, in `-c` and behind the same traps.
+        assert!(shell_write_targets("python3 -c \"open('src/a.rs')\"", cwd).is_empty());
+        assert!(shell_write_targets("python3 -c \"p='src/a.rs';open(p,'r')\"", cwd).is_empty());
+        assert!(shell_write_targets(
+            &heredoc("# don't touch\ns='''it's'''\nopen('src/a.rs','r')"),
+            cwd
+        )
+        .is_empty());
     }
 
     #[test]

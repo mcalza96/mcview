@@ -326,3 +326,55 @@ fn p_cd_and_sed_on_separate_lines_resolve_together() {
     let out = pre_bash(&p.0, "cd app\nsed -i 's/a/b/' util.py");
     assert!(out.contains("mcview orientation for app/util.py"), "{out}");
 }
+
+#[test]
+fn q_python_dash_c_in_double_quotes_open_write_warns() {
+    let p = project("q-dashc-double");
+    hook(&p.0, "SessionStart", None);
+    let out = pre_bash(&p.0, "python3 -c \"open('app/util.py','w').write('x')\"");
+    assert!(out.contains("mcview orientation for app/util.py"), "{out}");
+}
+
+#[test]
+fn r_python_dash_c_in_single_quotes_open_write_warns() {
+    let p = project("r-dashc-single");
+    hook(&p.0, "SessionStart", None);
+    let out = pre_bash(&p.0, "python3 -c 'open(\"app/util.py\",\"w\")'");
+    assert!(out.contains("mcview orientation for app/util.py"), "{out}");
+}
+
+#[test]
+fn s_python_dash_c_path_write_text_warns() {
+    let p = project("s-dashc-pathtxt");
+    hook(&p.0, "SessionStart", None);
+    let out = pre_bash(&p.0, "python3 -c \"Path('app/util.py').write_text('x')\"");
+    assert!(out.contains("mcview orientation for app/util.py"), "{out}");
+}
+
+#[test]
+fn t_python_dash_c_with_a_variable_warns_and_reads_do_not() {
+    let p = project("t-dashc-var");
+    hook(&p.0, "SessionStart", None);
+    assert!(pre_bash(&p.0, "python3 -c \"p='app/util.py';open(p)\"").is_empty());
+    assert!(pre_bash(&p.0, "python3 -c \"p='app/util.py';open(p,'r')\"").is_empty());
+    let out = pre_bash(&p.0, "python3 -c \"p='app/util.py';open(p,'w')\"");
+    assert!(out.contains("mcview orientation for app/util.py"), "{out}");
+}
+
+#[test]
+fn u_python_comment_with_an_apostrophe_before_the_assignment_warns() {
+    let p = project("u-pycomment");
+    hook(&p.0, "SessionStart", None);
+    let cmd = "python3 - <<'EOF'\n# don't touch\np='app/main.py'\nopen(p,'w')\nEOF";
+    let out = pre_bash(&p.0, cmd);
+    assert!(out.contains("mcview orientation for app/main.py"), "{out}");
+}
+
+#[test]
+fn v_python_triple_quoted_string_with_an_apostrophe_warns() {
+    let p = project("v-pytriple");
+    hook(&p.0, "SessionStart", None);
+    let cmd = "python3 - <<'EOF'\ns='''it's'''\np='app/util.py'\nopen(p,'w')\nEOF";
+    let out = pre_bash(&p.0, cmd);
+    assert!(out.contains("mcview orientation for app/util.py"), "{out}");
+}

@@ -84,6 +84,9 @@ pub(crate) struct ResolveIndex {
     // Dueño y traits por símbolo con nombres internados (T-RUST-19BW): el
     // despacho calificado los consulta por target y comparaba Strings.
     dueno: HashMap<SymId, SymId>,
+    /// Python: innermost symbol whose body holds each nested symbol (the
+    /// class of a method, the function of an inner function).
+    dentro_de: HashMap<SymId, SymId>,
     impl_traits: HashMap<SymId, HashSet<SymId>>,
     /// Build conditions by symbol (`Graph::build_conds`).
     build_conds: HashMap<SymId, BTreeSet<String>>,
@@ -174,11 +177,30 @@ impl ResolveIndex {
                 es_clase: s.kind == "class",
             };
         }
-        let by_file = g
+        let by_file: HashMap<String, Vec<SymId>> = g
             .by_file
             .iter()
             .map(|(rel, lst)| (rel.clone(), lst.iter().map(|s| intern.get(s)).collect()))
             .collect();
+        let mut dentro_de = HashMap::new();
+        for (rel, ids) in &by_file {
+            if mcview_extract::language_family_for_path(rel) != Some("python") {
+                continue;
+            }
+            let rango = |id: SymId| (sym_line[id as usize], sym_end[id as usize]);
+            let mut orden = ids.clone();
+            orden.sort_by_key(|&id| (rango(id).0, -rango(id).1));
+            let mut abiertos: Vec<SymId> = Vec::new();
+            for id in orden {
+                while abiertos.last().is_some_and(|&a| rango(a).1 < rango(id).1) {
+                    abiertos.pop();
+                }
+                if let Some(&fuera) = abiertos.last() {
+                    dentro_de.insert(id, fuera);
+                }
+                abiertos.push(id);
+            }
+        }
         // T-RUST-19FR: la familia de cada símbolo sale del registro del
         // extractor por su archivo; sin familia registrada (`None`) el
         // candidato queda en todas las listas (fail-open histórico).
@@ -262,6 +284,7 @@ impl ResolveIndex {
             props,
             file_id,
             dueno,
+            dentro_de,
             impl_traits,
             build_conds,
             exportados,
@@ -350,6 +373,22 @@ impl ResolveIndex {
 
     pub(crate) fn symmod(&self, id: SymId) -> Option<&str> {
         self.symmod[id as usize].as_deref()
+    }
+
+    /// Python: whether a bare name at `line` of `rel` can mean `id`. What is
+    /// declared inside a class is only named there in the class body itself
+    /// (`@value.setter`, `alias = method`); elsewhere it takes `x.`. An inner
+    /// function is reached through [`Self::interna`].
+    pub(crate) fn nombrable_suelto(&self, id: SymId, rel: &str, line: i64) -> bool {
+        let Some(&fuera) = self.dentro_de.get(&id) else {
+            return true;
+        };
+        self.props[fuera as usize].es_clase
+            && self.file(id) == rel
+            && self.owner(rel, line).is_some_and(|s| {
+                s == fuera
+                    || self.dentro_de.get(&s) == Some(&fuera) && self.sym_line[s as usize] >= line
+            })
     }
 
     pub(crate) fn dueno(&self, id: SymId) -> Option<SymId> {

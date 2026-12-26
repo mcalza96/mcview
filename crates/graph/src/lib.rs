@@ -2716,6 +2716,7 @@ fn resolve(
         // ninguna otra; el pase por nombre solo se usa si el import no
         // resuelve. La definición local que tapa al import sigue
         // ganando (recorte por locales, como en el pase global).
+        let mut importado_de_fuera = false;
         if lang_es("python") {
             if let Some(contenido) = py_importado {
                 if *lexico {
@@ -2749,6 +2750,13 @@ fn resolve(
                 if resuelto && !solo_estralla {
                     continue;
                 }
+                // Ningún prefijo del módulo es del proyecto: es un paquete
+                // de fuera, y un homónimo propio no pasa de duda.
+                importado_de_fuera = !ligaduras_sitio.is_empty()
+                    && ligaduras_sitio.iter().all(|(spec, imp)| {
+                        let raiz = spec.split('.').next().unwrap_or_default();
+                        imp != "*" && !raiz.is_empty() && !modulos_py.contains_key(raiz)
+                    });
             }
         }
         // `x.m` con el tipo de `x` conocido: su método. Si es un campo o el
@@ -2870,6 +2878,7 @@ fn resolve(
                 // `refer_sin_rust`. Sin marca (hechos anteriores a
                 // 19FG/19FK) el sitio se lee como hasta hoy.
                 receptor_desconocido
+                    || importado_de_fuera
                     || sin_metodo
                     || mod_py_marcado.is_some()
                     || mod_py_relativo.is_some(),
@@ -7862,6 +7871,8 @@ fn refer_sin_rust(
         }
     }
 
+    // La función interna de más arriba ya es la que el sitio alcanza.
+    let nombrable = |t: SymId| interna.is_some() || idx.nombrable_suelto(t, rel, line);
     // T-RUST-19C: la fila TypeScript filtra el pase global (reglas 0 y 2).
     // En Python, un nombre suelto declarado en el nivel superior del propio
     // archivo es ese: ningún homónimo de otro archivo compite.
@@ -7902,7 +7913,12 @@ fn refer_sin_rust(
         && targets.len() == 1
         && (debil_si_libre && idx.es_objetivo_tras_punto(targets[0])
             || ts.is_some() && idx.es_metodo(targets[0]));
-    let unambiguous = targets.len() == 1 && !debil_libre;
+    // Python: el nombre viene de un paquete de fuera, o solo hay un método
+    // que este sitio no puede nombrar. Queda como duda.
+    let ajeno_py = lexico
+        && fam_sitio == Some("python")
+        && (debil_si_libre || targets.iter().any(|&t| !nombrable(t)));
+    let unambiguous = targets.len() == 1 && !debil_libre && !ajeno_py;
     let cuota = fuerza / targets.len() as f64;
     let metodo_nativo = !lexico && is_builtin_method(name);
     out.begin_site(

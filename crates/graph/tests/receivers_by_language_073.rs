@@ -272,3 +272,36 @@ fn py_a_function_inside_another_is_only_visible_there() {
     );
     assert_eq!(users(&g, "use_it.py", 2, "inner"), set(&["outer"]));
 }
+
+#[test]
+fn py_a_bare_name_never_means_a_method() {
+    let g = py("glaze = object()\n\n\ndef start():\n    return glaze.x\n\n\ndef other():\n    return get.level\n");
+    assert_eq!(users(&g, "kiln.py", 8, "get"), set(&[]));
+}
+
+#[test]
+fn py_a_method_is_named_bare_inside_the_body_of_its_class() {
+    let g = py(
+        "class Vat:\n    @property\n    def depth(self):\n        return 1\n\n    \
+         @depth.setter\n    def depth(self, v):\n        pass\n\n    \
+         def pour(self):\n        return 2\n\n    tip = pour\n",
+    );
+    let used = |line: u32, name: &str| {
+        g.strong_edges
+            .values()
+            .flatten()
+            .any(|id| is(id, "use_it.py", line, name))
+    };
+    assert!(used(10, "pour"), "alias in the class body");
+}
+
+#[test]
+fn py_a_name_imported_from_outside_is_not_a_homonym_of_the_project() {
+    let kiln = "def stoke(x):\n    return x\n";
+    let from = |module: &str| {
+        let use_it = format!("from {module} import stoke\n\n\ndef start():\n    return stoke(1)\n");
+        graph("python", &[("kiln.py", kiln), ("use_it.py", &use_it)])
+    };
+    assert_eq!(users(&from("kiln"), "kiln.py", 1, "stoke"), set(&["start"]));
+    assert_eq!(users(&from("faraway"), "kiln.py", 1, "stoke"), set(&[]));
+}

@@ -100,7 +100,11 @@ pub(crate) fn linea(n: Node) -> u32 {
 /// Ámbitos abiertos, del más externo al más interno.
 #[derive(Default)]
 pub(crate) struct Ambitos {
-    pila: Vec<HashMap<String, Option<Cadena>>>,
+    /// Las ligaduras vivas de cada nombre, la más interna al final. Una sola
+    /// tabla: buscar no depende de cuántos ámbitos haya abiertos.
+    vivas: HashMap<String, Vec<(usize, Option<Cadena>)>>,
+    /// Los nombres que ligó cada ámbito abierto.
+    pila: Vec<Vec<String>>,
 }
 
 /// Lo que se sabe de un nombre en un punto del archivo.
@@ -114,11 +118,15 @@ pub(crate) enum Ligadura<'a> {
 
 impl Ambitos {
     pub(crate) fn abrir(&mut self) {
-        self.pila.push(HashMap::new());
+        self.pila.push(Vec::new());
     }
 
     pub(crate) fn cerrar(&mut self) {
-        self.pila.pop();
+        for nombre in self.pila.pop().unwrap_or_default() {
+            if let Some(ligaduras) = self.vivas.get_mut(&nombre) {
+                ligaduras.pop();
+            }
+        }
     }
 
     /// Liga en el ámbito más interno. Sin ámbito abierto no liga: un nombre
@@ -127,16 +135,28 @@ impl Ambitos {
         if nombre.is_empty() || nombre == "_" {
             return;
         }
-        if let Some(ambito) = self.pila.last_mut() {
-            ambito.insert(nombre.to_owned(), cadena);
+        let nivel = self.pila.len();
+        let Some(ambito) = self.pila.last_mut() else {
+            return;
+        };
+        if !self.vivas.contains_key(nombre) {
+            self.vivas.insert(nombre.to_owned(), Vec::new());
+        }
+        let ligaduras = self.vivas.get_mut(nombre).expect("recién puesto");
+        match ligaduras.last_mut() {
+            Some((n, ya)) if *n == nivel => *ya = cadena,
+            _ => {
+                ligaduras.push((nivel, cadena));
+                ambito.push(nombre.to_owned());
+            }
         }
     }
 
     pub(crate) fn de(&self, nombre: &str) -> Ligadura<'_> {
-        match self.pila.iter().rev().find_map(|a| a.get(nombre)) {
+        match self.vivas.get(nombre).and_then(|l| l.last()) {
             None => Ligadura::Libre,
-            Some(None) => Ligadura::Desconocida,
-            Some(Some(cadena)) => Ligadura::Conocida(cadena),
+            Some((_, None)) => Ligadura::Desconocida,
+            Some((_, Some(cadena))) => Ligadura::Conocida(cadena),
         }
     }
 }

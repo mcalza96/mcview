@@ -56,6 +56,8 @@ struct Pase<'a> {
     params_tipo: Vec<Vec<(&'a str, Option<String>)>>,
     clases: Vec<Clase>,
     funciones: Vec<Funcion>,
+    /// El objeto del último miembro visitado.
+    objeto: Option<usize>,
     out: Tipos,
 }
 
@@ -73,6 +75,7 @@ pub(crate) fn tipos_ts<'a>(
         params_tipo: Vec::new(),
         clases: Vec::new(),
         funciones: Vec::new(),
+        objeto: None,
         out: Tipos::default(),
     };
     receptor::recorrer(raiz, &mut p);
@@ -919,6 +922,13 @@ impl<'a> Pase<'a> {
         else {
             return;
         };
+        // En `a.b.c()`, `a.b` es un dato: solo cuenta lo que se llama o se
+        // pasa. El objeto se visita justo después de su miembro.
+        let es_objeto = self.objeto == Some(n.id());
+        self.objeto = Some(objeto.id());
+        if es_objeto {
+            return;
+        }
         if self.espacio(objeto).is_some() {
             return;
         }

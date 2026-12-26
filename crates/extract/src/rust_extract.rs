@@ -3196,21 +3196,58 @@ fn macro_bare_idents(token_text: &str) -> Vec<(usize, String)> {
     out
 }
 
-/// Crate dir for a root-relative `rel`, dir-derived: `crates/<dir>/…`, or
-/// `<dir>/…` when the root itself is the `crates/` tree. `None` for
-/// crates-less fixtures (`src/lib.rs`): there is no crate to root at.
-fn crate_dir_of_rel(rel: &str) -> Option<&str> {
-    let parts: Vec<&str> = rel.split('/').collect();
-    if parts.len() >= 4
-        && parts[0] == "crates"
-        && matches!(parts[2], "src" | "tests" | "benches" | "examples")
-    {
-        return Some(parts[1]);
-    }
-    if parts.len() >= 3 && matches!(parts[1], "src" | "tests" | "benches" | "examples") {
-        return Some(parts[0]);
+/// Whether `dir` is one of the directories where Cargo looks for the code
+/// of a package.
+fn is_target_dir(dir: &str) -> bool {
+    matches!(dir, "src" | "tests" | "benches" | "examples")
+}
+
+/// The package directory of a root-relative `rel`, at any depth: what comes
+/// before its first `src/`, `tests/`, `benches/` or `examples/`
+/// (`crates/<dir>`, `<dir>`, `sub/crates/<dir>`). A package under `crates/`
+/// may be named like one of those (`crates/tests/src/lib.rs`), and so may a
+/// top-level one that has a `src/` of its own. `None` for the package at
+/// the root (`src/lib.rs`), which has no directory to be named after.
+///
+/// This is the only place that says which crate a file belongs to: the
+/// extractor names modules with it and the graph resolves paths with it.
+pub fn package_dir_of_rel(rel: &str) -> Option<&str> {
+    let mut start = 0;
+    let mut previous: Option<&str> = None;
+    for part in rel.split('/') {
+        let end = start + part.len();
+        if end == rel.len() {
+            return None; // The file itself.
+        }
+        let next = rel[end + 1..].split_once('/').map(|(dir, _)| dir);
+        let holds_code = next.is_some_and(is_target_dir);
+        if holds_code && previous == Some("crates") {
+            return Some(&rel[..end]);
+        }
+        if is_target_dir(part) {
+            let is_package = previous.is_none() && part != "src" && next == Some("src");
+            return is_package.then(|| &rel[..end]);
+        }
+        if holds_code {
+            return Some(&rel[..end]);
+        }
+        previous = Some(part);
+        start = end + 1;
     }
     None
+}
+
+/// The name of the package directory of `rel` (`crates/<dir>/…` → `<dir>`).
+fn crate_dir_of_rel(rel: &str) -> Option<&str> {
+    package_dir_of_rel(rel).and_then(|dir| dir.rsplit('/').next())
+}
+
+/// `rel` as seen from its own package: `src/…`, `tests/…`.
+pub fn rel_in_package(rel: &str) -> &str {
+    match package_dir_of_rel(rel) {
+        Some(dir) => &rel[dir.len() + 1..],
+        None => rel,
+    }
 }
 
 /// The file's own module segments, without the crate: `src/lib.rs` and
@@ -3220,21 +3257,12 @@ fn crate_dir_of_rel(rel: &str) -> Option<&str> {
 /// own crates; the extra level keeps them off the lib's modules), and
 /// `src/bin/<x>.rs` is a bin root (`[]`). Anything else is `[]`.
 fn file_mods(rel: &str) -> Vec<String> {
-    let mut rest = rel;
-    if let Some(dir) = crate_dir_of_rel(rel) {
-        let under_crates = format!("crates/{dir}/");
-        let bare = format!("{dir}/");
-        if let Some(s) = rest.strip_prefix(under_crates.as_str()) {
-            rest = s;
-        } else if let Some(s) = rest.strip_prefix(bare.as_str()) {
-            rest = s;
-        }
-    }
+    let rest = rel_in_package(rel);
     let (top, tail) = match rest.split_once('/') {
         Some((t, p)) => (t, p),
         None => (rest, ""),
     };
-    if !matches!(top, "src" | "tests" | "benches" | "examples") {
+    if !is_target_dir(top) {
         return Vec::new();
     }
     let mut out: Vec<String> = tail
@@ -3612,6 +3640,27 @@ fn fn_cfg_conds<'a>(
 /// macro is format-string noise more often than a call, and the caller
 /// keeps the name fallback for everything the grammar parses.
 fn macro_call_sites(token_text: &str) -> Vec<(usize, String, Vec<String>)> {
+    macro_path_sites(token_text)
+        .into_iter()
+        .filter(|s| s.is_call)
+        .map(|s| (s.off, s.name, s.segs))
+        .collect()
+}
+
+/// A `::`-qualified path written inside a macro invocation.
+struct MacroPath {
+    /// Byte offset in the token text.
+    off: usize,
+    /// Its last segment.
+    name: String,
+    segs: Vec<String>,
+    /// `a::b::f(`; otherwise it names a value (`a::LIMIT`, `a::TABLE[0]`).
+    is_call: bool,
+}
+
+/// Every `::`-qualified path inside one macro invocation's token tree, in
+/// source order: calls and values.
+fn macro_path_sites(token_text: &str) -> Vec<MacroPath> {
     let clean = blank_strings_and_comments(token_text);
     let bytes = clean.as_bytes();
     let mut out = Vec::new();
@@ -3718,13 +3767,12 @@ fn macro_call_sites(token_text: &str) -> Vec<(usize, String, Vec<String>)> {
                     }
                 }
             }
-            if t < bytes.len() && bytes[t] == b'(' {
-                if let Some(last) = segs.last().cloned() {
-                    out.push((i, last, segs));
-                }
-                i = t + 1;
-                continue;
+            let is_call = t < bytes.len() && bytes[t] == b'(';
+            if let Some(name) = segs.last().cloned() {
+                out.push(MacroPath { off: i, name, segs, is_call });
             }
+            i = if is_call { t + 1 } else { k };
+            continue;
         }
         i = j.max(i + 1);
     }
@@ -5548,7 +5596,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         }
                         nl_prefix.push(nl);
                     }
-                    for (off, name, segs) in macro_call_sites(token_text) {
+                    for MacroPath { off, name, segs, is_call } in macro_path_sites(token_text) {
                         let line = (token.start_position().row + 1) as u32
                             + nl_prefix[off.min(token_text.len())];
                         // Macro interiors resolve only when the qualified
@@ -5561,7 +5609,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         {
                             if p.len() > 1 || same_file.contains(&name) {
                                 ref_sites.push(RefSite {
-                                    is_call: true,
+                                    is_call,
                                     line,
                                     name,
                                     fuerza: 1.0,

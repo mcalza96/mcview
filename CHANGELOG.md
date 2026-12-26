@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   over several lines is followed like one on a single line; what comes from a
   type outside the project is no longer linked to a project method that shares
   its name; and reading a field is not a use of the method with that name.
+- A function named inside a table, a map or any other package- or module-level
+  value now counts whoever uses that value, through as many values as it takes.
+  TypeScript already did it. Go now does it when the value takes several lines,
+  Rust when it is read inside a macro, and Python in every case: a dictionary of
+  handlers, a list, `functools.partial`.
 - `mcview doctor` names the files whose syntax it could not read in full, with
   the line, because uses near that line may be missing. It prints nothing when
   there are none.
@@ -22,6 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Python: a file with a syntax error loses only what surrounds the error, not
   all its uses, and creating an object counts as a use of its `__init__`.
+- Python: a parameter or a local variable that shares its name with an import
+  hides it only inside its function. `def os(self, os)` made `os.chmod` in the
+  rest of the file count as a use of a project method called `chmod`.
+- Rust: a crate in a folder called `core`, `std` or `alloc` is no longer taken
+  for the language's own library, so its functions keep the uses from other
+  crates, and `crate::` starts at the package also when the workspace is not at
+  the root of the repository.
 - `mcview … | head` no longer ends in a panic when the reader closes the pipe
   early. Other printing errors, such as a full disk, still fail (#357).
 

@@ -1695,6 +1695,15 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         let declarado = receptor::Declarado::juntar(&g, facts_by_file, &nombres, &es_go);
         (nombres, declarado)
     });
+    let es_ts = |rel: &str| archivo_es_de(cfg, rel, "typescript");
+    let mut tipado_ts: BTreeMap<&str, receptor::Destinos> = BTreeMap::new();
+    if let Some(ts) = ts_ctx.as_mut() {
+        let nombres = receptor::NombresTs::nuevo(ts, facts_by_file);
+        let declarado = receptor::Declarado::juntar(&g, facts_by_file, &nombres, &es_ts);
+        for (rel, f) in facts_by_file.iter().filter(|(rel, _)| es_ts(rel)) {
+            tipado_ts.insert(rel, declarado.destinos(&g, &nombres, rel, f));
+        }
+    }
     for (rel, file_facts) in facts_by_file {
         // Vista interna de un solo archivo: se suelta al final de la vuelta,
         // así el pico no suma una copia completa de los hechos de todo el repo.
@@ -1713,7 +1722,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             Some((nombres, declarado)) if es_go(rel) => {
                 declarado.destinos(&g, nombres, rel, file_facts)
             }
-            _ => receptor::Destinos::new(),
+            _ => tipado_ts.remove(rel.as_str()).unwrap_or_default(),
         };
         resolve(
             &g,
@@ -1771,6 +1780,9 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // T-RUST-19M: superset con hechos del extractor (`impl_methods`): todo
     // método de trait externo es raíz implícita; el de trait propio vive
     // solo si el trait tiene uso vivo (arista trait → método).
+    if ts_ctx.is_some() {
+        enlazar_metodos_ts(&mut g, &es_ts);
+    }
     if rs_ctx.is_some() {
         enlazar_impl_externa(&mut g);
         if !impl_por_archivo.is_empty() {
@@ -2285,6 +2297,19 @@ fn resolve(
         if solo_ts && (origin == "object-key" || origin == "decl-name") {
             continue;
         }
+        // `x.m` con el tipo de `x` conocido: su método, o ninguno.
+        let mut miembro_ajeno = false;
+        if solo_ts && !*lexico {
+            if let Some(ds) = receptor::en_linea(receptores, *line, name) {
+                for d in &ds {
+                    emitir_receptor(idx, out, rel, *line, name, *fuerza, es_llamada, d);
+                }
+                if !ds.is_empty() {
+                    continue;
+                }
+                miembro_ajeno = true;
+            }
+        }
         // T-RUST-19FA: un sitio marcado (`TS_SPEC_PATH_PREFIX` + spec)
         // no resuelve por módulo: entra por la rama de `path` vacío de
         // abajo, con `spec_marcado` para el filtro de externo.
@@ -2581,7 +2606,7 @@ fn resolve(
             // no un módulo conocido, y no da firmeza por sí solo. La
             // excepción es el paquete propio sin entrada encontrada
             // (19FJ): nombra al proyecto y conserva su lectura.
-            let mut debil_si_libre = !receptor_conocido;
+            let mut debil_si_libre = !receptor_conocido || miembro_ajeno;
             if !externo && !debil_si_libre {
                 if let Some(m) = spec_marcado {
                     match resolver_spec_ts(rel, m, g, &mut ts_ctx.as_deref_mut(), Some(name)) {
@@ -2875,6 +2900,28 @@ fn enlazar_sintetica(g: &mut Graph, src: &str, linea: i64, dst: &str) {
     *g.weights.entry((o.clone(), d.clone())).or_insert(0.0) += 1.0;
     g.call_order.entry(o.clone()).or_default().push((linea, d.clone()));
     g.synthetic_call_order.entry(o).or_default().push((linea, d));
+}
+
+/// Un método de clase vive mientras viva su clase: lo puede llamar un
+/// framework, o alguien cuyo receptor no se pudo leer.
+fn enlazar_metodos_ts(g: &mut Graph, es_ts: &dyn Fn(&str) -> bool) {
+    let mut enlaces: Vec<(String, i64, String)> = Vec::new();
+    for (sid, dueno) in &g.dueno {
+        let Some(m) = g.symbols.get(sid).filter(|m| es_ts(&m.file)) else {
+            continue;
+        };
+        let clase = g.by_file.get(&m.file).into_iter().flatten().find(|c| {
+            g.symbols
+                .get(*c)
+                .is_some_and(|c| c.kind == "class" && c.name == *dueno && c.line <= m.line && m.end <= c.end)
+        });
+        if let Some(clase) = clase {
+            enlaces.push((clase.clone(), m.line, sid.clone()));
+        }
+    }
+    for (src, linea, dst) in enlaces {
+        enlazar_sintetica(g, &src, linea, &dst);
+    }
 }
 
 /// Arista tipo → método de `impl <TraitExterno> for T` (T-RUST-18E): el
@@ -6346,6 +6393,8 @@ fn directos_por_nombre(g: &Graph, archivo: &str, nombre: &str) -> Vec<String> {
         .unwrap_or_default()
         .into_iter()
         .filter(|sid| g.symbols.get(sid).is_some_and(|s| s.name == nombre))
+        // Un método no se nombra suelto ni se importa.
+        .filter(|sid| !g.dueno.contains_key(sid))
         .collect()
 }
 
@@ -6360,7 +6409,7 @@ fn directos_por_default(g: &Graph, archivo: &str) -> Vec<String> {
             g.by_file.get(archivo)?.iter().find_map(|sid| {
                 g.symbols
                     .get(sid)
-                    .is_some_and(|s| s.name == nombre)
+                    .is_some_and(|s| s.name == nombre && !g.dueno.contains_key(sid))
                     .then(|| sid.clone())
             })
         })
@@ -6830,7 +6879,7 @@ fn seguir_cadena(
             if let Some(lst) = g.by_file.get(&arch) {
                 for sid in lst {
                     if let Some(s) = g.symbols.get(sid) {
-                        if idx.es_exportado(&arch, &s.name) {
+                        if idx.es_exportado(&arch, &s.name) && !g.dueno.contains_key(sid) {
                             destinos.insert(sid.clone());
                         }
                     }
@@ -7255,6 +7304,14 @@ fn filtrar_ts(
 ) -> Vec<SymId> {
     let rel_id = idx.file_sym(rel);
     let mut mismos: Vec<SymId> = Vec::new();
+    // Un nombre suelto nunca es un método.
+    let libres: Vec<SymId>;
+    let targets = if f.lexico && targets.iter().any(|&t| idx.es_metodo(t)) {
+        libres = targets.iter().copied().filter(|&t| !idx.es_metodo(t)).collect();
+        &libres[..]
+    } else {
+        targets
+    };
     // T-RUST-19FA: paquete externo con certeza — el sitio no llega a
     // ningún símbolo de otro archivo, ni firme ni ambiguo; los del
     // propio archivo quedan como hoy.
@@ -7738,10 +7795,11 @@ fn refer_sin_rust(
     // cuando el receptor marcado no lleva al destino (punto 3:
     // receptor importado que no es módulo). Sigue sin tocar a los
     // métodos: un miembro sí se alcanza por su receptor.
+    // En TypeScript un método solo se afirma por el tipo de su receptor.
     let debil_libre = !lexico
-        && debil_si_libre
         && targets.len() == 1
-        && idx.es_objetivo_tras_punto(targets[0]);
+        && (debil_si_libre && idx.es_objetivo_tras_punto(targets[0])
+            || ts.is_some() && idx.es_metodo(targets[0]));
     let unambiguous = targets.len() == 1 && !debil_libre;
     let cuota = fuerza / targets.len() as f64;
     let metodo_nativo = !lexico && is_builtin_method(name);

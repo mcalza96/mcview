@@ -11,8 +11,9 @@
 //! contenedor que lo envuelve: `[]Caja` es una lista, un mapa o un canal de
 //! `Caja`.
 
-use mcview_facts::ReceiverStep;
+use mcview_facts::{DeclField, DeferredReceiver, FnReturn, ReceiverStep};
 use std::collections::HashMap;
+use tree_sitter::Node;
 
 /// Marca de contenedor en un tipo escrito, y nombre del paso que entra a él.
 pub(crate) const ELEMENTO: &str = "[]";
@@ -21,10 +22,54 @@ pub(crate) const ELEMENTO: &str = "[]";
 pub(crate) const BASE: &str = "<base>";
 /// `DeclField::variant` de un tipo cuyos métodos pone otro: una interfaz.
 pub(crate) const ABIERTO: &str = "<abierto>";
+/// Final de un nombre que se llama: `crear()` es lo que devuelve `crear`, y
+/// el campo `m()` de una interfaz, lo que devuelve su método `m`.
+pub(crate) const LLAMADA: &str = "()";
 /// Tope de pasos: el mismo que aplica el grafo.
 const TOPE: usize = 8;
 
 pub(crate) type Cadena = Vec<ReceiverStep>;
+
+/// Lo que un extractor cuenta de los tipos de un archivo.
+#[derive(Default)]
+pub(crate) struct Tipos {
+    pub decl_fields: Vec<DeclField>,
+    pub fn_returns: Vec<FnReturn>,
+    pub deferred_receivers: Vec<DeferredReceiver>,
+}
+
+impl Tipos {
+    /// Un campo de `owner`, o con `variant` su base o que es abierto.
+    pub(crate) fn campo(&mut self, owner: &str, variant: &str, field: &str, tipo: String) {
+        if owner.is_empty() {
+            return;
+        }
+        self.decl_fields.push(DeclField {
+            owner: owner.to_owned(),
+            variant: variant.to_owned(),
+            field: field.to_owned(),
+            type_name: nombre_de(&tipo).to_owned(),
+            type_path: tipo,
+            ..DeclField::default()
+        });
+    }
+
+    /// Lo que devuelve una función, o lo que vale una variable de módulo.
+    pub(crate) fn retorno(&mut self, line: u32, name: &str, owner: &str, tipo: String) {
+        self.fn_returns.push(FnReturn {
+            line,
+            name: name.to_owned(),
+            owner: owner.to_owned(),
+            type_name: nombre_de(&tipo).to_owned(),
+            type_path: tipo,
+            ..FnReturn::default()
+        });
+    }
+}
+
+pub(crate) fn linea(n: Node) -> u32 {
+    n.start_position().row as u32 + 1
+}
 
 /// Ámbitos abiertos, del más externo al más interno.
 #[derive(Default)]
@@ -92,6 +137,20 @@ pub(crate) fn libre(nombre: &str, modulo: &str) -> Cadena {
         module: modulo.to_owned(),
         unwrapped: true,
     }]
+}
+
+/// La cadena como un solo tipo escrito, si cabe en uno.
+pub(crate) fn escribir(cadena: &[ReceiverStep]) -> Option<String> {
+    match cadena {
+        [ReceiverStep::Root { path, .. }] => Some(path.clone()),
+        [ReceiverStep::FreeReturn { name, module, .. }] if module.is_empty() => {
+            Some(format!("{name}{LLAMADA}"))
+        }
+        [ReceiverStep::FreeReturn { name, module, .. }] => {
+            Some(format!("{module}::{name}{LLAMADA}"))
+        }
+        _ => None,
+    }
 }
 
 fn con(mut cadena: Cadena, paso: ReceiverStep) -> Option<Cadena> {

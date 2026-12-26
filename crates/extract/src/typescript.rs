@@ -27,9 +27,10 @@
 //! finds no Python def and yields `[]` for every TS file.
 
 use crate::children_of;
+use crate::ts_receptores;
 use mcview_facts::{
     AwaitStep, ConstMember, ConstTable, ConstUse, DecoratorEntry, FileFacts, FunctionWaits,
-    ImportBinding, LocaleScope, Reexport, RefSite, SkeletonEntry, SuspenseBoundary, SymbolFact,
+    ImportBinding, LocaleScope, MethodOwner, Reexport, RefSite, SkeletonEntry, SuspenseBoundary, SymbolFact,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
@@ -3562,10 +3563,13 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     // Inventory, walk order first (`ts.py:_build` step 1).
     let mut symbols_walk: Vec<SymbolFact> = Vec::new();
     let mut por_nodo: BTreeMap<(u32, String), Node> = BTreeMap::new();
+    let mut method_owners: Vec<MethodOwner> = Vec::new();
     for &n in &nodes {
         let kind = if let Some(k) = declares_kind(n.kind()) {
             k
         } else if n.kind() == "variable_declarator" && is_functional(n, src) {
+            "function"
+        } else if ts_receptores::es_metodo(n, src) {
             "function"
         } else {
             continue;
@@ -3577,14 +3581,26 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         if bajo_augmentacion(n, &augmentacion) {
             continue;
         }
-        let Some(name) = declared_name(n, src).filter(|s| !s.is_empty()) else {
+        let miembro = ts_receptores::nombre_miembro(n, src).map(str::to_owned);
+        let Some(name) = miembro.clone().or_else(|| declared_name(n, src)).filter(|s| !s.is_empty())
+        else {
             continue;
         };
         if firmas_suprimidas.contains(&n.id()) {
             continue;
         }
-        let line = (n.start_position().row + 1) as u32;
+        let line = match miembro {
+            Some(_) => ts_receptores::linea_de_miembro(n),
+            None => (n.start_position().row + 1) as u32,
+        };
         let end = (n.end_position().row + 1) as u32;
+        if miembro.is_some() {
+            method_owners.push(MethodOwner {
+                line,
+                name: name.clone(),
+                owner: ts_receptores::clase_de(n, src).unwrap_or_default().to_owned(),
+            });
+        }
         por_nodo.insert((line, name.clone()), n);
         symbols_walk.push(SymbolFact {
             name,
@@ -4200,6 +4216,14 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                     }
                 }
             }
+            // `this.#x`: solo se nombra dentro de su clase.
+            "private_property_identifier" if !es_declaracion_de_propiedad(n) => add(
+                n,
+                ATTRIBUTE_WEIGHT,
+                false,
+                propiedad_llamada(n),
+                &mut ref_sites,
+            ),
             "shorthand_property_identifier" => {
                 add_estatico(n, 1.0, true, false, &mut ref_sites)
             }
@@ -4379,6 +4403,14 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         &valores_tabla,
         &augmentacion,
     );
+    // Qué tipo tiene cada receptor (`x` en `x.m()`).
+    let mut nombres: ts_receptores::Importados = BTreeMap::new();
+    for (local, (importado, spec)) in valor_importado.iter().chain(&tipos) {
+        nombres.entry(local).or_insert((importado, spec));
+    }
+    let mut espacios = espacios_ns.clone();
+    espacios.extend(espacios_tipo_ns.clone());
+    let tipado = ts_receptores::tipos_ts(root, src, &nombres, &espacios);
     Some(FileFacts {
         symbols,
         locales,
@@ -4397,7 +4429,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         ambient: ambiente,
         reexports: reexps,
         impl_methods: Vec::new(),
-        method_owners: Vec::new(),
+        method_owners,
         cfg_conds: Vec::new(),
         // T-RUST-19AE retorno M-722: solo la fila Rust registra usos de
         // macro de otro archivo.
@@ -4405,10 +4437,10 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         waits: esperas,
         suspense: bordes,
         directive: directriz,
-        decl_fields: Vec::new(),
+        decl_fields: tipado.decl_fields,
         pattern_receivers: Vec::new(),
-        deferred_receivers: Vec::new(),
-        fn_returns: Vec::new(),
+        deferred_receivers: tipado.deferred_receivers,
+        fn_returns: tipado.fn_returns,
         type_aliases: Vec::new(),
         const_tables,
         const_uses,
@@ -4443,6 +4475,8 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
     let mut bordes: Vec<SuspenseBoundary> = Vec::new();
     let mut const_tables: Vec<ConstTable> = Vec::new();
     let mut const_uses: Vec<ConstUse> = Vec::new();
+    // Dueños de métodos y tipos de receptor de las islas.
+    let mut tipado: (Vec<MethodOwner>, Vec<_>, Vec<_>, Vec<_>) = Default::default();
     for (code, base) in astro_chunks(src) {
         if code.trim().is_empty() {
             continue;
@@ -4451,6 +4485,19 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
             continue;
         };
         modulo = modulo || facts.is_module;
+        tipado.0.extend(facts.method_owners.drain(..).map(|mut m| {
+            m.line += base;
+            m
+        }));
+        tipado.1.append(&mut facts.decl_fields);
+        tipado.2.extend(facts.deferred_receivers.drain(..).map(|mut d| {
+            d.line += base;
+            d
+        }));
+        tipado.3.extend(facts.fn_returns.drain(..).map(|mut r| {
+            r.line += base;
+            r
+        }));
         for (local, importado) in std::mem::take(&mut facts.alias) {
             alias.entry(local).or_insert(importado);
         }
@@ -4537,7 +4584,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         ambient: ambiente.into_iter().collect(),
         reexports: reexps,
         impl_methods: Vec::new(),
-        method_owners: Vec::new(),
+        method_owners: tipado.0,
         cfg_conds: Vec::new(),
         // T-RUST-19AE retorno M-722: solo la fila Rust registra usos de
         // macro de otro archivo.
@@ -4545,10 +4592,10 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         waits: esperas,
         suspense: bordes,
         directive: String::new(),
-        decl_fields: Vec::new(),
+        decl_fields: tipado.1,
         pattern_receivers: Vec::new(),
-        deferred_receivers: Vec::new(),
-        fn_returns: Vec::new(),
+        deferred_receivers: tipado.2,
+        fn_returns: tipado.3,
         type_aliases: Vec::new(),
         const_tables,
         const_uses,

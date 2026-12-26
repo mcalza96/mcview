@@ -6,17 +6,10 @@
 //! tipos de cada receptor que se puede leer. No resuelve nada.
 
 use crate::children_of;
-use crate::receptor::{self, Ambitos, Cadena, Ligadura, ABIERTO, BASE, ELEMENTO};
-use mcview_facts::{DeclField, DeferredReceiver, FnReturn, ImportBinding};
+use crate::receptor::{self, linea, Tipos, Ambitos, Cadena, Ligadura, ABIERTO, BASE, ELEMENTO};
+use mcview_facts::{DeferredReceiver, ImportBinding};
 use std::collections::BTreeMap;
 use tree_sitter::Node;
-
-#[derive(Default)]
-pub(crate) struct TiposGo {
-    pub decl_fields: Vec<DeclField>,
-    pub fn_returns: Vec<FnReturn>,
-    pub deferred_receivers: Vec<DeferredReceiver>,
-}
 
 /// Anidamiento máximo que se sigue dentro de una expresión.
 const HONDO: u8 = 16;
@@ -31,21 +24,21 @@ struct Pase<'a> {
     params_tipo: Vec<Vec<&'a str>>,
     /// Alias de cada `switch x := y.(type)` abierto.
     alias_switch: Vec<Option<&'a str>>,
-    out: TiposGo,
+    out: Tipos,
 }
 
 pub(crate) fn tipos_go<'a>(
     raiz: Node<'a>,
     src: &'a str,
     imports: &'a BTreeMap<String, ImportBinding>,
-) -> TiposGo {
+) -> Tipos {
     let mut p = Pase {
         src,
         imports,
         ambitos: Ambitos::default(),
         params_tipo: Vec::new(),
         alias_switch: Vec::new(),
-        out: TiposGo::default(),
+        out: Tipos::default(),
     };
     let mut cursor = raiz.walk();
     'pase: loop {
@@ -64,10 +57,6 @@ pub(crate) fn tipos_go<'a>(
         }
     }
     p.out
-}
-
-fn linea(n: Node) -> u32 {
-    n.start_position().row as u32 + 1
 }
 
 fn es_declaracion(kind: &str) -> bool {
@@ -350,16 +339,8 @@ impl<'a> Pase<'a> {
             let texto = self.texto(nombre);
             if !de_paquete {
                 self.ambitos.ligar(texto, tipo);
-            } else if let Some([mcview_facts::ReceiverStep::Root { name, path }]) =
-                tipo.as_deref()
-            {
-                self.out.fn_returns.push(FnReturn {
-                    line: linea(nombre),
-                    name: texto.to_owned(),
-                    type_name: name.clone(),
-                    type_path: path.clone(),
-                    ..FnReturn::default()
-                });
+            } else if let Some(tipo) = tipo.as_deref().and_then(receptor::escribir) {
+                self.out.retorno(linea(nombre), texto, "", tipo);
             }
         }
     }
@@ -452,14 +433,7 @@ impl<'a> Pase<'a> {
             .child_by_field_name("receiver")
             .map(|r| crate::go_extract::receiver_owner(r, self.src))
             .unwrap_or_default();
-        self.out.fn_returns.push(FnReturn {
-            line: linea(n),
-            name: self.texto(nombre).to_owned(),
-            owner,
-            type_name: receptor::nombre_de(&tipo).to_owned(),
-            type_path: tipo,
-            ..FnReturn::default()
-        });
+        self.out.retorno(linea(n), self.texto(nombre), &owner, tipo);
     }
 
     fn anotar_tipo(&mut self, n: Node<'a>) {
@@ -500,14 +474,7 @@ impl<'a> Pase<'a> {
             }
         }
         for (field, variant, t) in filas {
-            self.out.decl_fields.push(DeclField {
-                owner: owner.clone(),
-                variant: variant.to_owned(),
-                field,
-                type_name: receptor::nombre_de(&t).to_owned(),
-                type_path: t,
-                ..DeclField::default()
-            });
+            self.out.campo(&owner, variant, &field, t);
         }
     }
 

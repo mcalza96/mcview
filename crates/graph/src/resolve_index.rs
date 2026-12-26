@@ -490,6 +490,11 @@ impl ResolveIndex {
         true
     }
 
+    /// ¿El símbolo es un método de un tipo?
+    pub(crate) fn es_metodo(&self, id: SymId) -> bool {
+        self.dueno.contains_key(&id)
+    }
+
     pub(crate) fn sym_key(&self, id: SymId) -> &str {
         self.intern.resolve(id)
     }

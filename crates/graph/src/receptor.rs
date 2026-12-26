@@ -6,25 +6,29 @@
 //! escrito en un archivo. Un paso sin respuesta única deja el sitio como
 //! estaba: no se afirma por el nombre solo.
 
-use crate::Graph;
+use crate::{Graph, TsCtx};
 use mcview_facts::{FileFacts, ReceiverStep as Paso};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Contenedor en un tipo escrito; ver `mcview-extract::receptor`.
 const ELEMENTO: &str = "[]";
 const BASE: &str = "<base>";
 const ABIERTO: &str = "<abierto>";
+const LLAMADA: &str = "()";
 const TOPE_PASOS: usize = 8;
 const TOPE_BASES: u8 = 6;
 
 /// Lo único propio de cada lenguaje.
 pub(crate) trait Nombres {
     /// El símbolo de nivel de módulo que `nombre` nombra visto desde `rel`;
-    /// `modulo` es la ruta escrita, o `""`. `None` si no hay uno solo.
+    /// `modulo` es la ruta escrita, o `""`. `None` si no hay uno solo. Una
+    /// variable de módulo que no es símbolo tiene un id propio, que solo
+    /// sirve de clave.
     fn buscar(&self, g: &Graph, rel: &str, modulo: &str, nombre: &str) -> Option<String>;
 
     /// `true` si `modulo::nombre` es con certeza de fuera del proyecto.
-    fn es_externo(&self, rel: &str, modulo: &str, nombre: &str) -> bool;
+    fn es_externo(&self, g: &Graph, rel: &str, modulo: &str, nombre: &str) -> bool;
 }
 
 /// Un tipo tal como se escribió, y dónde.
@@ -129,12 +133,55 @@ impl Declarado {
         out
     }
 
+    /// El tipo de un nombre del módulo: lo que devuelve si es función, el
+    /// suyo si es variable, él mismo si es un tipo.
+    fn valor(
+        &self,
+        g: &Graph,
+        nombres: &dyn Nombres,
+        rel: &str,
+        modulo: &str,
+        nombre: &str,
+        tope: u8,
+    ) -> Option<Tipo> {
+        let Some(id) = nombres.buscar(g, rel, modulo, nombre) else {
+            // Una función de fuera devuelve algo de fuera.
+            return (!modulo.is_empty() && nombres.es_externo(g, rel, modulo, nombre))
+                .then_some(Tipo { id: None, marcas: 0 });
+        };
+        match self.valores.get(&id) {
+            Some(escrito) => self.encontrar_hasta(g, nombres, escrito, tope),
+            // `Caja(…)` construye, `Caja.guardar` nombra el tipo.
+            None => (g.symbols.get(&id)?.kind != "function")
+                .then_some(Tipo { id: Some(id), marcas: 0 }),
+        }
+    }
+
     fn encontrar(&self, g: &Graph, nombres: &dyn Nombres, t: &Escrito) -> Option<Tipo> {
+        self.encontrar_hasta(g, nombres, t, TOPE_BASES)
+    }
+
+    fn encontrar_hasta(
+        &self,
+        g: &Graph,
+        nombres: &dyn Nombres,
+        t: &Escrito,
+        tope: u8,
+    ) -> Option<Tipo> {
         let ruta = t.ruta.trim_start_matches(ELEMENTO);
         let marcas = (t.ruta.len() - ruta.len()) / ELEMENTO.len();
         let (modulo, nombre) = ruta.rsplit_once("::").unwrap_or(("", ruta));
+        if let Some(nombre) = nombre.strip_suffix(LLAMADA) {
+            // Lo que vale o devuelve otro nombre.
+            let mut tipo = self.valor(g, nombres, &t.rel, modulo, nombre, tope.checked_sub(1)?)?;
+            tipo.marcas += marcas;
+            return Some(tipo);
+        }
         let id = nombres.buscar(g, &t.rel, modulo, nombre);
-        (id.is_some() || nombres.es_externo(&t.rel, modulo, nombre)).then_some(Tipo { id, marcas })
+        if id.as_ref().is_some_and(|id| !g.symbols.contains_key(id)) {
+            return None;
+        }
+        (id.is_some() || nombres.es_externo(g, &t.rel, modulo, nombre)).then_some(Tipo { id, marcas })
     }
 
     /// Busca en el tipo y, si no está, en los tipos de los que hereda.
@@ -203,8 +250,15 @@ impl Declarado {
             }
             Paso::MethodReturn { method, .. } => {
                 let t = actual?;
-                let sid = self.metodo(g, nombres, t.propio()?, method)?.into_iter().next()?;
-                self.encontrar(g, nombres, self.valores.get(&sid)?)
+                let id = t.propio()?;
+                if let Some(sid) = self.metodo(g, nombres, id, method) {
+                    return self.encontrar(g, nombres, self.valores.get(sid.first()?)?);
+                }
+                // El método de una interfaz: su firma dice qué devuelve.
+                let clave = format!("{method}{LLAMADA}");
+                let ver = |id: &str| self.campos.get(id)?.get(&clave).cloned();
+                let escrito = self.subiendo(g, nombres, id, &ver, TOPE_BASES)?;
+                self.encontrar(g, nombres, &escrito)
             }
             Paso::AssocReturn { owner, owner_path, method, .. } => {
                 let ruta = if owner_path.is_empty() { owner } else { owner_path };
@@ -217,13 +271,7 @@ impl Declarado {
                 self.encontrar(g, nombres, self.valores.get(&sid)?)
             }
             Paso::FreeReturn { name, module, .. } => {
-                let id = nombres.buscar(g, rel, module, name)?;
-                match self.valores.get(&id) {
-                    Some(escrito) => self.encontrar(g, nombres, escrito),
-                    // `Caja(…)` construye, `Caja.guardar` nombra el tipo.
-                    None => (g.symbols.get(&id)?.kind != "function")
-                        .then_some(Tipo { id: Some(id), marcas: 0 }),
-                }
+                self.valor(g, nombres, rel, module, name, TOPE_BASES)
             }
         }
     }
@@ -237,7 +285,14 @@ impl Declarado {
         hechos: &FileFacts,
     ) -> Destinos {
         let mut out = Destinos::new();
+        // Sin el texto del receptor no se distinguen dos sitios de la misma
+        // línea: si uno queda sin respuesta, no se afirma que el nombre sea
+        // ajeno. Un método encontrado sí vale: esa línea lo usa.
+        let mut mudos: Vec<(i64, String)> = Vec::new();
         for d in &hechos.deferred_receivers {
+            if d.receiver.is_empty() {
+                mudos.push((d.line as i64, d.method.clone()));
+            }
             if d.steps.is_empty() || d.steps.len() > TOPE_PASOS {
                 continue;
             }
@@ -256,6 +311,9 @@ impl Declarado {
                     None => continue,
                 },
             };
+            if d.receiver.is_empty() {
+                mudos.pop();
+            }
             let unicos: BTreeSet<String> = metodos.into_iter().collect();
             out.entry((d.line as i64, d.method.clone()))
                 .or_default()
@@ -265,6 +323,11 @@ impl Declarado {
                     tipo: tipo.id.map(|id| g.symbols[&id].name.clone()).unwrap_or_default(),
                     origen: origen(&d.steps),
                 });
+        }
+        for clave in mudos {
+            if out.get(&clave).is_some_and(|ds| ds.iter().all(|d| d.metodos.is_empty())) {
+                out.remove(&clave);
+            }
         }
         out
     }
@@ -292,9 +355,26 @@ pub(crate) fn elegir<'a>(
     let filas = destinos.get(&(linea, metodo.to_owned()))?;
     let mut iguales = filas
         .iter()
-        .filter(|d| d.receptor.is_empty() || receptor.is_empty() || d.receptor == receptor);
+        .filter(|d| d.receptor.is_empty() || d.receptor == receptor);
     let primero = iguales.next()?;
     iguales.all(|d| d.metodos == primero.metodos).then_some(primero)
+}
+
+/// Los destinos distintos de `(línea, método)` cuando no se guarda el texto
+/// del receptor: la línea los usa todos. `None`: no se sabe.
+pub(crate) fn en_linea<'a>(
+    destinos: &'a Destinos,
+    linea: i64,
+    metodo: &str,
+) -> Option<Vec<&'a Destino>> {
+    let filas = destinos.get(&(linea, metodo.to_owned()))?;
+    let mut distintos: Vec<&Destino> = Vec::new();
+    for d in filas.iter().filter(|d| !d.metodos.is_empty()) {
+        if distintos.iter().all(|v| v.metodos != d.metodos) {
+            distintos.push(d);
+        }
+    }
+    Some(distintos)
 }
 
 /// Go: un nombre vive en su paquete, y un paquete es un directorio. Dos
@@ -343,7 +423,102 @@ impl Nombres for NombresGo {
         self.por_dir.get(dir)?.get(nombre).cloned()
     }
 
-    fn es_externo(&self, _rel: &str, modulo: &str, _nombre: &str) -> bool {
+    fn es_externo(&self, _g: &Graph, _rel: &str, modulo: &str, _nombre: &str) -> bool {
         !modulo.is_empty() && self.modulo.is_some() && self.dir_de(modulo).is_none()
+    }
+}
+
+/// TypeScript y JavaScript: un nombre vive en su archivo, y un import lo trae
+/// de otro, quizá a través de varios reexportes.
+pub(crate) struct NombresTs<'a> {
+    ctx: RefCell<&'a mut TsCtx>,
+    /// Variables de módulo con tipo conocido que no son símbolos.
+    variables: HashMap<&'a str, BTreeSet<&'a str>>,
+    vistos: RefCell<HashMap<(String, String, String), Option<String>>>,
+}
+
+impl<'a> NombresTs<'a> {
+    pub(crate) fn nuevo(ctx: &'a mut TsCtx, hechos: &'a BTreeMap<String, FileFacts>) -> Self {
+        let variables = hechos
+            .iter()
+            .map(|(rel, f)| {
+                let sueltas = f.fn_returns.iter().filter(|r| r.owner.is_empty());
+                (rel.as_str(), sueltas.map(|r| r.name.as_str()).collect())
+            })
+            .collect();
+        NombresTs { ctx: RefCell::new(ctx), variables, vistos: RefCell::default() }
+    }
+
+    /// Lo que declara el archivo mismo con ese nombre.
+    fn propio(&self, g: &Graph, rel: &str, nombre: &str) -> Option<String> {
+        let mut hay = crate::directos_por_nombre(g, rel, nombre)
+            .into_iter()
+            .filter(|sid| g.top_level.contains(sid));
+        match (hay.next(), hay.next()) {
+            (Some(uno), None) => Some(uno),
+            (None, _) => self
+                .variables
+                .get(rel)?
+                .contains(nombre)
+                .then(|| format!("{rel}#{nombre}")),
+            _ => None,
+        }
+    }
+
+    fn importado(&self, g: &Graph, rel: &str, modulo: &str, nombre: &str) -> Option<String> {
+        let mut ctx = self.ctx.borrow_mut();
+        let mut resolver = |rel: &str, spec: &str, nombre: &str| {
+            crate::resolver_spec_ts(rel, spec, g, &mut Some(&mut **ctx), Some(nombre))
+        };
+        let mut pila = vec![(resolver(rel, modulo, nombre)?, nombre.to_owned())];
+        let mut vistos: BTreeSet<(String, String)> = BTreeSet::new();
+        while let Some((archivo, buscado)) = pila.pop() {
+            if vistos.len() > crate::TOPE_REEXPORT * TOPE_PASOS
+                || !vistos.insert((archivo.clone(), buscado.clone()))
+            {
+                continue;
+            }
+            let local = match buscado.as_str() {
+                "default" => g.default_exports.get(&archivo).and_then(|n| n.first()).or(Some(&buscado)),
+                b => g.export_aliases.get(&archivo).and_then(|m| m.get(b)).or(Some(&buscado)),
+            };
+            if let Some(id) = local.and_then(|n| self.propio(g, &archivo, n)) {
+                return Some(id);
+            }
+            for (exp, orig, spec) in g.reexports.get(&archivo).into_iter().flatten() {
+                let sigue = match (exp.as_str(), orig.as_str()) {
+                    ("*", _) if buscado != "default" => &buscado,
+                    (e, o) if e == buscado && o != "*" => orig,
+                    _ => continue,
+                };
+                if let Some(sig) = resolver(&archivo, spec, sigue) {
+                    pila.push((sig, sigue.clone()));
+                }
+            }
+        }
+        None
+    }
+}
+
+impl Nombres for NombresTs<'_> {
+    fn buscar(&self, g: &Graph, rel: &str, modulo: &str, nombre: &str) -> Option<String> {
+        if modulo.is_empty() {
+            return self.propio(g, rel, nombre);
+        }
+        let clave = (rel.to_owned(), modulo.to_owned(), nombre.to_owned());
+        if let Some(hit) = self.vistos.borrow().get(&clave) {
+            return hit.clone();
+        }
+        let id = self.importado(g, rel, modulo, nombre);
+        self.vistos.borrow_mut().insert(clave, id.clone());
+        id
+    }
+
+    fn es_externo(&self, g: &Graph, rel: &str, modulo: &str, nombre: &str) -> bool {
+        if modulo.is_empty() {
+            // Un nombre que nadie declara aquí es del lenguaje (`Date`).
+            return !nombre.is_empty() && !g.by_name.contains_key(nombre);
+        }
+        self.ctx.borrow_mut().es_externo_cierto(rel, modulo)
     }
 }

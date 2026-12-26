@@ -628,9 +628,13 @@ fn impacto_evidence_linea(imp: &mcview_views::orient::SymbolImpact) -> String {
     )
 }
 
+/// Files reached only through a type that the text output names.
+const MAX_TYPE_ONLY: usize = 10;
+
 /// `--orient <file>::<symbol> --impact` in text (T-RUST-19EZ, since
 /// 0.7.0): only the symbol header and the chain — product first, the
-/// rest apart with its own total, every row (no cap), and a
+/// rest apart with its own total, every row (no cap, except for what is
+/// reached only through a type), and a
 /// `not assured` section only when there is something to warn about.
 fn print_impact(
     impacts: &[mcview_views::orient::SymbolImpact],
@@ -703,8 +707,14 @@ fn print_impact(
                  trait, but no use of this function was seen there; check before counting them:",
                 t.product_total, t.other_total
             );
-            for r in t.product.iter().chain(&t.other) {
+            // A widely used type would bury the files that do use the
+            // function: the nearest ones here, all of them in `--json`.
+            for r in t.product.iter().chain(&t.other).take(MAX_TYPE_ONLY) {
                 println!("    {}", impacto_linea(r));
+            }
+            let resto = (t.product_total + t.other_total).saturating_sub(MAX_TYPE_ONLY);
+            if resto > 0 {
+                println!("    … and {resto} more files (`--json` lists them)");
             }
         }
         println!("{}", impacto_evidence_linea(imp));

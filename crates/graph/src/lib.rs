@@ -458,7 +458,7 @@ fn linea_es_pub(lineas: &[String], linea: i64) -> bool {
 /// `pub`, `pub(crate)`, `pub(super)`, otra cosa (privada) o sin dato.
 /// Atributos en la misma línea se saltean, como en [`linea_es_pub`];
 /// `pub(in …)` no se clasifica (sin afirmación desde fuera).
-fn vis_declaracion(lineas: &[String], linea: i64) -> reexports::VisMod {
+fn vis_declaracion(lineas: &[&str], linea: i64) -> reexports::VisMod {
     use reexports::VisMod;
     let Some(ln) = linea
         .checked_sub(1)
@@ -963,17 +963,15 @@ impl RsCtx {
         g: &Graph,
         rels: &BTreeSet<String>,
     ) {
-        let mut fuentes: BTreeMap<String, String> = BTreeMap::new();
-        for rel in rels {
-            if rel.ends_with(".rs") {
-                if let Ok(src) = std::fs::read_to_string(root.join(rel)) {
-                    fuentes.insert(rel.clone(), src);
-                }
-            }
-        }
+        use rayon::prelude::*;
+        let fuentes: BTreeMap<String, String> = rels
+            .par_iter()
+            .filter(|rel| rel.ends_with(".rs"))
+            .filter_map(|rel| Some((rel.clone(), std::fs::read_to_string(root.join(rel)).ok()?)))
+            .collect();
         let mut declarados: BTreeMap<String, BTreeMap<String, reexports::VisMod>> =
             BTreeMap::new();
-        let mut cache_lineas: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut cache_lineas: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for (sid, s) in &g.symbols {
             if !g.top_level.contains(sid) || g.dueno.contains_key(sid) {
                 continue;
@@ -982,8 +980,8 @@ impl RsCtx {
             let vis = match fuentes.get(&s.file) {
                 Some(src) => {
                     let lineas = cache_lineas
-                        .entry(s.file.clone())
-                        .or_insert_with(|| src.lines().map(|l| l.to_owned()).collect());
+                        .entry(s.file.as_str())
+                        .or_insert_with(|| src.lines().collect());
                     vis_declaracion(lineas, s.line)
                 }
                 None => reexports::VisMod::Desconocida,

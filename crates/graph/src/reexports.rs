@@ -1000,6 +1000,7 @@ pub(crate) fn cargar_globs(
     BTreeMap<String, BTreeMap<String, String>>,
     BTreeMap<String, Vec<String>>,
 ) {
+    use rayon::prelude::*;
     let mut usos: BTreeMap<String, Vec<UsoMod>> = BTreeMap::new();
     let mut contextos: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut modulos: BTreeSet<String> = BTreeSet::new();
@@ -1010,15 +1011,20 @@ pub(crate) fn cargar_globs(
     for m in declarados.keys() {
         prefijos_modulo(m, &mut modulos);
     }
-    for (rel, src) in fuentes {
-        let filemod = modulo_de_rel(rel);
+    // Desarmar cada archivo es lo caro y no depende de los demás.
+    let crudos: Vec<(&String, Vec<String>, Vec<UsoCrudo>)> = fuentes
+        .par_iter()
+        .map(|(rel, src)| {
+            let filemod = modulo_de_rel(rel);
+            let usos = if src.contains("use") { usos_en_modulos(src, &filemod) } else { Vec::new() };
+            (rel, filemod, usos)
+        })
+        .collect();
+    for (rel, filemod, crudos_archivo) in crudos {
         prefijos_modulo(&filemod.join("::"), &mut modulos);
         let contextos_archivo = contextos.entry(rel.clone()).or_default();
         contextos_archivo.insert(filemod.join("::"));
-        if !src.contains("use") {
-            continue;
-        }
-        for crudo in usos_en_modulos(src, &filemod) {
+        for crudo in crudos_archivo {
             let ctx = crudo.contexto.join("::");
             prefijos_modulo(&ctx, &mut modulos);
             contextos_archivo.insert(ctx.clone());

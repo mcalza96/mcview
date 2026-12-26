@@ -17,6 +17,7 @@ mod std_methods;
 mod delta;
 mod edge_store;
 mod intern;
+mod receptor;
 mod reexports;
 mod resolve_index;
 
@@ -1483,7 +1484,11 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             );
         }
         // T-RUST-19EB: campos declarados para los receptores diferidos.
+        // Los demás lenguajes los leen en `receptor`.
         for d in &facts.decl_fields {
+            if !archivo_es_de(cfg, rel, "rust") {
+                break;
+            }
             if d.owner.is_empty() || d.type_path.is_empty() {
                 continue;
             }
@@ -1682,6 +1687,14 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // vacío por archivo): sus memos de resolución valen entre archivos.
     let go_seed = go_ctx.as_ref().map(|_| GoCtx::load(&cfg.root));
     let mut root_acc = RootAccum::default();
+    // Receptores con tipo: la regla es una sola (`receptor`); cada lenguaje
+    // aporta cómo se busca un nombre.
+    let es_go = |rel: &str| archivo_es_de(cfg, rel, "go");
+    let tipado_go = go_ctx.as_ref().map(|go| {
+        let nombres = receptor::NombresGo::nuevo(&g, go.modulo.clone(), &es_go);
+        let declarado = receptor::Declarado::juntar(&g, facts_by_file, &nombres, &es_go);
+        (nombres, declarado)
+    });
     for (rel, file_facts) in facts_by_file {
         // Vista interna de un solo archivo: se suelta al final de la vuelta,
         // así el pico no suma una copia completa de los hechos de todo el repo.
@@ -1696,6 +1709,12 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             site_suppressed: false,
         };
         let mut go = go_seed.clone();
+        let receptores = match &tipado_go {
+            Some((nombres, declarado)) if es_go(rel) => {
+                declarado.destinos(&g, nombres, rel, file_facts)
+            }
+            _ => receptor::Destinos::new(),
+        };
         resolve(
             &g,
             &idx,
@@ -1712,6 +1731,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             &alias_tipos,
             &modulos_py,
             &py_enlaces,
+            &receptores,
         );
     }
     drop(alias_by_file);
@@ -1862,6 +1882,7 @@ fn resolve(
     alias_tipos: &TypeAliasIndex,
     modulos_py: &BTreeMap<String, Vec<String>>,
     py_enlaces: &BTreeMap<String, Vec<mcview_facts::PyImport>>,
+    receptores: &receptor::Destinos,
 ) {
     // T-RUST-19FR: en multilenguaje las reglas y los contextos son los
     // del lenguaje de este archivo; fuera de él, los del declarado. La
@@ -2711,8 +2732,22 @@ fn resolve(
         // T-RUST-19AM: la fila Go no usa el pase global genérico;
         // resuelve por paquete (directorio) e imports del `go.mod`.
         if let Some(go) = go_ctx.as_mut() {
+            // El tipo se conoce y no tiene ese método: el homónimo de
+            // otro tipo queda como duda, nunca firme.
+            let mut ajeno = false;
+            let receptor = path.strip_suffix(name).and_then(|p| p.strip_suffix('.'));
+            if let Some(op) = receptor {
+                if let Some(d) = receptor::elegir(receptores, *line, name, op) {
+                    if !d.metodos.is_empty() {
+                        emitir_receptor(idx, out, rel, *line, name, *fuerza, es_llamada, d);
+                        continue;
+                    }
+                    ajeno = true;
+                }
+            }
             refer_go(
                 g, idx, out, rel, facts, go, *line, name, *fuerza, *lexico, path, es_llamada,
+                ajeno,
             );
         } else {
             refer(
@@ -8077,6 +8112,33 @@ fn destinos_en_dir(
     out
 }
 
+/// Emite el uso de un método cuyo receptor tiene tipo conocido, igual en
+/// todos los lenguajes.
+#[allow(clippy::too_many_arguments)]
+fn emitir_receptor(
+    idx: &ResolveIndex,
+    out: &mut BuildOut<'_>,
+    rel: &str,
+    linea: i64,
+    nombre: &str,
+    fuerza: f64,
+    es_llamada: bool,
+    d: &receptor::Destino,
+) {
+    let dueno = idx.owner(rel, linea);
+    let snap = out.snap_site(dueno, linea, nombre, false, es_llamada);
+    let destinos = sym_ids(idx, d.metodos.clone());
+    if !destinos.is_empty() {
+        let cuota = fuerza / destinos.len() as f64;
+        let firme = idx.one_destination(&destinos);
+        out.begin_site(nombre, d.origen, Some(d.tipo.clone()));
+        out.emit_symbol_edges(
+            dueno, rel, linea, &destinos, &[], cuota, cuota, firme, false,
+        );
+    }
+    out.finish_site(snap, "unresolved", None);
+}
+
 /// Emite la arista Go ya resuelta (dueño u `module_refs` a nivel de
 /// archivo), con la misma cola que `refer`: destino único ⇒ firme y
 /// orden de llamada, salvo método nativo.
@@ -8157,11 +8219,12 @@ fn refer_go(
     lexico: bool,
     camino: &str,
     es_llamada: bool,
+    ajeno: bool,
 ) {
     // T-RUST-19BE: foto de entrada/salida del sitio.
     let snap = out.snap_site(idx.owner(rel, linea), linea, nombre, lexico, es_llamada);
     refer_go_inner(
-        g, idx, out, rel, facts, go, linea, nombre, fuerza, lexico, camino,
+        g, idx, out, rel, facts, go, linea, nombre, fuerza, lexico, camino, ajeno,
     );
     out.finish_site(snap, "unresolved", None);
 }
@@ -8179,6 +8242,7 @@ fn refer_go_inner(
     fuerza: f64,
     lexico: bool,
     camino: &str,
+    ajeno: bool,
 ) {
     if lexico {
         if let Some(src) = idx.owner(rel, linea) {
@@ -8296,16 +8360,28 @@ fn refer_go_inner(
             }
         }
     };
+    // `F()` y `pkg.F()` nunca nombran un método, y `x.F` nunca una función
+    // suelta: si hay de los dos, sobran los que la forma no puede nombrar.
+    let quiere_metodo = desconocido;
+    let calzan: Vec<String> = destinos
+        .iter()
+        .filter(|sid| g.dueno.contains_key(*sid) == quiere_metodo)
+        .cloned()
+        .collect();
+    let destinos = if calzan.is_empty() { destinos } else { calzan };
     // T-RUST-19FG (punto 2, Go): `valor.nombre` con receptor
     // desconocido y destinos que son todos funciones libres queda
     // ambiguo; un método entre los destinos conserva lo de hoy.
-    let debil = desconocido
-        && !destinos.is_empty()
-        && destinos.iter().all(|sid| {
-            g.symbols.get(sid).is_some_and(|s| {
-                s.kind == "function" && g.top_level.contains(sid) && !g.dueno.contains_key(sid)
-            })
-        });
+    let debil = ajeno
+        || desconocido
+            && !destinos.is_empty()
+            && destinos.iter().all(|sid| {
+                g.symbols.get(sid).is_some_and(|s| {
+                    s.kind == "function"
+                        && g.top_level.contains(sid)
+                        && !g.dueno.contains_key(sid)
+                })
+            });
     emitir_go(
         idx,
         out,

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `mcview … | head` no longer ends in a panic when the reader closes the pipe
+  early. Other printing errors, such as a full disk, still fail (#357).
+
 ## [0.7.3] - 2026-12-26
 
 `--impact` and `--orient` follow a method call by the type of its receiver, in

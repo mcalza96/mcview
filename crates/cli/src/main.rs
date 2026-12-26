@@ -522,6 +522,17 @@ pub(crate) struct Ctx {
     pub(crate) generated: BTreeSet<String>,
 }
 
+/// The panic only carries text. The error code is checked and not the words,
+/// which on Windows depend on the language of the system.
+fn is_closed_pipe(msg: &str) -> bool {
+    let codes: &[&str] =
+        if cfg!(windows) { &["(os error 232)", "(os error 109)"] } else { &["(os error 32)"] };
+    msg.starts_with("failed printing to stdout:")
+        && codes.iter().any(|c| msg.trim_end().ends_with(c))
+}
+
+/// Closing the pipe early (`mcview … | head -1`) is not an error: exit in
+/// silence. Any other failure while printing, such as a full disk, still is.
 fn install_broken_pipe_hook() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -531,7 +542,7 @@ fn install_broken_pipe_hook() {
             .copied()
             .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
             .unwrap_or("");
-        if msg.starts_with("failed printing to stdout:") {
+        if is_closed_pipe(msg) {
             std::process::exit(0);
         }
         default_hook(info);

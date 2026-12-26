@@ -9,8 +9,7 @@ use std::process::{Command, Stdio};
 
 #[test]
 fn closing_stdout_early_does_not_panic() {
-    let dir = temp_base().join(format!("mcview-broken-pipe-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = fixture("broken-pipe");
     std::fs::create_dir_all(dir.join("src")).expect("src dir");
     write(
         &dir,
@@ -48,11 +47,22 @@ fn closing_stdout_early_does_not_panic() {
         .read_to_string(&mut stderr)
         .expect("read stderr");
     let status = child.wait().expect("wait child");
-    let _ = std::fs::remove_dir_all(&dir);
 
     assert!(
         !stderr.contains("panicked") && !stderr.contains("failed printing to stdout"),
         "stderr should have no panic on broken pipe, got: {stderr}"
     );
     assert!(status.success(), "expected exit 0 on broken pipe, got {status:?}");
+}
+
+/// A full disk is not a closed pipe: the answer was lost and must not look
+/// like a success.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_disk_is_still_an_error() {
+    let full = std::fs::OpenOptions::new().write(true).open("/dev/full").expect("/dev/full");
+    let out = Command::new(bin()).arg("--help").stdout(full).output().expect("mcview runs");
+    assert!(!out.status.success(), "expected an error, got {:?}", out.status);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("failed printing to stdout"), "got: {stderr}");
 }

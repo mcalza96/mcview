@@ -226,7 +226,7 @@ Agents:
   mcview --mcp                        serve the MCP over stdio (JSON-RPC)
   mcview hook [EVENT]                 read a harness event (JSON on stdin) and answer with its orientation
   mcview hook --setup claude|grok|opencode   print the hook config to install, to merge by hand
-  mcview setup [--yes] [--dry-run] [--json] [--hooks] [--no-path] [--remove] [--agents-md]   detect the project and your agents, show the plan and apply it after one confirmation (--yes to skip it); --remove undoes what setup added, keeping mcview.toml and your own changes; --agents-md also adds the mcview block to AGENTS.md
+  mcview setup [--yes] [--dry-run] [--json] [--hooks] [--no-path] [--remove] [--agents-md] [--no-hooks] [--no-agents-md]   detect the project and your agents, show the plan and apply it after one confirmation (--yes to skip it); --remove undoes what setup added, keeping mcview.toml and your own changes; hooks and the mcview block in AGENTS.md (and CLAUDE.md for Claude Code) are included by default (--no-hooks/--no-agents-md leave them out)
   mcview doctor [--json]   read-only checks reusing setup detection: one line per check, with the command that fixes it; exits 1 when there are problems
   mcview skill --setup claude|codex|opencode|grok [--project] [--force] [--json]   install the skill that travels inside the binary
   mcview skill --remove claude|codex|opencode|grok [--project] [--json]   remove it, deleting only manifest-intact files
@@ -235,7 +235,7 @@ Agents:
 
 fn print_help() {
     println!(
-        "Usage: mcview [options] | mcview hook [EVENT] | mcview update [--check] [--json] | mcview skill --setup claude|codex|opencode|grok | mcview setup [--yes] [--dry-run] [--json] [--hooks] [--no-path] [--remove] [--agents-md] | mcview doctor [--json]\n\nThe command for each question:\n{}",
+        "Usage: mcview [options] | mcview hook [EVENT] | mcview update [--check] [--json] | mcview skill --setup claude|codex|opencode|grok | mcview setup [--yes] [--dry-run] [--json] [--hooks] [--no-path] [--remove] [--agents-md] [--no-hooks] [--no-agents-md] | mcview doctor [--json]\n\nThe command for each question:\n{}",
         crate::card::CARD
     );
     print!("{HELP_GROUPS}");

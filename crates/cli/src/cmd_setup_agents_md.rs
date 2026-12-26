@@ -19,6 +19,12 @@
 //! en blanco de separación antes de la marca de inicio (dos si el
 //! archivo no terminaba en salto de línea o ya terminaba en blanco) y
 //! al quitar se va esa separación con el bloque.
+//!
+//! El mismo bloque va en el `CLAUDE.md` de la raíz cuando Claude Code
+//! está detectado (T-RUST-19FU), con las mismas reglas —salvo dos casos
+//! en los que no se agrega nada porque Claude Code ya lee el `AGENTS.md`
+//! del proyecto: `CLAUDE.md` es un enlace al `AGENTS.md` del proyecto, o
+//! ya lo importa con una línea `@AGENTS.md`.
 
 use crate::cmd_setup_path::{Cambio, CambioQuitar};
 use std::path::{Path, PathBuf};
@@ -73,6 +79,31 @@ pub(crate) enum EstadoAgentsMd {
     Malo(String),
     /// Sin proyecto detectado no hay raíz donde buscar el archivo.
     SinProyecto,
+    /// Solo `CLAUDE.md`: Claude Code no está detectado, así que el
+    /// archivo no es asunto de `setup`.
+    SinClaude,
+    /// Solo `CLAUDE.md`: es un enlace al `AGENTS.md` del proyecto; el
+    /// bloque va solo a ese archivo (es el mismo al final del enlace).
+    EnlaceAAgents,
+    /// Solo `CLAUDE.md`: ya importa el `AGENTS.md` del proyecto con una
+    /// línea `@AGENTS.md`; el bloque va solo a ese archivo.
+    ImportaAgents,
+}
+
+impl EstadoAgentsMd {
+    pub(crate) fn etiqueta(&self) -> &'static str {
+        match self {
+            EstadoAgentsMd::Ausente => "absent",
+            EstadoAgentsMd::SinBloque => "no-block",
+            EstadoAgentsMd::YaEsta => "present",
+            EstadoAgentsMd::Actualizable => "outdated",
+            EstadoAgentsMd::Malo(_) => "blocked",
+            EstadoAgentsMd::SinProyecto => "no-project",
+            EstadoAgentsMd::SinClaude => "not-detected",
+            EstadoAgentsMd::EnlaceAAgents => "linked-to-agents-md",
+            EstadoAgentsMd::ImportaAgents => "imports-agents-md",
+        }
+    }
 }
 
 /// El destino del bloque y su estado, para el plan.
@@ -238,18 +269,75 @@ pub(crate) fn sin_bloque(texto: &str) -> Result<Option<String>, String> {
     Ok(Some(out))
 }
 
-/// El estado del `AGENTS.md` de `root` (la raíz del proyecto), sin
-/// escribir nada: un enlace se sigue solo si su destino real queda
-/// dentro de la raíz (`enlace_archivo_dentro`); hacia fuera o roto es
-/// `Malo` y no se toca.
-pub(crate) fn plan_agents_md(root: Option<&Path>) -> PlanAgentsMd {
+/// ¿`texto` importa el `AGENTS.md` del proyecto con una línea
+/// `@AGENTS.md` (con espacios alrededor, como en el ejemplo de Claude
+/// Code)? Es la línea completa recortada, no un `@AGENTS.md` en medio de
+/// una frase.
+fn importa_agents_md(texto: &str) -> bool {
+    texto.lines().any(|l| l.trim() == "@AGENTS.md")
+}
+
+/// Normaliza una ruta sin tocar el disco: saca los `.` y resuelve los
+/// `..` contra el componente normal anterior. Sirve para comparar el
+/// destino de un enlace con `<raíz>/AGENTS.md` aunque el destino todavía
+/// no exista (el enlace puede apuntar a un `AGENTS.md` que `setup` va a
+/// crear).
+fn normalizar(ruta: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for comp in ruta.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            otro => out.push(otro.as_os_str()),
+        }
+    }
+    out
+}
+
+/// ¿El enlace `ruta` apunta al `<raíz>/AGENTS.md`? Compara el destino
+/// resuelto (relativo a la carpeta del enlace) normalizado, y también
+/// las rutas canónicas cuando ambos archivos existen.
+fn enlace_a_agents_md(root: &Path, ruta: &Path) -> bool {
+    let agents = root.join("AGENTS.md");
+    if let (Some(a), Some(b)) = (
+        mcview_facts::worktree::canon(ruta),
+        mcview_facts::worktree::canon(&agents),
+    ) {
+        if a == b {
+            return true;
+        }
+    }
+    let Ok(target) = std::fs::read_link(ruta) else {
+        return false;
+    };
+    let resuelto = if target.is_absolute() {
+        target
+    } else {
+        ruta.parent()
+            .map(|p| p.join(&target))
+            .unwrap_or_else(|| target.clone())
+    };
+    normalizar(&resuelto) == normalizar(&agents)
+}
+
+/// El estado de `<root>/<nombre>` sin escribir nada: un enlace se sigue
+/// solo si su destino real queda dentro de la raíz
+/// (`enlace_archivo_dentro`); hacia fuera o roto es `Malo` y no se toca.
+/// Con `es_claude`, un enlace al `AGENTS.md` del proyecto es
+/// `EnlaceAAgents` y un archivo sin bloque que ya importa `AGENTS.md`
+/// con `@AGENTS.md` es `ImportaAgents`: en ambos casos no se agrega el
+/// bloque porque Claude Code ya lee ese archivo.
+fn plan_archivo(root: Option<&Path>, nombre: &str, es_claude: bool) -> PlanAgentsMd {
     let Some(root) = root else {
         return PlanAgentsMd {
             ruta: None,
             estado: EstadoAgentsMd::SinProyecto,
         };
     };
-    let ruta = root.join("AGENTS.md");
+    let ruta = root.join(nombre);
     let sin = |estado| PlanAgentsMd {
         ruta: Some(ruta.clone()),
         estado,
@@ -262,29 +350,58 @@ pub(crate) fn plan_agents_md(root: Option<&Path>) -> PlanAgentsMd {
         Err(e) => return sin(EstadoAgentsMd::Malo(format!("could not be read ({e})"))),
     };
     if meta.file_type().is_symlink() {
+        if es_claude && enlace_a_agents_md(root, &ruta) {
+            return sin(EstadoAgentsMd::EnlaceAAgents);
+        }
         let root_canon = mcview_facts::worktree::canon(root);
         if !mcview_facts::enlace_archivo_dentro(root_canon.as_deref(), &ruta, true) {
             return sin(EstadoAgentsMd::Malo(
-                "`AGENTS.md` is a symbolic link whose target is outside the \
-                 project (or does not exist); it will not be touched"
-                    .to_owned(),
+                format!(
+                    "`{nombre}` is a symbolic link whose target is outside the \
+                     project (or does not exist); it will not be touched"
+                ),
             ));
         }
     }
     if meta.is_dir() {
         return sin(EstadoAgentsMd::Malo(
-            "`AGENTS.md` is a directory; it will not be touched".to_owned(),
+            format!("`{nombre}` is a directory; it will not be touched"),
         ));
     }
     match std::fs::read_to_string(&ruta) {
         Ok(texto) => sin(match con_bloque(&texto) {
             Ok((_, Cambio::YaEstaba)) => EstadoAgentsMd::YaEsta,
-            Ok((_, Cambio::Agregado)) => EstadoAgentsMd::SinBloque,
+            Ok((_, Cambio::Agregado)) => {
+                if es_claude && importa_agents_md(&texto) {
+                    EstadoAgentsMd::ImportaAgents
+                } else {
+                    EstadoAgentsMd::SinBloque
+                }
+            }
             Ok((_, Cambio::Actualizado)) => EstadoAgentsMd::Actualizable,
             Err(e) => EstadoAgentsMd::Malo(e),
         }),
         Err(e) => sin(EstadoAgentsMd::Malo(format!("could not be read ({e})"))),
     }
+}
+
+/// El estado del `AGENTS.md` de `root` (la raíz del proyecto), sin
+/// escribir nada.
+pub(crate) fn plan_agents_md(root: Option<&Path>) -> PlanAgentsMd {
+    plan_archivo(root, "AGENTS.md", false)
+}
+
+/// El estado del `CLAUDE.md` de `root`, sin escribir nada. Sin Claude
+/// Code detectado el estado es `SinClaude` (el archivo no es asunto de
+/// `setup`, y `--remove` tampoco lo mira como propio).
+pub(crate) fn plan_claude_md(root: Option<&Path>, claude_detectado: bool) -> PlanAgentsMd {
+    if !claude_detectado {
+        return PlanAgentsMd {
+            ruta: root.map(|r| r.join("CLAUDE.md")),
+            estado: EstadoAgentsMd::SinClaude,
+        };
+    }
+    plan_archivo(root, "CLAUDE.md", true)
 }
 
 /// Aplica `con_bloque` sobre el `AGENTS.md` de disco: si el archivo es
@@ -459,6 +576,44 @@ mod tests {
         let plan = plan_agents_md(Some(&proyecto));
         assert!(matches!(plan.estado, EstadoAgentsMd::Malo(_)), "{plan:?}");
         assert_eq!(std::fs::read_to_string(&destino_fuera).unwrap(), "hola\n");
+    }
+
+    #[test]
+    fn claude_sin_detectar_o_sin_importar() {
+        let raiz = crate::tmp_test::fixture("setup-claude-plan");
+        std::fs::create_dir_all(&raiz).unwrap();
+        // Sin Claude Code detectado no es asunto de setup, aunque el
+        // archivo exista.
+        std::fs::write(raiz.join("CLAUDE.md"), "hola\n").unwrap();
+        let plan = plan_claude_md(Some(&raiz), false);
+        assert_eq!(plan.estado, EstadoAgentsMd::SinClaude, "{plan:?}");
+        // Con una línea @AGENTS.md no se agrega el bloque.
+        std::fs::write(raiz.join("CLAUDE.md"), "mío\n@AGENTS.md\n").unwrap();
+        assert_eq!(
+            plan_claude_md(Some(&raiz), true).estado,
+            EstadoAgentsMd::ImportaAgents
+        );
+        // Y sin esa línea, el estado es el del bloque, como en AGENTS.md.
+        std::fs::write(raiz.join("CLAUDE.md"), "mío\n").unwrap();
+        assert_eq!(
+            plan_claude_md(Some(&raiz), true).estado,
+            EstadoAgentsMd::SinBloque
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn claude_enlazado_a_un_agents_que_todavia_no_existe() {
+        // El destino todavía no existe (lo crea setup en el paso de
+        // AGENTS.md): la comparación no puede ser canónica, y aun así el
+        // plan reconoce el enlace al AGENTS.md del proyecto.
+        let raiz = crate::tmp_test::fixture("setup-claude-enlace");
+        std::fs::create_dir_all(&raiz).unwrap();
+        std::os::unix::fs::symlink("AGENTS.md", raiz.join("CLAUDE.md")).unwrap();
+        assert_eq!(
+            plan_claude_md(Some(&raiz), true).estado,
+            EstadoAgentsMd::EnlaceAAgents
+        );
     }
 
     #[test]

@@ -7,7 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The pre-edit shell hook (`mcview hook`, `PreToolUse` on Bash) now also warns when the write target is a Python variable assigned a literal in the same command (`p='…'`, `open(p,'w')`, `p.write_text(`), a shell variable (`$F`, `${F}`, `"$F"`) in a redirection, `tee`, `sed -i` or `cd`, an unquoted `~`/`$HOME` path, or a command on the line after a `cd` (a heredoc is not cut). What the text cannot settle stays silent.
+
 ### Changed
+
+- `mcview setup` now includes the agents' hooks and the `AGENTS.md` block by default (and the same block in `CLAUDE.md` when Claude Code is detected, unless it links to or imports `AGENTS.md`); `--no-hooks` and `--no-agents-md` leave them out, `--hooks` and `--agents-md` are still accepted, and `--remove` also removes the `CLAUDE.md` block.
+- `mcview doctor` now also checks each detected agent's hooks and the project `agent rules` (`AGENTS.md`, and `CLAUDE.md` with Claude Code): missing or different ones are `advice` lines fixed by `mcview setup` (counted in the closing line and in `--json`, without changing the exit code), unreadable files are `problem`s, and installed Codex hooks remind you to approve them with `/hooks`.
 
 - `--orient <file>::<symbol> --impact` lists apart, under `only through a type`
   (`type_only` in JSON), the files reached only because a type or trait is used

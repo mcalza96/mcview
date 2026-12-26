@@ -80,6 +80,11 @@ The rules that keep it out of the way:
   no longer appears in your copy and the note says how many are gone, or that the file exists
   only in the worktree. A worktree with its own index uses it.
 
+`mcview setup` installs these hooks by default for each agent it detects, merged into each
+agent's config with a backup; `mcview setup --no-hooks` leaves them out, and `--hooks` is still
+accepted and changes nothing. A step that fails (an unreadable config, say) does not stop the
+others, and the installed Codex hooks still have to be approved with `/hooks`.
+
 One entry serves every harness: `mcview hook` reads the event as JSON on stdin and replies in the
 shape Claude Code reads. Print the config for yours and merge it by hand:
 

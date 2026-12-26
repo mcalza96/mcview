@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   module or the root package's library name now resolves to the type that
   declares it, so `x.method()` and `Type::function` stay firm even with a
   same-named type elsewhere.
+- Rust: `x.method::<T>()` is read as a method call, like `x.method()`; it no
+  longer links firmly to a same-named function a nearby wildcard brings in.
 - Rust: a name brought in by `use module::*` now resolves like the same name
   written in a `use`, for plain calls, `Type::function` and receiver types.
 - Python: a file with a syntax error loses only what surrounds the error, not

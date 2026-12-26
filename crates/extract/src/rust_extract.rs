@@ -430,6 +430,16 @@ fn ligado_en_fn(
         .is_some_and(|&desde| pos >= desde)
 }
 
+/// The function a call names, without its turbofish: `x.m::<T>()` is as
+/// much a method call on `x` as `x.m()`.
+fn called_function(call: Node) -> Option<Node> {
+    let mut func = call.child_by_field_name("function")?;
+    while func.kind() == "generic_function" {
+        func = func.child_by_field_name("function")?;
+    }
+    Some(func)
+}
+
 /// Whether a call's function is a bare identifier (through turbofish and
 /// parentheses), as opposed to a path (`x::m()`) or a method (`y.x()`),
 /// which keep counting even when a closure binds the name (19EF Do 4).
@@ -1234,7 +1244,7 @@ fn method_receiver_trait<'a>(
     fields: &StructFields<'a>,
     bindings: &mut HashMap<usize, LocalBindings<'a>>,
 ) -> Option<Vec<String>> {
-    let func = call.child_by_field_name("function")?;
+    let func = called_function(call)?;
     if func.kind() != "field_expression" {
         return None;
     }
@@ -1564,7 +1574,7 @@ fn receiver_local_type(
     env: &BTreeMap<String, String>,
     env_origin: &BTreeMap<String, &'static str>,
 ) -> Option<(String, &'static str)> {
-    let func = call.child_by_field_name("function")?;
+    let func = called_function(call)?;
     if func.kind() != "field_expression" {
         return None;
     }
@@ -1581,7 +1591,7 @@ fn receiver_local_type(
 /// `backend::Memory.open()` or the enum in `Mode::Fast.label()`. A name in
 /// capitals (`LIMIT.get()`) is a constant and says nothing about its type.
 fn receiver_unit_value(call: Node, src: &str) -> Option<Vec<String>> {
-    let func = call.child_by_field_name("function")?;
+    let func = called_function(call)?;
     if func.kind() != "field_expression" {
         return None;
     }
@@ -1630,7 +1640,7 @@ fn transparent_base<'a>(mut v: Node<'a>, src: &str) -> Option<Node<'a>> {
 /// cadena de campos (`self.x.m()`) no se tipa aquí: la resuelve
 /// `method_receiver_trait`.
 fn receiver_self_type(call: Node, src: &str, parents: &HashMap<usize, Node>) -> Option<String> {
-    let func = call.child_by_field_name("function")?;
+    let func = called_function(call)?;
     if func.kind() != "field_expression" {
         return None;
     }
@@ -2256,7 +2266,7 @@ fn pattern_field_bindings<'a>(
 /// de la función. Solo manda para un nombre que sale de un patrón de
 /// campo; el resto sigue con el mapa de 19CO.
 fn scoped_receiver(call: Node, src: &str, ft: &FnTypes) -> (Option<String>, ScopedLookup) {
-    let Some(func) = call.child_by_field_name("function") else {
+    let Some(func) = called_function(call) else {
         return (None, ScopedLookup::NotPattern);
     };
     if func.kind() != "field_expression" {
@@ -2568,7 +2578,7 @@ fn deferred_for_call<'a>(
     own_crate: Option<&str>,
     mod_decls: &BTreeSet<String>,
 ) -> Option<(String, Vec<ChainStep>)> {
-    let func = call.child_by_field_name("function")?;
+    let func = called_function(call)?;
     if func.kind() != "field_expression" {
         return None;
     }
@@ -5357,7 +5367,8 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                         // r.registrar()`) no sombrea el método. Las demás
                         // formas (identificador pelado, ruta escrita)
                         // siguen léxicas.
-                        let lexico = !matches!(func.map(|f| f.kind()), Some("field_expression"));
+                        let lexico =
+                            called_function(n).is_none_or(|f| f.kind() != "field_expression");
                         // T-RUST-19BE rework: un constructor de tupla
                         // (`Some(x)`, `Tipo(x)`, `Enum::Variante(x)`) no
                         // es una llamada en Rust. Se reconoce el de este

@@ -767,10 +767,6 @@ fn prefijos_modulo(modulo: &str, out: &mut BTreeSet<String>) {
 struct TablaGlobs {
     usos: BTreeMap<String, Vec<UsoMod>>,
     declarados: BTreeMap<String, BTreeMap<String, VisMod>>,
-    /// T-RUST-19FX: módulos hijos declarados con `mod x;`/`mod x {…}`
-    /// por módulo padre (nombre → visibilidad). Un comodín también
-    /// trae los módulos, no solo lo que el módulo declara como ítems.
-    hijos_mod: BTreeMap<String, BTreeMap<String, VisMod>>,
     modulos: BTreeSet<String>,
     nombre_a_dir: BTreeMap<String, String>,
     crate_dirs: BTreeSet<String>,
@@ -956,17 +952,6 @@ impl TablaGlobs {
                 });
             }
         }
-        // T-RUST-19FX: un módulo hijo declarado (`mod x;`) también es
-        // un nombre que el módulo pone en juego, con su visibilidad.
-        if let Some(mods) = self.hijos_mod.get(modulo) {
-            if let Some(vis) = mods.get(nombre) {
-                return self.visible(vis, modulo, querier).then(|| {
-                    let mut s = Self::segs(modulo);
-                    s.push(nombre.to_owned());
-                    s
-                });
-            }
-        }
         let Some(usos) = self.usos.get(modulo) else {
             return None;
         };
@@ -1030,9 +1015,6 @@ impl TablaGlobs {
         if let Some(decls) = self.declarados.get(modulo) {
             out.extend(decls.keys().cloned());
         }
-        if let Some(mods) = self.hijos_mod.get(modulo) {
-            out.extend(mods.keys().cloned());
-        }
         if let Some(usos) = self.usos.get(modulo) {
             for u in usos {
                 if !u.glob {
@@ -1060,8 +1042,8 @@ impl TablaGlobs {
 /// `use T::*`, el nombre que cada comodín le da y su ruta real, o nada
 /// si hay dos destinos o la visibilidad no alcanza. Un nombre
 /// declarado o importado por nombre en el propio módulo no entra: lo
-/// escrito gana por las vías de siempre. Devuelve además, por
-/// archivo, los contextos de módulo que sus `use` ligan (el del
+/// escrito gana por las vías de siempre. Devuelve además la misma
+/// tabla para los módulos que esos comodines traen y, por archivo, los contextos de módulo que sus `use` ligan (el del
 /// archivo y los de sus módulos en línea), para quien solo sabe el
 /// archivo del sitio.
 pub(crate) fn cargar_globs(
@@ -1070,6 +1052,7 @@ pub(crate) fn cargar_globs(
     mods: &BTreeMap<String, VisMod>,
     nombre_a_dir: &BTreeMap<String, String>,
 ) -> (
+    BTreeMap<String, BTreeMap<String, String>>,
     BTreeMap<String, BTreeMap<String, String>>,
     BTreeMap<String, Vec<String>>,
 ) {
@@ -1111,8 +1094,8 @@ pub(crate) fn cargar_globs(
             }
         }
     }
-    // T-RUST-19FX: los `mod x;` declarados son módulos del proyecto y
-    // nombres que un comodín puede traer, con su visibilidad.
+    // T-RUST-19FX: los `mod x;` declarados son módulos del proyecto, y
+    // un comodín también los trae, con su visibilidad.
     let mut hijos_mod: BTreeMap<String, BTreeMap<String, VisMod>> = BTreeMap::new();
     for (full, vis) in mods {
         modulos.insert(full.clone());
@@ -1122,14 +1105,32 @@ pub(crate) fn cargar_globs(
         };
         hijos_mod.entry(padre).or_default().insert(nombre, vis.clone());
     }
-    let tabla = TablaGlobs {
+    let mut tabla = TablaGlobs {
         usos,
         declarados: declarados.clone(),
-        hijos_mod,
         modulos,
         nombre_a_dir: nombre_a_dir.clone(),
         crate_dirs: nombre_a_dir.values().cloned().collect(),
     };
+    let resuelto = resolver_globs(&tabla);
+    // Un módulo y una función pueden llamarse igual (`mod lanza;` junto a
+    // `pub use self::lanza::lanza;`): Rust los distingue por el sitio donde
+    // se escriben. Van en tablas separadas para que ninguno tape al otro.
+    tabla.declarados = hijos_mod;
+    let modulos_traidos = resolver_globs(&tabla);
+    (
+        resuelto,
+        modulos_traidos,
+        contextos
+            .into_iter()
+            .map(|(k, v)| (k, v.into_iter().collect()))
+            .collect(),
+    )
+}
+
+/// Lo que los comodines de cada módulo le traen según `tabla.declarados`:
+/// módulo → nombre → ruta real, solo cuando hay un único destino visible.
+fn resolver_globs(tabla: &TablaGlobs) -> BTreeMap<String, BTreeMap<String, String>> {
     let mut resuelto: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     for (modulo, usos_mod) in &tabla.usos {
         if !usos_mod.iter().any(|u| u.glob) {
@@ -1152,9 +1153,6 @@ pub(crate) fn cargar_globs(
         let mut tapados: BTreeSet<String> = BTreeSet::new();
         if let Some(decls) = tabla.declarados.get(modulo) {
             tapados.extend(decls.keys().cloned());
-        }
-        if let Some(mods) = tabla.hijos_mod.get(modulo) {
-            tapados.extend(mods.keys().cloned());
         }
         for u in usos_mod {
             if !u.glob {
@@ -1181,13 +1179,7 @@ pub(crate) fn cargar_globs(
             }
         }
     }
-    (
-        resuelto,
-        contextos
-            .into_iter()
-            .map(|(k, v)| (k, v.into_iter().collect()))
-            .collect(),
-    )
+    resuelto
 }
 
 // ---------------------------------------------------------------------

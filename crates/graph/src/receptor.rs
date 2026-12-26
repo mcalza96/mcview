@@ -817,7 +817,7 @@ impl<'a> NombresRs<'a> {
             Some((p, r)) => (p, Some(r)),
             None => (modulo, None),
         };
-        let real_mod = self.ctx.glob_en_archivo(rel, primero)?;
+        let real_mod = self.ctx.glob_cabeza_en_archivo(rel, primero)?;
         let mut ruta = real_mod;
         if let Some(r) = resto {
             ruta.push_str("::");

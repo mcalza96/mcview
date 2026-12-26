@@ -767,6 +767,9 @@ struct RsCtx {
     /// construcción en [`RsCtx::cargar_globs`] y la consultan la
     /// resolución de nombres, el despacho `Tipo::fn` y el receptor.
     glob_resuelto: BTreeMap<String, BTreeMap<String, String>>,
+    /// T-RUST-19FX: lo mismo para los módulos que esos comodines traen;
+    /// solo valen como primer tramo de una ruta escrita (`util::Tipo`).
+    glob_modulos: BTreeMap<String, BTreeMap<String, String>>,
     /// T-RUST-19FW: archivo → contextos de módulo que sus `use` ligan
     /// (el del archivo y los de sus módulos en línea).
     glob_contextos: BTreeMap<String, Vec<String>>,
@@ -1026,9 +1029,10 @@ impl RsCtx {
                 mods.entry(full).or_insert(vis);
             }
         }
-        let (resuelto, contextos) =
+        let (resuelto, modulos, contextos) =
             reexports::cargar_globs(&fuentes, &declarados, &mods, &self.nombre_a_dir);
         self.glob_resuelto = resuelto;
+        self.glob_modulos = modulos;
         self.glob_contextos = contextos;
     }
 
@@ -1051,13 +1055,33 @@ impl RsCtx {
     /// archivo `rel`, mirando el módulo del archivo y sus módulos en
     /// línea: solo vale si un único destino decide entre todos ellos.
     fn glob_en_archivo(&self, rel: &str, nombre: &str) -> Option<String> {
+        self.unico_en_contextos(rel, |contexto| self.glob_que_nombra(contexto, nombre))
+    }
+
+    /// T-RUST-19FX: como [`Self::glob_en_archivo`] para el primer tramo de
+    /// una ruta (`util` en `util::Tipo`): ahí manda el módulo, y una
+    /// función del mismo nombre no cuenta.
+    fn glob_cabeza_en_archivo(&self, rel: &str, primero: &str) -> Option<String> {
+        self.unico_en_contextos(rel, |contexto| {
+            self.glob_modulos.get(contexto)?.get(primero).cloned()
+        })
+        .or_else(|| self.glob_en_archivo(rel, primero))
+    }
+
+    /// La ruta que `ruta_en` da en los contextos de módulo de `rel`, si
+    /// entre todos dan una sola.
+    fn unico_en_contextos(
+        &self,
+        rel: &str,
+        ruta_en: impl Fn(&str) -> Option<String>,
+    ) -> Option<String> {
         let mut contextos = self.glob_contextos.get(rel).cloned().unwrap_or_default();
         if contextos.is_empty() {
             contextos.push(reexports::modulo_de_rel(rel).join("::"));
         }
         let mut rutas: BTreeSet<String> = BTreeSet::new();
         for contexto in &contextos {
-            if let Some(r) = self.glob_que_nombra(contexto, nombre) {
+            if let Some(r) = ruta_en(contexto) {
                 rutas.insert(r);
             }
         }

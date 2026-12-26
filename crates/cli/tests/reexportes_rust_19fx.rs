@@ -361,3 +361,71 @@ fn el_paquete_raiz_queda_firme() {
         tres_firmes19fx(&q.0, archivo, "src/nucleo19/estado19.rs");
     }
 }
+
+/// Un módulo y una función con el mismo nombre no se tapan: la llamada
+/// es de la función y el primer tramo de una ruta es del módulo.
+#[test]
+fn un_modulo_y_una_funcion_homonimos_no_se_tapan() {
+    let d = fixture("homonimo19fx");
+    for (p, t) in [
+        ("Cargo.toml", "[package]\nname = \"tren19\"\nversion = \"0.1.0\"\nedition = \"2021\"\n".to_string()),
+        ("src/lib.rs", "mod telar19;\nmod otro19;\n".to_string()),
+        (
+            "src/telar19/mod.rs",
+            "mod lanza19;\nmod usa19;\npub use self::lanza19::lanza19;\n".to_string(),
+        ),
+        (
+            "src/telar19/lanza19.rs",
+            format!("pub fn lanza19(o: u8) -> u8 {{ o }}\n{TIPO_A}"),
+        ),
+        (
+            "src/telar19/usa19.rs",
+            format!(
+                "use super::*;\npub fn llama() -> u8 {{ lanza19(2) }}\n{}",
+                caso_let("lanza19::Troquel")
+            ),
+        ),
+        (
+            "src/otro19.rs",
+            format!("pub fn lanza19(o: u8) -> u8 {{ o + 1 }}\n{TIPO_A}"),
+        ),
+    ] {
+        write(&d.0, p, &t);
+    }
+    let (code, out, err) = run(&d.0, &["--init"]);
+    assert_eq!(code, 0, "--init: {out} {err}");
+    firme19fx(&d.0, "src/telar19/usa19.rs:llama", "lanza19", "src/telar19/lanza19.rs");
+    tres_firmes19fx(&d.0, "src/telar19/usa19.rs", "src/telar19/lanza19.rs");
+}
+
+/// `x.m::<T>()` es una llamada por receptor, igual que `x.m()`: un
+/// comodín cercano no la vuelve firme, y un receptor con tipo conocido sí.
+#[test]
+fn los_argumentos_de_tipo_no_cambian_la_llamada_a_un_metodo() {
+    let d = fixture("tipoarg19fx");
+    for (p, t) in [
+        ("Cargo.toml", "[package]\nname = \"tren19\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        ("src/lib.rs", "pub mod rueda19;\npub mod freno19;\nmod usa19;\n"),
+        (
+            "src/rueda19.rs",
+            "pub trait Rueda19: Sized { fn junta19<S>(self) -> i32 { 1 } }\n",
+        ),
+        (
+            "src/freno19.rs",
+            "pub struct Freno19;\nimpl Freno19 { pub fn aprieta19<S>(&self) -> i32 { 1 } }\n\
+             pub struct Mordaza19;\nimpl Mordaza19 { pub fn aprieta19<S>(&self) -> i32 { 2 } }\n",
+        ),
+        (
+            "src/usa19.rs",
+            "use crate::rueda19::*;\nuse crate::freno19::Freno19;\n\
+             pub fn ajeno() -> i32 { vec![1].iter().junta19::<i32>() }\n\
+             pub fn propio(f: &Freno19) -> i32 { f.aprieta19::<i32>() }\n",
+        ),
+    ] {
+        write(&d.0, p, t);
+    }
+    let (code, out, err) = run(&d.0, &["--init"]);
+    assert_eq!(code, 0, "--init: {out} {err}");
+    dudoso19fx(&d.0, "src/usa19.rs:ajeno", "junta19");
+    firme19fx(&d.0, "src/usa19.rs:propio", "aprieta19", "src/freno19.rs:2");
+}

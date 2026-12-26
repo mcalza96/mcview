@@ -701,6 +701,80 @@ struct RsCtx {
     modulos_archivo: BTreeMap<String, String>,
     has_crates_dir: bool,
     root_is_crates: bool,
+    /// The package at the repository root (`[package]` in `<root>/Cargo.toml`
+    /// next to `src/`), when there is one.
+    raiz: Option<PaqueteRaiz>,
+}
+
+/// Whether `txt` (a root `Cargo.toml`) gives the dependency `dep` a `path`,
+/// in the package or in `[workspace.dependencies]`: its code is in the
+/// repository, not outside.
+fn es_dep_local(txt: &str, dep: &str) -> bool {
+    let mut en_tabla = false;
+    txt.lines().map(str::trim).any(|ln| {
+        if ln.starts_with('[') {
+            en_tabla = ln
+                .trim_matches(['[', ']'])
+                .rsplit_once("dependencies.")
+                .is_some_and(|(_, n)| n.trim_matches('"') == dep);
+            return false;
+        }
+        let Some((clave, valor)) = ln.split_once('=') else {
+            return false;
+        };
+        let clave = clave.trim().trim_matches('"');
+        if en_tabla {
+            return clave == "path";
+        }
+        clave == dep
+            && valor
+                .split([',', '{'])
+                .any(|p| p.trim_start().strip_prefix("path").is_some_and(|r| r.trim_start().starts_with('=')))
+    })
+}
+
+/// The package a repository keeps at its root, outside `crates/`.
+#[derive(Debug, Clone)]
+struct PaqueteRaiz {
+    /// Name its library is written with in a path, or `None` without a
+    /// `src/lib.rs` (a binary cannot be named from anywhere).
+    biblioteca: Option<String>,
+    deps: BTreeSet<String>,
+}
+
+impl PaqueteRaiz {
+    fn load(root: &std::path::Path) -> Option<Self> {
+        let txt = std::fs::read_to_string(root.join("Cargo.toml")).ok()?;
+        let paquete = cargo_section_value(&txt, "package", "name")?;
+        let biblioteca = root.join("src/lib.rs").is_file().then(|| {
+            cargo_section_value(&txt, "lib", "name")
+                .unwrap_or(paquete)
+                .replace('-', "_")
+        });
+        Some(PaqueteRaiz {
+            biblioteca,
+            deps: cargo_dep_names(&txt)
+                .into_iter()
+                .filter(|d| !es_dep_local(&txt, d))
+                .collect(),
+        })
+    }
+
+    /// Whether `rel` belongs to this package, not to a nested one.
+    fn contiene(rel: &str) -> bool {
+        let mut partes = rel.split('/');
+        match (partes.next(), partes.next()) {
+            (Some("src" | "tests" | "benches" | "examples"), Some(_)) => true,
+            (Some("build.rs"), None) => true,
+            _ => false,
+        }
+    }
+
+    /// Whether `rel` is part of the library: `src/` without the binaries.
+    fn es_de_biblioteca(rel: &str) -> bool {
+        rel.strip_prefix("src/")
+            .is_some_and(|r| r != "main.rs" && !r.starts_with("bin/"))
+    }
 }
 
 impl RsCtx {
@@ -721,6 +795,7 @@ impl RsCtx {
         let mut ctx = RsCtx {
             has_crates_dir,
             root_is_crates,
+            raiz: PaqueteRaiz::load(root),
             ..Default::default()
         };
         let Some(base) = base else { return ctx };
@@ -932,9 +1007,45 @@ impl RsCtx {
         if es_del_workspace {
             return false;
         }
-        self.crate_dir(rel)
-            .and_then(|d| self.deps.get(d))
-            .is_some_and(|ds| ds.iter().any(|d| d.replace('-', "_") == first))
+        let deps = match self.crate_dir(rel) {
+            Some(d) => self.deps.get(d),
+            None => self
+                .raiz
+                .as_ref()
+                .filter(|_| PaqueteRaiz::contiene(rel))
+                .map(|p| &p.deps),
+        };
+        deps.is_some_and(|ds| ds.iter().any(|d| d.replace('-', "_") == first))
+    }
+
+    /// `crate::cache::Store` in the root package arrives as `cache::Store`,
+    /// so a dependency with the name of one of its own top-level modules
+    /// cannot be told apart from it: the module wins. So does a nested
+    /// package, whose modules start with its directory.
+    fn apartar_modulos_raiz(&mut self, g: &Graph) {
+        let Some(raiz) = self.raiz.as_mut() else {
+            return;
+        };
+        if raiz.deps.is_empty() {
+            return;
+        }
+        let propios: BTreeSet<&str> = g
+            .symbols
+            .keys()
+            .filter_map(|id| g.symmod.get(id))
+            .filter_map(|m| m.split("::").next())
+            .collect();
+        raiz.deps
+            .retain(|d| !propios.contains(d.replace('-', "_").as_str()));
+    }
+
+    /// The rest of a path written with the root package's library name
+    /// (`mylib::a::f` → `a::f`): the extractor names the modules of a root
+    /// package without a crate prefix, so the written path never matched.
+    fn ruta_en_biblioteca_raiz<'a>(&self, path: &'a str) -> Option<&'a str> {
+        let biblioteca = self.raiz.as_ref()?.biblioteca.as_deref()?;
+        let (first, rest) = path.split_once("::")?;
+        (first == biblioteca).then_some(rest)
     }
 
     /// T-RUST-19EC: dir (con `-` como `_`) del crate del workspace al que
@@ -1467,6 +1578,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     if let Some(ctx) = rs_ctx.as_mut() {
         let rels: BTreeSet<String> = facts_by_file.keys().cloned().collect();
         ctx.cargar_modulos_ruta(&cfg.root, &rels);
+        ctx.apartar_modulos_raiz(&g);
     }
     // T-RUST-19B: en TypeScript la resolución de estáticos no relativos lee
     // los tsconfig/jsconfig bajo `cfg.root` (perezoso con memo, como `RsCtx`
@@ -3724,6 +3836,19 @@ fn refer_rust_inner(
         // legible): sin fuente legible no hay dato y no se recorta nada.
         pool.retain(|&t| idx.es_macro(t) || !idx.macro_conocido(t));
     }
+    // A path written with the root package's library name is looked up in
+    // that library, never in the binary or test that wrote it.
+    let en_biblioteca = ctx.ruta_en_biblioteca_raiz(path);
+    if en_biblioteca.is_some() {
+        let en_src = |t: SymId| PaqueteRaiz::es_de_biblioteca(idx.file(t));
+        if pool.iter().any(|&t| en_src(t)) {
+            pool.retain(|&t| en_src(t));
+        } else {
+            // Not in the library: it can only re-export another package's.
+            pool.retain(|&t| !PaqueteRaiz::contiene(idx.file(t)));
+        }
+    }
+    let path = en_biblioteca.unwrap_or(path);
     if let Some(origen) = ctx.crate_origen(path) {
         pool.retain(|&t| match ctx.crate_dir(idx.file(t)) {
             None => true,
@@ -3834,7 +3959,9 @@ fn refer_rust_inner(
     // Una ruta por módulo absoluta (`super::`/`self::`/`crate::`, ya
     // resuelta) no la sombrea ningún local; el despacho por trait/tipo
     // tampoco (04Q4). El nombre pelado o vía `use` sí paga el chequeo.
-    let module_absolute = !qhits.is_empty() && qname == name && path.contains("::");
+    let module_absolute = !qhits.is_empty()
+        && qname == name
+        && (path.contains("::") || en_biblioteca.is_some());
     // T-RUST-19EU (2): el recorte por locales solo descarta nombres
     // sueltos. Una ruta escrita de dos o más segmentos (`crate::a::f`,
     // `a::f`, `Tipo::f`) nombra un símbolo, no la variable, aunque no se

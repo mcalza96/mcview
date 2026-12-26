@@ -1715,10 +1715,12 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         let nombres = receptor::NombresRs::nuevo(&g, rs, facts_by_file, &es_rs);
         tipado.extend(receptor::de_todos(&g, facts_by_file, &nombres, &es_rs));
     }
+    let mut inits_py: BTreeMap<String, Vec<String>> = BTreeMap::new();
     if !modulos_py.is_empty() {
         let es_py = |rel: &str| archivo_es_de(cfg, rel, "python");
         let nombres =
             receptor::NombresPy::nuevo(&g, facts_by_file, &py_enlaces, &modulos_py, &es_py);
+        inits_py = receptor::inicios(&g, facts_by_file, &nombres, &es_py);
         tipado.extend(receptor::de_todos(&g, facts_by_file, &nombres, &es_py));
     }
     for (rel, file_facts) in facts_by_file {
@@ -1794,6 +1796,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     if ts_ctx.is_some() {
         enlazar_metodos_ts(&mut g, &es_ts);
     }
+    enlazar_init_py(&mut g, &inits_py);
     if rs_ctx.is_some() {
         enlazar_impl_externa(&mut g);
         if !impl_por_archivo.is_empty() {
@@ -3018,6 +3021,26 @@ fn enlazar_metodos_ts(g: &mut Graph, es_ts: &dyn Fn(&str) -> bool) {
     }
     for (src, linea, dst) in enlaces {
         enlazar_sintetica(g, &src, linea, &dst);
+    }
+}
+
+/// `Clase(...)` corre el `__init__` de la clase o el que hereda: quien la
+/// construye depende de él. Usar la clase sin llamarla no cuenta.
+fn enlazar_init_py(g: &mut Graph, inits: &BTreeMap<String, Vec<String>>) {
+    let mut enlaces: Vec<(String, i64, String)> = Vec::new();
+    for (quien, sitios) in &g.call_sites {
+        for s in sitios.iter().filter(|s| s.strong) {
+            for d in s.targets.iter().filter_map(|t| inits.get(t)).flatten() {
+                enlaces.push((quien.clone(), s.line, d.clone()));
+            }
+        }
+    }
+    for (src, linea, dst) in enlaces {
+        let (o, d) = (src, dst);
+        g.edges.entry(o.clone()).or_default().insert(d.clone());
+        g.strong_edges.entry(o.clone()).or_default().insert(d.clone());
+        *g.weights.entry((o.clone(), d.clone())).or_insert(0.0) += 1.0;
+        g.call_order.entry(o).or_default().push((linea, d));
     }
 }
 
@@ -7824,7 +7847,7 @@ fn refer(
     // receptor tipado; la etiqueta sale de la misma decisión de abajo.
     let snap = out.snap_site(idx.owner(rel, line), line, name, lexico, es_llamada);
     refer_sin_rust(
-        g, idx, out, rel, line, name, fuerza, lexico, path, alias, ts, debil_si_libre,
+        g, idx, out, rel, line, name, fuerza, lexico, path, alias, ts, debil_si_libre, es_llamada,
     );
     out.finish_site(snap, "unresolved", None);
 }
@@ -7843,6 +7866,7 @@ fn refer_sin_rust(
     alias: Option<&BTreeMap<String, String>>,
     ts: Option<&TsFiltro>,
     debil_si_libre: bool,
+    es_llamada: bool,
 ) {
     // El alias es fallback, nunca override: solo si el nombre directo no resolvió.
     // T-RUST-19FR: el pase ofrece solo candidatos de la familia del sitio.
@@ -7924,7 +7948,14 @@ fn refer_sin_rust(
     let ajeno_py = lexico
         && fam_sitio == Some("python")
         && (debil_si_libre || targets.iter().any(|&t| !nombrable(t)));
-    let unambiguous = targets.len() == 1 && !debil_libre && !ajeno_py;
+    // `x.dato` sin llamar y sin saber qué es `x`: puede ser cualquier campo.
+    let dato_py = !lexico
+        && !es_llamada
+        && targets.len() == 1
+        && idx.file(targets[0]).ends_with(".py")
+        && !idx.es_objetivo_tras_punto(targets[0])
+        && idx.file(targets[0]) != rel;
+    let unambiguous = targets.len() == 1 && !debil_libre && !ajeno_py && !dato_py;
     let cuota = fuerza / targets.len() as f64;
     let metodo_nativo = !lexico && is_builtin_method(name);
     out.begin_site(

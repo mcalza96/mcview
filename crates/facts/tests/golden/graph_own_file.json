@@ -4948,14 +4948,10 @@
       "extraction/core.py:49:Symbol",
       "extraction/core.py:542:_seed_from_surfaces"
     ],
-    "extraction/core.py:470:_files": [
-      "extraction/config.py:147:excluded"
-    ],
     "extraction/core.py:482:_build": [
       "extraction/core.py:49:Symbol",
       "extraction/core.py:66:FileFacts",
       "extraction/core.py:87:_extract",
-      "extraction/ts.py:84:tree",
       "views/heatmap.py:110:by_file"
     ],
     "extraction/core.py:542:_seed_from_surfaces": [
@@ -4965,7 +4961,6 @@
       "views/heatmap.py:110:by_file"
     ],
     "extraction/core.py:577:_resolve": [
-      "extraction/config.py:156:root_reason",
       "extraction/core.py:602:_refer",
       "extraction/core.py:66:FileFacts",
       "views/heatmap.py:110:by_file"
@@ -5018,9 +5013,6 @@
     "extraction/rs.py:182:RSProject": [
       "extraction/core.py:405:Project"
     ],
-    "extraction/rs.py:185:_files": [
-      "extraction/config.py:147:excluded"
-    ],
     "extraction/rs.py:199:_build": [
       "extraction/core.py:49:Symbol",
       "extraction/core.py:66:FileFacts",
@@ -5034,13 +5026,11 @@
       "extraction/rs.py:268:_rs_crate_dir"
     ],
     "extraction/rs.py:294:_resolve": [
-      "extraction/config.py:156:root_reason",
       "extraction/core.py:66:FileFacts",
       "extraction/rs.py:325:_refer_rust",
       "views/heatmap.py:110:by_file"
     ],
     "extraction/rs.py:325:_refer_rust": [
-      "extraction/core.py:571:_owner",
       "extraction/rs.py:278:_rs_crate_ok"
     ],
     "extraction/ts.py:114:_is_functional": [
@@ -5048,9 +5038,6 @@
     ],
     "extraction/ts.py:138:TSProject": [
       "extraction/core.py:405:Project"
-    ],
-    "extraction/ts.py:141:_files": [
-      "extraction/config.py:147:excluded"
     ],
     "extraction/ts.py:154:_build": [
       "extraction/core.py:49:Symbol",
@@ -5073,7 +5060,6 @@
       "views/heatmap.py:110:by_file"
     ],
     "extraction/ts.py:222:_analyze_ts": [
-      "extraction/core.py:602:_refer",
       "extraction/ts.py:414:_walk",
       "extraction/ts.py:422:_is_default",
       "extraction/ts.py:426:_exported",
@@ -5125,7 +5111,6 @@
       "graph/index.py:68:_analyze_source"
     ],
     "graph/index.py:39:skeleton_of": [
-      "extraction/core.py:101:visit",
       "extraction/core.py:239:_Anonymizer"
     ],
     "graph/index.py:51:signature_of": [
@@ -5137,7 +5122,6 @@
       "graph/index.py:51:signature_of"
     ],
     "graph/index.py:88:build": [
-      "extraction/config.py:147:excluded",
       "graph/index.py:68:_analyze_source"
     ],
     "graph/markov.py:53:transitions": [
@@ -5352,7 +5336,6 @@
       "views/diff.py:83:snapshot_of"
     ],
     "selfcheck/check_blocks.py:109:main": [
-      "extraction/core.py:751:blocks",
       "selfcheck/check_blocks.py:91:_analyze",
       "selfcheck/check_blocks.py:97:_block_pairs"
     ],
@@ -5393,9 +5376,6 @@
       "views/heatmap.py:58:pagerank",
       "views/orient.py:221:orient",
       "views/sequence.py:282:reach_all"
-    ],
-    "selfcheck/check_external_index.py:117:mine_too": [
-      "extraction/config.py:147:excluded"
     ],
     "selfcheck/check_external_index.py:139:compare": [
       "extraction/factory.py:16:make_project",
@@ -5439,7 +5419,6 @@
     "selfcheck/check_reach.py:184:_ts_phase": [
       "extraction/factory.py:16:make_project",
       "extraction/ts.py:63:_Parser",
-      "extraction/ts.py:70:create",
       "selfcheck/check_reach.py:127:_edges_by_name"
     ],
     "selfcheck/check_reach.py:244:main": [
@@ -5589,7 +5568,6 @@
     ],
     "views/duplicates.py:30:analyze": [
       "extraction/core.py:187:Fragment",
-      "extraction/core.py:751:blocks",
       "views/duplicates.py:25:_ngrams"
     ],
     "views/flow.py:182:trace": [
@@ -5602,9 +5580,6 @@
       "views/flow.py:77:_raices_de_producto",
       "views/flow.py:83:gates",
       "views/flow.py:98:common_steps"
-    ],
-    "views/flow.py:246:neighbors_by_module": [
-      "extraction/core.py:565:file_of"
     ],
     "views/flow.py:292:mermaid_sequence": [
       "views/flow.py:240:_nickname"
@@ -5634,7 +5609,6 @@
       "views/heatmap.py:110:by_file"
     ],
     "views/orient.py:156:neighbors": [
-      "extraction/core.py:565:file_of",
       "views/orient.py:191:_rows"
     ],
     "views/orient.py:221:orient": [
@@ -5690,7 +5664,6 @@
       "views/seams.py:675:_count_of"
     ],
     "views/seams.py:75:route_prefixes": [
-      "views/atlas.py:86:level",
       "views/flow.py:130:targets",
       "views/seams.py:132:_resolve",
       "views/seams.py:48:_kwarg",
@@ -12573,17 +12546,7 @@
         "extraction/core.py:49:Symbol"
       ]
     ],
-    "extraction/core.py:470:_files": [
-      [
-        478,
-        "extraction/config.py:147:excluded"
-      ]
-    ],
     "extraction/core.py:482:_build": [
-      [
-        516,
-        "extraction/ts.py:84:tree"
-      ],
       [
         487,
         "extraction/core.py:66:FileFacts"
@@ -12633,10 +12596,6 @@
       [
         582,
         "views/heatmap.py:110:by_file"
-      ],
-      [
-        587,
-        "extraction/config.py:156:root_reason"
       ]
     ],
     "extraction/core.py:602:_refer": [
@@ -12775,12 +12734,6 @@
         "extraction/core.py:405:Project"
       ]
     ],
-    "extraction/rs.py:185:_files": [
-      [
-        194,
-        "extraction/config.py:147:excluded"
-      ]
-    ],
     "extraction/rs.py:199:_build": [
       [
         200,
@@ -12841,17 +12794,9 @@
       [
         304,
         "views/heatmap.py:110:by_file"
-      ],
-      [
-        309,
-        "extraction/config.py:156:root_reason"
       ]
     ],
     "extraction/rs.py:325:_refer_rust": [
-      [
-        339,
-        "extraction/core.py:571:_owner"
-      ],
       [
         342,
         "extraction/rs.py:278:_rs_crate_ok"
@@ -12867,12 +12812,6 @@
       [
         138,
         "extraction/core.py:405:Project"
-      ]
-    ],
-    "extraction/ts.py:141:_files": [
-      [
-        149,
-        "extraction/config.py:147:excluded"
       ]
     ],
     "extraction/ts.py:154:_build": [
@@ -12969,24 +12908,12 @@
         "extraction/ts.py:426:_exported"
       ],
       [
-        248,
-        "extraction/core.py:602:_refer"
-      ],
-      [
         278,
         "views/heatmap.py:110:by_file"
       ],
       [
         248,
         "extraction/ts.py:88:_text"
-      ],
-      [
-        255,
-        "extraction/core.py:602:_refer"
-      ],
-      [
-        261,
-        "extraction/core.py:602:_refer"
       ],
       [
         233,
@@ -13002,15 +12929,7 @@
       ],
       [
         269,
-        "extraction/core.py:602:_refer"
-      ],
-      [
-        269,
         "extraction/ts.py:88:_text"
-      ],
-      [
-        273,
-        "extraction/core.py:602:_refer"
       ],
       [
         273,
@@ -13166,10 +13085,6 @@
     "graph/index.py:39:skeleton_of": [
       [
         48,
-        "extraction/core.py:101:visit"
-      ],
-      [
-        48,
         "extraction/core.py:239:_Anonymizer"
       ]
     ],
@@ -13194,10 +13109,6 @@
       ]
     ],
     "graph/index.py:88:build": [
-      [
-        112,
-        "extraction/config.py:147:excluded"
-      ],
       [
         123,
         "graph/index.py:68:_analyze_source"
@@ -14425,18 +14336,6 @@
       [
         123,
         "selfcheck/check_blocks.py:97:_block_pairs"
-      ],
-      [
-        138,
-        "extraction/core.py:751:blocks"
-      ],
-      [
-        140,
-        "extraction/core.py:751:blocks"
-      ],
-      [
-        141,
-        "extraction/core.py:751:blocks"
       ]
     ],
     "selfcheck/check_blocks.py:91:_analyze": [
@@ -14593,12 +14492,6 @@
       [
         121,
         "views/sequence.py:282:reach_all"
-      ]
-    ],
-    "selfcheck/check_external_index.py:117:mine_too": [
-      [
-        120,
-        "extraction/config.py:147:excluded"
       ]
     ],
     "selfcheck/check_external_index.py:139:compare": [
@@ -14822,10 +14715,6 @@
       ]
     ],
     "selfcheck/check_reach.py:184:_ts_phase": [
-      [
-        203,
-        "extraction/ts.py:70:create"
-      ],
       [
         215,
         "extraction/factory.py:16:make_project"
@@ -15355,10 +15244,6 @@
     ],
     "views/duplicates.py:30:analyze": [
       [
-        46,
-        "extraction/core.py:751:blocks"
-      ],
-      [
         47,
         "extraction/core.py:187:Fragment"
       ],
@@ -15403,16 +15288,6 @@
       [
         230,
         "views/flow.py:98:common_steps"
-      ]
-    ],
-    "views/flow.py:246:neighbors_by_module": [
-      [
-        271,
-        "extraction/core.py:565:file_of"
-      ],
-      [
-        265,
-        "extraction/core.py:565:file_of"
       ]
     ],
     "views/flow.py:292:mermaid_sequence": [
@@ -15565,14 +15440,6 @@
       [
         199,
         "views/orient.py:191:_rows"
-      ],
-      [
-        187,
-        "extraction/core.py:565:file_of"
-      ],
-      [
-        180,
-        "extraction/core.py:565:file_of"
       ]
     ],
     "views/orient.py:221:orient": [
@@ -15769,20 +15636,12 @@
         "views/seams.py:55:_module_to_file"
       ],
       [
-        107,
-        "views/atlas.py:86:level"
-      ],
-      [
         114,
         "views/seams.py:55:_module_to_file"
       ],
       [
         105,
         "views/seams.py:48:_kwarg"
-      ],
-      [
-        116,
-        "views/atlas.py:86:level"
       ],
       [
         123,
@@ -19079,19 +18938,15 @@
       "views/seams.py:309:join"
     ],
     "scripts/archivar.py": [
-      "mcp_server.py:234:get",
       "views/seams.py:309:join"
     ],
     "scripts/focus.py": [
-      "mcp_server.py:234:get",
       "views/seams.py:309:join"
     ],
     "scripts/gestion.py": [
-      "mcp_server.py:234:get",
       "views/seams.py:309:join"
     ],
     "scripts/inbox.py": [
-      "mcp_server.py:234:get",
       "views/seams.py:309:join"
     ],
     "selfcheck/backtest.py": [
@@ -19424,7 +19279,6 @@
       "skills/mcview-repo/scripts/check_dead.py:67:main"
     ],
     "ALIVE_PRODUCT": [
-      "extraction/config.py:147:excluded",
       "extraction/config.py:174:discover",
       "extraction/config.py:201:workspace_configs",
       "extraction/config.py:49:split_surface_target",
@@ -19432,24 +19286,18 @@
       "extraction/core.py:101:visit",
       "extraction/core.py:136:descend",
       "extraction/core.py:187:Fragment",
-      "extraction/core.py:216:_nested_bodies",
       "extraction/core.py:239:_Anonymizer",
       "extraction/core.py:263:_bound_only_inside",
       "extraction/core.py:308:_own_bound",
       "extraction/core.py:396:_decorator_name",
       "extraction/core.py:405:Project",
       "extraction/core.py:49:Symbol",
-      "extraction/core.py:565:file_of",
       "extraction/core.py:66:FileFacts",
-      "extraction/core.py:724:_fingerprint",
-      "extraction/core.py:737:_def_of",
-      "extraction/core.py:751:blocks",
       "extraction/core.py:87:_extract",
       "extraction/factory.py:16:make_project",
       "extraction/rs.py:182:RSProject",
       "extraction/ts.py:138:TSProject",
       "extraction/ts.py:63:_Parser",
-      "extraction/ts.py:70:create",
       "gate.py:39:_silently",
       "gate.py:45:main",
       "graph/contracts.py:49:callers_of",
@@ -19506,7 +19354,6 @@
       "selfcheck/oracle_dump.py:166:add",
       "views/atlas.py:217:from_surface",
       "views/atlas.py:43:depths",
-      "views/atlas.py:86:level",
       "views/blueprint.py:247:door_candidates",
       "views/communities.py:118:normalize",
       "views/communities.py:123:prune",
@@ -19606,11 +19453,13 @@
       "extraction/config.py:123:module_of",
       "extraction/config.py:135:area_of",
       "extraction/config.py:144:excluded_from_duplicates",
+      "extraction/config.py:147:excluded",
       "extraction/config.py:150:is_root_dir",
       "extraction/config.py:153:is_product_dir",
       "extraction/config.py:156:root_reason",
       "extraction/config.py:234:load",
       "extraction/core.py:197:loc",
+      "extraction/core.py:216:_nested_bodies",
       "extraction/core.py:242:visit_Name",
       "extraction/core.py:245:visit_arg",
       "extraction/core.py:249:visit_Attribute",
@@ -19620,6 +19469,7 @@
       "extraction/core.py:470:_files",
       "extraction/core.py:482:_build",
       "extraction/core.py:542:_seed_from_surfaces",
+      "extraction/core.py:565:file_of",
       "extraction/core.py:571:_owner",
       "extraction/core.py:577:_resolve",
       "extraction/core.py:57:__post_init__",
@@ -19629,7 +19479,10 @@
       "extraction/core.py:668:_by_containment",
       "extraction/core.py:685:_alive_fixpoint",
       "extraction/core.py:698:levels",
+      "extraction/core.py:724:_fingerprint",
+      "extraction/core.py:737:_def_of",
       "extraction/core.py:747:skeleton",
+      "extraction/core.py:751:blocks",
       "extraction/rs.py:105:_package_maps",
       "extraction/rs.py:132:resolve_binary",
       "extraction/rs.py:163:_run_binary",
@@ -19655,6 +19508,7 @@
       "extraction/ts.py:414:_walk",
       "extraction/ts.py:422:_is_default",
       "extraction/ts.py:426:_exported",
+      "extraction/ts.py:70:create",
       "extraction/ts.py:84:tree",
       "extraction/ts.py:88:_text",
       "extraction/ts.py:92:_declared_name",
@@ -19705,6 +19559,7 @@
       "views/atlas.py:193:_edges",
       "views/atlas.py:270:build",
       "views/atlas.py:61:layers",
+      "views/atlas.py:86:level",
       "views/atlas.py:99:_compact",
       "views/blueprint.py:209:report",
       "views/blueprint.py:48:build",

@@ -2206,10 +2206,11 @@ fn nada_que_hacer(plan: &Plan) -> bool {
 pub(crate) fn texto_resultado(salida: &SalidaAplicar) -> String {
     let mut s = String::from("\n  Result\n");
     for r in &salida.resultados {
-        // El detalle del proyecto lleva la ruta y el error de su toml, que
-        // vienen del repo; el de un agente trae el bloque para pegar a mano,
-        // que son varias líneas de mcview.
-        let detalle = if r.area == "project" {
+        // El detalle del proyecto, `AGENTS.md` y `CLAUDE.md` lleva la ruta
+        // del proyecto y el error de su toml, que vienen del repo; el de un
+        // agente trae el bloque para pegar a mano, que son varias líneas de
+        // mcview.
+        let detalle = if matches!(r.area.as_str(), "project" | "AGENTS.md" | "CLAUDE.md") {
             display_message(&r.detalle)
         } else {
             r.detalle.replace('\n', "\n    ")

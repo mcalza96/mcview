@@ -305,3 +305,89 @@ fn py_a_name_imported_from_outside_is_not_a_homonym_of_the_project() {
     assert_eq!(users(&from("kiln"), "kiln.py", 1, "stoke"), set(&["start"]));
     assert_eq!(users(&from("faraway"), "kiln.py", 1, "stoke"), set(&[]));
 }
+
+// ---- What the written type leaves out ----
+
+#[test]
+fn py_a_method_only_a_subclass_has_is_the_one_called() {
+    let shapes = "\
+class Shape:
+    def area(self):
+        return 0
+class Round(Shape):
+    def spin(self):
+        return 1
+class Wheel:
+    def spin(self):
+        return 2
+";
+    let user = "\
+from shapes import Shape, Round
+class Bench:
+    def __init__(self, shape: Shape):
+        self.shape = shape
+    def start(self):
+        assert isinstance(self.shape, Round)
+        return self.shape.spin()
+";
+    let g = graph("python", &[("shapes.py", shapes), ("bench.py", user)]);
+    assert_eq!(users(&g, "shapes.py", 5, "spin"), set(&["start"]));
+    assert_eq!(users(&g, "shapes.py", 8, "spin"), set(&[]), "Wheel is no Shape");
+}
+
+#[test]
+fn py_two_subclasses_with_the_method_stay_in_doubt() {
+    let shapes = "\
+class Shape:
+    pass
+class Round(Shape):
+    def spin(self):
+        return 1
+class Oval(Shape):
+    def spin(self):
+        return 2
+";
+    let user = "from shapes import Shape\ndef start(shape: Shape):\n    return shape.spin()\n";
+    let g = graph("python", &[("shapes.py", shapes), ("bench.py", user)]);
+    assert_eq!(users(&g, "shapes.py", 4, "spin"), set(&[]));
+    assert_eq!(users(&g, "shapes.py", 7, "spin"), set(&[]));
+}
+
+#[test]
+fn ts_a_method_only_a_subclass_has_is_the_one_called() {
+    let shapes = "\
+export class Shape { area() { return 0; } }
+export class Round extends Shape {
+  spin() { return 1; }
+}
+export class Wheel {
+  spin() { return 2; }
+}
+";
+    let user = "\
+import { Shape, Round } from './shapes';
+export function start(shape: Shape) {
+  if (shape instanceof Round) { return shape.spin(); }
+  return 0;
+}
+";
+    let g = graph("typescript", &[("src/shapes.ts", shapes), ("src/bench.ts", user)]);
+    assert_eq!(users(&g, "src/shapes.ts", 3, "spin"), set(&["start"]));
+    assert_eq!(users(&g, "src/shapes.ts", 6, "spin"), set(&[]), "Wheel is no Shape");
+}
+
+#[test]
+fn ts_an_import_never_reaches_what_a_module_does_not_export() {
+    let hidden = "interface Parcel { id: string }\nexport function open(p: Parcel) { return p.id; }\n";
+    let shown = "export interface Crate { id: string }\n";
+    let user = "\
+import { Parcel, Crate } from '@acme/parcels';
+export function start(p: Parcel, c: Crate) { return [p, c]; }
+";
+    let g = graph(
+        "typescript",
+        &[("src/hidden.ts", hidden), ("src/shown.ts", shown), ("src/bench.ts", user)],
+    );
+    assert_eq!(users(&g, "src/hidden.ts", 1, "Parcel"), set(&["open"]));
+    assert_eq!(users(&g, "src/shown.ts", 1, "Crate"), set(&["start"]), "exported: by its name");
+}

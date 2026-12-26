@@ -556,6 +556,13 @@ impl ResolveIndex {
         true
     }
 
+    /// ¿Puede ser lo que trae un import? Un módulo ES solo entrega lo que
+    /// exporta; de un script o de lo ambiental no se sabe, y vale.
+    pub(crate) fn importable(&self, t: SymId) -> bool {
+        let p = self.props[t as usize];
+        p.ambient || !p.es_module || !p.top_level || p.exportado
+    }
+
     /// ¿El símbolo es un método de un tipo?
     pub(crate) fn es_metodo(&self, id: SymId) -> bool {
         self.dueno.contains_key(&id)

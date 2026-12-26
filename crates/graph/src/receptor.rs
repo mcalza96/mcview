@@ -112,6 +112,8 @@ pub(crate) struct Declarado {
     rasgos: BTreeSet<String>,
     /// Lo que devuelve una función o el tipo de una variable de módulo.
     valores: HashMap<String, Escrito>,
+    /// Los tipos que heredan directamente de cada uno.
+    hijos: HashMap<String, Vec<String>>,
 }
 
 /// El destino de un sitio: los métodos y el tipo que los decidió.
@@ -185,6 +187,13 @@ impl Declarado {
                 }
             }
         }
+        let mut hijos: HashMap<String, Vec<String>> = HashMap::new();
+        for (hijo, bases) in &out.bases {
+            for base in bases.iter().filter_map(|b| out.encontrar(g, nombres, b)?.id) {
+                hijos.entry(base).or_default().push(hijo.clone());
+            }
+        }
+        out.hijos = hijos;
         out
     }
 
@@ -278,6 +287,24 @@ impl Declarado {
     fn metodo(&self, g: &Graph, nombres: &dyn Nombres, id: &str, m: &str) -> Option<Vec<String>> {
         let ver = |id: &str| self.metodos.get(id)?.get(m).cloned();
         self.subiendo(g, nombres, id, &ver, TOPE_BASES)
+    }
+
+    /// Los métodos `m` que declaran los tipos que heredan de `id`. Si `id`
+    /// no lo tiene, la llamada solo vale para uno de ellos.
+    fn bajando(&self, id: &str, m: &str) -> BTreeSet<&str> {
+        let mut out = BTreeSet::new();
+        let mut vistos = BTreeSet::from([id]);
+        let mut pila = vec![id];
+        while let Some(id) = pila.pop() {
+            for hijo in self.hijos.get(id).into_iter().flatten() {
+                if vistos.insert(hijo) {
+                    pila.push(hijo);
+                    let suyos = self.metodos.get(hijo.as_str()).and_then(|ms| ms.get(m));
+                    out.extend(suyos.into_iter().flatten().map(String::as_str));
+                }
+            }
+        }
+        out
     }
 
     /// ¿Se sabe todo lo que el tipo declara, sin una interfaz de por medio?
@@ -399,8 +426,18 @@ impl Declarado {
                 }
                 Some(id) => match self.metodo(g, nombres, id, &d.method) {
                     Some(metodos) => metodos,
-                    None if self.cerrado(g, nombres, id, TOPE_BASES) => Vec::new(),
-                    None => continue,
+                    None => {
+                        let campo = |id: &str| self.campos.get(id)?.get(&d.method).map(|_| ());
+                        let es_campo =
+                            self.subiendo(g, nombres, id, &campo, TOPE_BASES).is_some();
+                        let abajo =
+                            if es_campo { BTreeSet::new() } else { self.bajando(id, &d.method) };
+                        match abajo.len() {
+                            1 => abajo.into_iter().map(str::to_owned).collect(),
+                            0 if self.cerrado(g, nombres, id, TOPE_BASES) => Vec::new(),
+                            _ => continue,
+                        }
+                    }
                 },
             };
             if d.receiver.is_empty() {

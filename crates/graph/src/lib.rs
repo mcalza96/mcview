@@ -7426,7 +7426,7 @@ fn filtrar_ts(
         for &t in targets {
             if idx.file_of(t) == rel_id {
                 mismos.push(t);
-            } else {
+            } else if idx.importable(t) {
                 fuera.push(t);
             }
         }

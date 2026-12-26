@@ -1577,6 +1577,29 @@ fn receiver_local_type(
     Some((ty, env_origin.get(name).copied().unwrap_or("annotation")))
 }
 
+/// The type of a receiver written as a value: the unit struct in
+/// `backend::Memory.open()` or the enum in `Mode::Fast.label()`. A name in
+/// capitals (`LIMIT.get()`) is a constant and says nothing about its type.
+fn receiver_unit_value(call: Node, src: &str) -> Option<Vec<String>> {
+    let func = call.child_by_field_name("function")?;
+    if func.kind() != "field_expression" {
+        return None;
+    }
+    let v = transparent_base(func.child_by_field_name("value")?, src)?;
+    if !matches!(v.kind(), "identifier" | "scoped_identifier") {
+        return None;
+    }
+    let segs = path_segments(v, src)?;
+    let last = segs.last()?;
+    if !starts_upper(last) || !last.chars().any(|c| c.is_ascii_lowercase()) {
+        return None;
+    }
+    if matches!(segs[0].as_str(), "Self" | "std" | "core" | "alloc") {
+        return None;
+    }
+    struct_type_segs(&segs)
+}
+
 /// T-RUST-19DK: la base de un receptor a través de paréntesis, referencias y
 /// desreferencias (`(&self).m()`, `(*self).m()`). El `*` de tree-sitter-rust
 /// es un `unary_expression`, no un `dereference_expression`: solo ese
@@ -5191,6 +5214,24 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                         segs = Some(vec![t, name.clone()]);
                                         origin = o.to_owned();
                                     }
+                                }
+                            }
+                        }
+                        if segs.is_none() {
+                            if let Some(mut full) = receiver_unit_value(n, src) {
+                                let tipo = full.last().cloned().unwrap_or_default();
+                                if full.len() > 1
+                                    || project_type(
+                                        &tipo,
+                                        None,
+                                        &same_file,
+                                        &use_map,
+                                        own_crate.as_deref(),
+                                    )
+                                {
+                                    full.push(name.clone());
+                                    segs = Some(full);
+                                    origin = "constructor".to_owned();
                                 }
                             }
                         }

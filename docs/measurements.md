@@ -217,6 +217,33 @@ before the runs: median at least 20% lower, p below 0.05, and a score no more th
   against 8.4 M, 8 runs per side, p = 0.70) with the same score. We do not know how much of the
   difference comes from the changes and how much from the repository.
 
+### Tokens to find who uses a function
+
+Measured on 2026-12-24 with an opencode agent running Hy4 flash, on the same private TypeScript
+application as the first task. The question: for five functions, list the files that use each one.
+
+| median of 8 runs | without mcview | mcview, a build just before 0.7.0 |
+|---|---|---|
+| tokens read, cache included | 632 k | 362 k |
+| tokens read, not cached | 117 k | 44 k |
+| tokens written, reasoning included | 5.9 k | 4.3 k |
+| minutes | 2.0 | 1.1 |
+| actions | 26 | 24 |
+| F1 against the key | 1.000 | 1.000 |
+
+- 43% fewer tokens read (exact permutation test, p = 0.017; 95% interval from 11% to 60% fewer).
+- The two sides did not run at the same time.
+- The mcview build before that one saved nothing: median 1.15 M, which is more than without mcview,
+  though the difference could be chance (p = 0.12). Its answer missed uses and rejected some ways of
+  writing a target. The build in the table has both fixed.
+
+### Tokens to change a function and what depends on it
+
+Measured on 2026-12-25 with the same agent and model, on Mantine, 7 runs per side: 4.45 M tokens read
+without mcview and 4.97 M with 0.7.1. **No saving.** The automatic grader accepted 5 of 7 runs without
+mcview and 6 of 7 with it, too few to say that quality improved. The full table is in the
+[0.7.1 notes](../CHANGELOG.md#071---2026-12-25).
+
 ### Regression corpus
 
 `cargo run -p xtask -- regresion` runs 20 checks over the 6 repositories of the versioned corpus

@@ -142,21 +142,34 @@ The formulas are in [docs/THEORY.md](docs/THEORY.md); the reasoning in
 
 ## Results
 
-**63% fewer tokens to find what a change affects.** We asked an agent which files five
-functions affect, directly or through other functions, in one private TypeScript application:
+**An agent reads fewer tokens to understand code, but not to edit it.** We gave the same task to an
+agent (opencode with Hy4 flash), with and without mcview, and compared the median run:
 
-| median of 8 runs | without mcview | with mcview 0.7.0 |
-|---|---|---|
-| tokens read | 5.9 million | 2.2 million |
-| actions | 82.5 | 47 |
-| correct answers (F1) | 0.998 | 1.000 |
+| task | without mcview | with mcview | difference | correct answers (F1) | runs per side |
+|---|---|---|---|---|---|
+| What is affected if I change this function | 5.86 M | 2.18 M | **63% fewer** | 0.998 → 1.000 | 8 |
+| What this function calls, and which files it reaches | 3.77 M | 1.66 M | **56% fewer** | 0.942 → 0.999 | 8 |
+| Who uses this function | 0.63 M | 0.36 M | **43% fewer** | 1.000 → 1.000 | 8 |
+| Change functions and everything that depends on them | 4.45 M | 4.97 M | no saving shown | 5 → 6 of 7 runs accepted | 7 |
 
-What this does and does not say: it is one model (Hy4 flash), one repository and one kind of
-question, and the two sides ran on different days. Tokens read include the ones served from the
-provider's cache; without them the difference is 27% and could be chance. We have **not** shown a
-saving on everyday coding tasks. `--impact` can also miss files: on five other public repositories
-it listed between 14.5% and 96% of the affected ones, 95% or more in three.
-[How we measured it](docs/measurements.md#tokens-to-find-what-a-change-affects).
+The first three tasks ask about five functions per run. Tokens read include the ones served from the
+provider's cache, which usually cost less. Counting only the uncached ones, the third task keeps its
+saving (63%), and the drop in the first two could be chance. In order, the mcview versions are
+0.7.0, 0.7.2, a build just before 0.7.0, and 0.7.1.
+
+What this does and does not say:
+
+- It is one model and TypeScript only. The first and third tasks ran on the same private
+  application; the second on [Dokploy](https://github.com/Dokploy/dokploy) and the last on
+  [Mantine](https://github.com/mantinedev/mantine), both public.
+- In the first and third tasks the two sides did not run at the same time.
+- The second task was also measured on another repository, with an earlier build: 22% fewer, which
+  could be chance.
+- Earlier runs on ordinary coding tickets showed no demonstrated advantage either.
+- mcview can miss files. How many it finds changes a lot between projects: see
+  [accuracy by project](docs/measurements.md#how-many-affected-files-are-right).
+
+[How we measured each one](docs/measurements.md#tokens-to-find-what-a-change-affects).
 
 Findings external maintainers reviewed in public: a drifted copy of a hardened git
 environment unified across four places

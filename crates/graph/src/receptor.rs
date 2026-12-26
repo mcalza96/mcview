@@ -250,9 +250,12 @@ impl Declarado {
         }
         let id = nombres.buscar(g, &t.rel, modulo, nombre);
         if let Some(id) = id.as_ref().filter(|id| !g.symbols.contains_key(*id)) {
+            let Some(valor) = self.valores.get(id) else {
+                // Un tipo que no es un símbolo, pero tiene métodos.
+                return self.metodos.contains_key(id).then(|| Tipo { id: Some(id.clone()), marcas });
+            };
             // `Alias = Caja`: el nombre es una variable y vale ese tipo.
-            let mut tipo =
-                self.encontrar_hasta(g, nombres, self.valores.get(id)?, tope.checked_sub(1)?)?;
+            let mut tipo = self.encontrar_hasta(g, nombres, valor, tope.checked_sub(1)?)?;
             tipo.marcas += marcas;
             return Some(tipo);
         }
@@ -349,7 +352,14 @@ impl Declarado {
                 if actual.as_ref().is_some_and(|t| t.en_modulo(nombres).is_some()) =>
             {
                 let t = actual?;
-                self.valor(g, nombres, t.en_modulo(nombres)?, "", miembro, TOPE_BASES)
+                let archivo = t.en_modulo(nombres)?;
+                if let Some((funcion, _)) = miembro.split_once('<') {
+                    // `modulo.f(|x| …)`: lo que `f` entrega a su argumento.
+                    let id = nombres.buscar(g, archivo, "", funcion)?;
+                    let escrito = self.campos.get(&id)?.get(&miembro[funcion.len()..])?;
+                    return self.encontrar(g, nombres, escrito);
+                }
+                self.valor(g, nombres, archivo, "", miembro, TOPE_BASES)
             }
             // Lo que sale de algo de fuera también es de fuera.
             Paso::Field { .. } if actual.as_ref().is_some_and(Tipo::ajeno) => actual,
@@ -760,6 +770,7 @@ impl<'a> NombresRs<'a> {
     ) -> Self {
         let mut por_nombre: HashMap<&str, Vec<(&str, String)>> = HashMap::new();
         let mut cabezas = BTreeSet::new();
+        let mut sin_simbolo = Vec::new();
         for (rel, f) in hechos.iter().filter(|(rel, _)| es_rs(rel)) {
             let metodos: BTreeSet<(u32, &str)> =
                 f.types.method_owners.iter().map(|m| (m.line, m.name.as_str())).collect();
@@ -770,8 +781,35 @@ impl<'a> NombresRs<'a> {
                     por_nombre.entry(&s.name).or_default().push((&s.module, sid));
                 }
             }
+            // Un tipo que escribió una macro no es un símbolo, pero su `impl`
+            // está en su módulo.
+            let modulos: BTreeSet<&str> = f.symbols.iter().map(|s| s.module.as_str()).collect();
+            let duenos: BTreeSet<&str> =
+                f.types.method_owners.iter().map(|m| m.owner.as_str()).collect();
+            for dueno in duenos {
+                let (modulo, nombre) = dueno.rsplit_once("::").unwrap_or(("", dueno));
+                if modulos.contains(modulo)
+                    && !f.symbols.iter().any(|s| s.name == nombre && s.module == modulo)
+                {
+                    sin_simbolo.push((modulo, nombre, format!("{rel}#{nombre}")));
+                }
+            }
+        }
+        for (modulo, nombre, id) in sin_simbolo {
+            let ya = por_nombre.entry(nombre).or_default();
+            if ya.iter().all(|(m, _)| *m != modulo) {
+                ya.push((modulo, id));
+            }
         }
         NombresRs { ctx, por_nombre, cabezas, por_alias: Mutex::new(HashMap::new()) }
+    }
+}
+
+/// El archivo de un id, también el de un tipo sin símbolo (`archivo#Tipo`).
+fn archivo_de<'g>(g: &'g Graph, id: &'g str) -> &'g str {
+    match g.symbols.get(id) {
+        Some(s) => &s.file,
+        None => id.split_once('#').map_or(id, |(archivo, _)| archivo),
     }
 }
 
@@ -790,7 +828,7 @@ impl<'a> NombresRs<'a> {
             .iter()
             .filter(|(m, _)| *m == rmod)
             .collect();
-        let mio = hits.iter().find(|(_, id)| g.symbols[id].file == rel);
+        let mio = hits.iter().find(|(_, id)| archivo_de(g, id) == rel);
         mio.map(|(_, id)| id.clone()).or_else(|| match hits.as_slice() {
             [uno] => Some(uno.1.clone()),
             _ => None,
@@ -902,7 +940,7 @@ impl Nombres for NombresRs<'_> {
         if !aqui.is_empty() {
             // Dos declaraciones en un módulo son variantes de compilación o
             // archivos cuya ruta no dice el módulo: manda la de este archivo.
-            let mio = aqui.iter().find(|(_, id)| g.symbols[id].file == rel);
+            let mio = aqui.iter().find(|(_, id)| archivo_de(g, id) == rel);
             return mio.map(|(_, id)| id.clone()).or_else(|| unico(aqui));
         }
         // T-RUST-19FW: un nombre pelado que el comodín del módulo del

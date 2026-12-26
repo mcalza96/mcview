@@ -565,6 +565,12 @@ impl<'a> Pase<'a> {
         self.funciones.push(Funcion::default());
         // El elemento que un contenedor pasa a `xs.map((x) => …)`.
         let elemento = self.elemento_recorrido(n, padre);
+        let recibe = self.recibe(n, padre);
+        let entregado = |j: usize| {
+            let (dueno, metodo, i) = recibe.as_ref()?;
+            receptor::entregado(dueno, metodo, i, j)
+        };
+        self.anotar_entregados(n, padre);
         self.ambitos.abrir();
         // Solo la flecha y el método de una clase conservan el `this`.
         let propio = n.kind() == "arrow_function"
@@ -575,7 +581,7 @@ impl<'a> Pase<'a> {
             self.ambitos.ligar("super", None);
         }
         if let Some(p) = n.child_by_field_name("parameter") {
-            self.ligar_patron(p, elemento);
+            self.ligar_patron(p, elemento.or_else(|| entregado(0)));
             return;
         }
         let Some(lista) = n.child_by_field_name("parameters") else {
@@ -587,7 +593,8 @@ impl<'a> Pase<'a> {
         for (i, p) in parametros.enumerate() {
             if !matches!(p.kind(), "required_parameter" | "optional_parameter") {
                 // JavaScript: el patrón va directo en la lista.
-                self.ligar_patron(p, elemento.clone().filter(|_| i == 0));
+                let recorre = elemento.clone().filter(|_| i == 0);
+                self.ligar_patron(p, recorre.or_else(|| entregado(i)));
                 continue;
             }
             let Some(patron) = p.child_by_field_name("pattern") else {
@@ -620,10 +627,83 @@ impl<'a> Pase<'a> {
                 (None, None) if i == 0 && elemento.is_some() => elemento.clone(),
                 (None, None) => p
                     .child_by_field_name("value")
-                    .and_then(|v| self.expresion(v, HONDO)),
+                    .and_then(|v| self.expresion(v, HONDO))
+                    .or_else(|| entregado(i)),
                 _ => None,
             };
             self.ligar_patron(patron, cadena);
+        }
+    }
+
+    /// A qué función se le pasa esta: su dueño, su nombre si es un método y
+    /// el lugar del argumento.
+    fn recibe(&self, n: Node<'a>, padre: Option<Node<'a>>) -> Option<(Cadena, &'a str, usize)> {
+        if !matches!(n.kind(), "arrow_function" | "function_expression") {
+            return None;
+        }
+        let args = padre.filter(|p| p.kind() == "arguments")?;
+        let i = receptor::nombrados(args).iter().position(|a| a.id() == n.id())?;
+        let f = args.parent()?.child_by_field_name("function")?;
+        match f.kind() {
+            "identifier" if matches!(self.ambitos.de(self.texto(f)), Ligadura::Libre) => {
+                Some((receptor::raiz(&self.escrito(self.texto(f))?), "", i))
+            }
+            "member_expression" => {
+                let objeto = f.child_by_field_name("object")?;
+                let nombre = self.texto(f.child_by_field_name("property")?);
+                match self.espacio(objeto) {
+                    Some(e) => Some((receptor::raiz(&self.calificado(e, nombre)?), "", i)),
+                    None => Some((self.expresion(objeto, HONDO)?, nombre, i)),
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Los tipos que `n` entrega a la función que recibe en cada parámetro.
+    fn anotar_entregados(&mut self, n: Node<'a>, padre: Option<Node<'a>>) {
+        let suyo = match n.kind() {
+            "method_definition" => self
+                .clases
+                .last()
+                .filter(|_| padre.is_some_and(|p| p.kind() == "class_body"))
+                .map(|c| c.nombre.clone())
+                .zip(nombre_miembro(n, self.src)),
+            _ => n
+                .child_by_field_name("name")
+                .or_else(|| {
+                    padre
+                        .filter(|p| p.kind() == "variable_declarator")?
+                        .child_by_field_name("name")
+                })
+                // Solo la de nivel de módulo se nombra desde fuera.
+                .filter(|_| self.ambitos.hondura() <= 1)
+                .map(|x| (self.texto(x).to_owned(), "")),
+        };
+        let (Some((dueno, metodo)), Some(lista)) = (suyo, n.child_by_field_name("parameters"))
+        else {
+            return;
+        };
+        for (i, p) in receptor::nombrados(lista).into_iter().enumerate() {
+            let firma = p.child_by_field_name("type").and_then(|t| self.firma(t));
+            let params = firma.and_then(|f| f.child_by_field_name("parameters"));
+            for (j, q) in params.map(receptor::nombrados).unwrap_or_default().into_iter().enumerate()
+            {
+                if let Some(t) = q.child_by_field_name("type").and_then(|t| self.tipo(t)) {
+                    self.out.campo(&dueno, "", &receptor::clave_entregado(metodo, i, j), t);
+                }
+            }
+        }
+    }
+
+    /// El tipo de función escrito en `t`, quizá opcional.
+    fn firma(&self, t: Node<'a>) -> Option<Node<'a>> {
+        match t.kind() {
+            "function_type" => Some(t),
+            "type_annotation" | "parenthesized_type" | "union_type" => {
+                receptor::nombrados(t).into_iter().find_map(|c| self.firma(c))
+            }
+            _ => None,
         }
     }
 

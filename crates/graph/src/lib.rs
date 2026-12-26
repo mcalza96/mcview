@@ -453,6 +453,42 @@ fn linea_es_pub(lineas: &[String], linea: i64) -> bool {
     t == "pub" || t.starts_with("pub ") || t.starts_with("pub\t")
 }
 
+/// T-RUST-19FW: la visibilidad del prefijo de la declaración que
+/// empieza en `linea` (1-based), en lo que un comodín puede afirmar:
+/// `pub`, `pub(crate)`, `pub(super)`, otra cosa (privada) o sin dato.
+/// Atributos en la misma línea se saltean, como en [`linea_es_pub`];
+/// `pub(in …)` no se clasifica (sin afirmación desde fuera).
+fn vis_declaracion(lineas: &[&str], linea: i64) -> reexports::VisMod {
+    use reexports::VisMod;
+    let Some(ln) = linea
+        .checked_sub(1)
+        .and_then(|i| usize::try_from(i).ok())
+        .and_then(|i| lineas.get(i))
+    else {
+        return VisMod::Desconocida;
+    };
+    let mut t = ln.trim();
+    while let Some(resto) = t.strip_prefix("#[") {
+        match resto.find(']') {
+            Some(fin) => t = resto[fin + 1..].trim_start(),
+            None => break,
+        }
+    }
+    if t.starts_with("pub(crate)") {
+        VisMod::PubCrate
+    } else if t.starts_with("pub(super)") {
+        VisMod::PubSuper
+    } else if t.starts_with("pub(self)") {
+        VisMod::Privada
+    } else if t.starts_with("pub(in") {
+        VisMod::Desconocida
+    } else if t == "pub" || t.starts_with("pub ") || t.starts_with("pub\t") {
+        VisMod::Pub
+    } else {
+        VisMod::Privada
+    }
+}
+
 /// T-RUST-19EC retorno: ¿la declaración que empieza en `linea` (1-based) es
 /// un `macro_rules!`? Va sobre la misma línea leída para `pub`: atributos
 /// en la misma línea se saltean y un `pub`/`pub(crate)` previo se acepta.
@@ -721,6 +757,14 @@ struct RsCtx {
     /// The package at the repository root (`[package]` in `<root>/Cargo.toml`
     /// next to `src/`), when there is one.
     raiz: Option<PaqueteRaiz>,
+    /// T-RUST-19FW: módulo llamante → nombre traído por sus comodines
+    /// (`use T::*`) → ruta real (`modulo::nombre`); se arma una vez por
+    /// construcción en [`RsCtx::cargar_globs`] y la consultan la
+    /// resolución de nombres, el despacho `Tipo::fn` y el receptor.
+    glob_resuelto: BTreeMap<String, BTreeMap<String, String>>,
+    /// T-RUST-19FW: archivo → contextos de módulo que sus `use` ligan
+    /// (el del archivo y los de sus módulos en línea).
+    glob_contextos: BTreeMap<String, Vec<String>>,
 }
 
 /// Whether `txt` (a root `Cargo.toml`) gives the dependency `dep` a `path`,
@@ -905,6 +949,93 @@ impl RsCtx {
         let (reales, archivo) = reexports::modulos_reales(root, rels);
         self.modulos_reales = reales;
         self.modulos_archivo = archivo;
+    }
+
+    /// T-RUST-19FW: arma una vez por construcción la tabla de qué
+    /// nombra cada comodín (ver `reexports::cargar_globs`): lee las
+    /// fuentes `.rs` de `rels`, clasifica la visibilidad de cada
+    /// declaración de nivel de módulo por su línea y deja el mapa en
+    /// el contexto. Sin fuente legible no hay tabla para ese módulo y
+    /// la resolución sigue como siempre.
+    fn cargar_globs(
+        &mut self,
+        root: &std::path::Path,
+        g: &Graph,
+        rels: &BTreeSet<String>,
+    ) {
+        use rayon::prelude::*;
+        let fuentes: BTreeMap<String, String> = rels
+            .par_iter()
+            .filter(|rel| rel.ends_with(".rs"))
+            .filter_map(|rel| Some((rel.clone(), std::fs::read_to_string(root.join(rel)).ok()?)))
+            .collect();
+        let mut declarados: BTreeMap<String, BTreeMap<String, reexports::VisMod>> =
+            BTreeMap::new();
+        let mut cache_lineas: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for (sid, s) in &g.symbols {
+            if !g.top_level.contains(sid) || g.dueno.contains_key(sid) {
+                continue;
+            }
+            let modulo = g.symmod.get(sid).cloned().unwrap_or_default();
+            let vis = match fuentes.get(&s.file) {
+                Some(src) => {
+                    let lineas = cache_lineas
+                        .entry(s.file.as_str())
+                        .or_insert_with(|| src.lines().collect());
+                    vis_declaracion(lineas, s.line)
+                }
+                None => reexports::VisMod::Desconocida,
+            };
+            let entrada = declarados.entry(modulo).or_default();
+            entrada
+                .entry(s.name.clone())
+                .and_modify(|v| {
+                    if *v == reexports::VisMod::Desconocida {
+                        *v = vis.clone();
+                    }
+                })
+                .or_insert(vis);
+        }
+        let (resuelto, contextos) =
+            reexports::cargar_globs(&fuentes, &declarados, &self.nombre_a_dir);
+        self.glob_resuelto = resuelto;
+        self.glob_contextos = contextos;
+    }
+
+    /// T-RUST-19FW: la ruta real que el nombre `nombre` tiene en el
+    /// módulo `modulo` cuando entra por un comodín de ese módulo, o
+    /// nada si ningún comodín lo trae a un único destino visible.
+    fn glob_que_nombra(&self, modulo: &str, nombre: &str) -> Option<String> {
+        self.glob_resuelto.get(modulo)?.get(nombre).cloned()
+    }
+
+    /// T-RUST-19FW: como [`Self::glob_que_nombra`] para el módulo del
+    /// archivo `rel` (sin entrar a sus módulos en línea).
+    fn glob_nombre_en_archivo(&self, rel: &str, nombre: &str) -> Option<String> {
+        let modulo = reexports::modulo_de_rel(rel).join("::");
+        self.glob_que_nombra(&modulo, nombre)
+    }
+
+    /// T-RUST-19FW: la ruta real que un nombre marcado por el
+    /// extractor como venido de un comodín (`*::nombre`) tiene en el
+    /// archivo `rel`, mirando el módulo del archivo y sus módulos en
+    /// línea: solo vale si un único destino decide entre todos ellos.
+    fn glob_en_archivo(&self, rel: &str, nombre: &str) -> Option<String> {
+        let mut contextos = self.glob_contextos.get(rel).cloned().unwrap_or_default();
+        if contextos.is_empty() {
+            contextos.push(reexports::modulo_de_rel(rel).join("::"));
+        }
+        let mut rutas: BTreeSet<String> = BTreeSet::new();
+        for contexto in &contextos {
+            if let Some(r) = self.glob_que_nombra(contexto, nombre) {
+                rutas.insert(r);
+            }
+        }
+        if rutas.len() == 1 {
+            rutas.into_iter().next()
+        } else {
+            None
+        }
     }
 
     /// T-RUST-19EU: el módulo real del símbolo `t` (el de su archivo tras
@@ -1687,6 +1818,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         ctx.cargar_modulos_ruta(&cfg.root, &rels);
         ctx.apartar_modulos_raiz(&g);
         ctx.cargar_modulos_homonimos(&g);
+        ctx.cargar_globs(&cfg.root, &g, &rels);
     }
     // T-RUST-19B: en TypeScript la resolución de estáticos no relativos lee
     // los tsconfig/jsconfig bajo `cfg.root` (perezoso con memo, como `RsCtx`
@@ -4118,6 +4250,23 @@ fn refer_rust_inner(
             targets = idx.by_name_targets(real, Some("rust"));
         }
     }
+    if targets.is_none() && lexico {
+        // T-RUST-19FW: un alias que solo entra por un comodín
+        // (`pub use marco::lubrica as engrasa` en el módulo del
+        // comodín) no tiene declaraciones con ese nombre: los
+        // candidatos son los de la ruta real que el comodín decide.
+        let contexto_glob = idx
+            .owner(rel, line)
+            .and_then(|s| idx.symmod(s))
+            .map(str::to_owned)
+            .unwrap_or_else(|| reexports::modulo_de_rel(rel).join("::"));
+        if let Some(real) = ctx.glob_que_nombra(&contexto_glob, name) {
+            let rname = real.rsplit("::").next().unwrap_or(real.as_str());
+            if rname != name {
+                targets = idx.by_name_targets(rname, Some("rust"));
+            }
+        }
+    }
     let targets = match targets {
         Some((_, t)) if !t.is_empty() => t,
         _ => return,
@@ -4307,6 +4456,95 @@ fn refer_rust_inner(
         }
     }
 
+    // T-RUST-19FW: lo que un comodín del módulo llamante trae se
+    // resuelve aquí, una sola vez por sitio y con la misma tabla que
+    // consulta el receptor: para un nombre pelado, los candidatos de
+    // su ruta real; para `Tipo::fn` escrito con el tipo pelado, los
+    // métodos de ese único tipo. El nombre de un método por receptor
+    // (`x.m()`, no léxico) nunca entra por comodín: solo el tipo de
+    // `x`, que resuelve el receptor. Sin aciertos manda la regla de
+    // siempre.
+    let mut qhits_glob: Vec<SymId> = Vec::new();
+    if qhits.is_empty() && lexico {
+        let contexto_glob = source
+            .and_then(|s| idx.symmod(s))
+            .map(str::to_owned)
+            .unwrap_or_else(|| reexports::modulo_de_rel(rel).join("::"));
+        let partes_ruta: Vec<&str> = path.split("::").collect();
+        let es_tipo_fn = partes_ruta.len() == 2
+            && partes_ruta[1] == name
+            && is_ident(partes_ruta[0])
+            && !matches!(partes_ruta[0], "Self" | "self" | "super" | "crate");
+        if es_tipo_fn {
+            if let Some(real) = ctx.glob_que_nombra(&contexto_glob, partes_ruta[0]) {
+                let (tmod, tname) = match real.rsplit_once("::") {
+                    Some((m, l)) => (m, l),
+                    None => ("", real.as_str()),
+                };
+                let tipos: Vec<SymId> = idx
+                    .by_name_targets(tname, Some("rust"))
+                    .map(|(_, ids)| {
+                        ids.iter()
+                            .copied()
+                            .filter(|&t| {
+                                g.symbols[idx.sym_key(t)].kind == "type"
+                                    && idx.symmod(t).unwrap_or("") == tmod
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if tipos.len() == 1 {
+                    if let Some(tipo_id) = idx.name_id(tname) {
+                        let mut metodos: Vec<SymId> = targets
+                            .iter()
+                            .copied()
+                            .filter(|&t| idx.dueno(t) == Some(tipo_id))
+                            .collect();
+                        let en_mod: Vec<SymId> = metodos
+                            .iter()
+                            .copied()
+                            .filter(|&t| idx.symmod(t).unwrap_or("") == tmod)
+                            .collect();
+                        if !en_mod.is_empty() {
+                            metodos = en_mod;
+                        }
+                        qhits_glob = metodos;
+                    }
+                }
+            }
+        } else if !despacho_calificado(path, name)
+            && (path.is_empty() || path == name || pelada_sintetizada)
+            && !uses.contains(name)
+        {
+            if let Some(real) = ctx.glob_que_nombra(&contexto_glob, name) {
+                let (rmods, rname) = match real.rsplit_once("::") {
+                    Some((m, l)) => (m, l),
+                    None => ("", real.as_str()),
+                };
+                let mut hits: Vec<SymId> = Vec::new();
+                for buscado in [name, rname] {
+                    if let Some((_, ids)) = idx.by_name_targets(buscado, Some("rust")) {
+                        hits.extend(ids.iter().copied().filter(|&t| {
+                            idx.symmod(t).unwrap_or("") == rmods && idx.name(t) == rname
+                        }));
+                    }
+                }
+                hits.sort_unstable();
+                hits.dedup();
+                hits.retain(|&t| {
+                    targets.contains(&t)
+                        || (rname != name && ctx.crate_ok(rel, idx.file(t)))
+                });
+                if es_macro {
+                    hits.retain(|&t| idx.es_macro(t) || !idx.macro_conocido(t));
+                }
+                qhits_glob = hits;
+            }
+        }
+    }
+    let qhits_vigentes: &[SymId] =
+        if qhits.is_empty() && !qhits_glob.is_empty() { &qhits_glob } else { &qhits };
+
     // Despacho por trait sin destino resuelto por módulo (T-RUST-16C): el
     // sitio `Trait::método` (o `Tipo::método`) llega de un receptor `dyn`,
     // un genérico acotado o una llamada calificada, y el receptor concreto
@@ -4321,7 +4559,7 @@ fn refer_rust_inner(
     // angostado por tipo declarado no pierda lo que esa rama ya decidía
     // (`None` = el sitio no lleva arista).
     let base: Option<(Vec<SymId>, bool, Vec<SymId>)> =
-        reparto_base(idx, rel, name, targets, &qhits, ctx, uses, key, has_glob, lexico);
+        reparto_base(idx, rel, name, targets, qhits_vigentes, ctx, uses, key, has_glob, lexico);
     // T-RUST-19BE: etiqueta del punto de decisión. Nace acá, con la rama
     // que decide; el respaldo es el reparto por nombre.
     let mut resolution = "by-name-only".to_owned();
@@ -4345,7 +4583,7 @@ fn refer_rust_inner(
         }
     };
     let (chosen, weak_only, extra): (Vec<SymId>, bool, Vec<SymId>) =
-        if despacho_calificado(path, name) && qhits.is_empty() {
+        if despacho_calificado(path, name) && qhits_vigentes.is_empty() {
             // T-RUST-19BF: `X::m` escrito despacha por el dueño exacto del
             // `impl` (o por el trait `X`), no entre todos los homónimos de
             // `m`. Una llamada por receptor (`obj.m()`, `lexico=false`) no
@@ -4516,7 +4754,7 @@ fn refer_rust_inner(
         } else {
             match base {
                 Some(reparto) => {
-                    if !qhits.is_empty() {
+                    if !qhits_vigentes.is_empty() {
                         resolution = "qualified-path".to_owned();
                     }
                     reparto

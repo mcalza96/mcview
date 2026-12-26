@@ -769,8 +769,46 @@ impl<'a> NombresRs<'a> {
     }
 }
 
+impl<'a> NombresRs<'a> {
+    /// T-RUST-19FW: el símbolo de la ruta real que un comodín decidió
+    /// (`modulo::nombre`): el de este archivo si hay varios en el
+    /// módulo, o el único en ese módulo.
+    fn en_ruta_real(&self, g: &Graph, rel: &str, real: &str) -> Option<String> {
+        let (rmod, rname) = match real.rsplit_once("::") {
+            Some((m, n)) => (m, n),
+            None => ("", real),
+        };
+        let hits: Vec<_> = self
+            .por_nombre
+            .get(rname)?
+            .iter()
+            .filter(|(m, _)| *m == rmod)
+            .collect();
+        let mio = hits.iter().find(|(_, id)| g.symbols[id].file == rel);
+        mio.map(|(_, id)| id.clone()).or_else(|| match hits.as_slice() {
+            [uno] => Some(uno.1.clone()),
+            _ => None,
+        })
+    }
+}
+
 impl Nombres for NombresRs<'_> {
     fn buscar(&self, g: &Graph, rel: &str, modulo: &str, nombre: &str) -> Option<String> {
+        // T-RUST-19FW: `*` es la marca del extractor de que el nombre
+        // viene de un comodín en este archivo; lo que ese comodín
+        // nombra (una sola respuesta) manda sobre el homónimo suelto.
+        if modulo == "*" {
+            if let Some(real) = self.ctx.glob_en_archivo(rel, nombre) {
+                if let Some(id) = self.en_ruta_real(g, rel, &real) {
+                    return Some(id);
+                }
+            }
+            let todos = self.por_nombre.get(nombre)?;
+            return match todos.as_slice() {
+                [uno] => Some(uno.1.clone()),
+                _ => None,
+            };
+        }
         let todos = self.por_nombre.get(nombre)?;
         let unico = |ids: Vec<&(&str, String)>| match ids.as_slice() {
             [uno] => Some(uno.1.clone()),
@@ -779,9 +817,6 @@ impl Nombres for NombresRs<'_> {
         let en = |m: &str| -> Vec<&(&str, String)> {
             todos.iter().filter(|(modulo, _)| *modulo == m).collect()
         };
-        if modulo == "*" {
-            return unico(todos.iter().collect());
-        }
         let modulo = self.ctx.normalizar_ruta(modulo);
         let aqui = en(&modulo);
         if !aqui.is_empty() {
@@ -789,6 +824,16 @@ impl Nombres for NombresRs<'_> {
             // archivos cuya ruta no dice el módulo: manda la de este archivo.
             let mio = aqui.iter().find(|(_, id)| g.symbols[id].file == rel);
             return mio.map(|(_, id)| id.clone()).or_else(|| unico(aqui));
+        }
+        // T-RUST-19FW: un nombre pelado que el comodín del módulo del
+        // archivo trae a un único destino se resuelve como si estuviera
+        // escrito; lo demás sigue por las vías de siempre.
+        if modulo.is_empty() {
+            if let Some(real) = self.ctx.glob_nombre_en_archivo(rel, nombre) {
+                if let Some(id) = self.en_ruta_real(g, rel, &real) {
+                    return Some(id);
+                }
+            }
         }
         let ruta = if modulo.is_empty() { nombre.to_owned() } else { format!("{modulo}::{nombre}") };
         if self.ctx.ruta_externa(rel, &ruta) {

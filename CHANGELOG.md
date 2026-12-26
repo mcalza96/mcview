@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Rust: a name brought in by `use module::*` now resolves like the same name
+  written in a `use`, for plain calls, `Type::function` and receiver types.
 - Python: a file with a syntax error loses only what surrounds the error, not
   all its uses, and creating an object counts as a use of its `__init__`.
 - Python: a parameter or a local variable that shares its name with an import

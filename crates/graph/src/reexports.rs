@@ -513,6 +513,596 @@ pub(crate) fn alias_de(
 }
 
 // ---------------------------------------------------------------------
+// T-RUST-19FW: qué nombra un comodín (`use T::*`), resuelto una vez por
+// módulo llamante.
+//
+// Una sola tabla por corrida: módulo llamante → nombre traído por sus
+// comodines → ruta real (`modulo::nombre`, en las coordenadas del
+// extractor). La construye [`cargar_globs`] desde las fuentes leídas y
+// las declaraciones de nivel de módulo (con su visibilidad, que el
+// llamante clasifica); la resolución de un nombre importado por nombre
+// (`que_nombra`, con su alias) es la misma que sigue cualquier comodín
+// que desciende a ese módulo, con tope contra ciclos. Lo que no se
+// resuelve a un único destino no entra en la tabla y la resolución de
+// siempre decide (fail-open, como el resto de este módulo).
+
+/// Visibilidad de una declaración de módulo o de un `use`, en lo que un
+/// comodín en otro módulo puede afirmar sobre ella.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum VisMod {
+    /// `pub`: visible desde cualquier módulo del proyecto.
+    Pub,
+    /// `pub(crate)`: visible desde el mismo crate.
+    PubCrate,
+    /// `pub(super)`: visible en el módulo padre y sus descendientes.
+    PubSuper,
+    /// Sin `pub`: solo desde el propio módulo y sus descendientes.
+    Privada,
+    /// Sin fuente legible o forma no clasificada (`pub(in …)`): no se
+    /// afirma desde fuera; dentro del módulo dueño manda la regla de
+    /// lo privado, que es visible haga lo que haga el prefijo.
+    Desconocida,
+}
+
+/// Un `use` de nivel de módulo: el nombre que liga (`None` en un
+/// comodín), la ruta escrita en segmentos y su visibilidad.
+#[derive(Clone, Debug)]
+struct UsoMod {
+    ligado: Option<String>,
+    escrito: Vec<String>,
+    vis: VisMod,
+    glob: bool,
+}
+
+/// Un `use` crudo con el módulo que lo envuelve (solo módulos en línea
+/// o el tope del archivo: un `use` dentro de una función o un `impl`
+/// no es de nivel de módulo) y su visibilidad.
+struct UsoCrudo {
+    contexto: Vec<String>,
+    vis: VisMod,
+    cuerpo: String,
+}
+
+/// Los `use` de nivel de módulo de `src`, con visibilidad y contexto.
+/// Recorre los tokens de [`tokenizar`] llevando la pila de llaves:
+/// cada llave es un módulo en línea (`mod x {`) o cualquier otro
+/// bloque; solo cuentan los `use` sin ningún bloque ajeno alrededor,
+/// así un `use` dentro de `mod tests { … }` queda ligado a ese módulo
+/// y no al del archivo. El cuerpo de cada sentencia se reconstruye
+/// para el único analizador [`parse_use_items`].
+fn usos_en_modulos(src: &str, filemod: &[String]) -> Vec<UsoCrudo> {
+    let toks = tokenizar(src);
+    let ident = |s: &str| Tok::Ident(s.to_owned());
+    let mut out: Vec<UsoCrudo> = Vec::new();
+    let mut pila: Vec<Option<String>> = Vec::new();
+    let mut i = 0usize;
+    while i < toks.len() {
+        // `mod nombre {`: abre un módulo en línea.
+        if toks[i] == ident("mod") {
+            if let (Some(Tok::Ident(nombre)), Some(Tok::Punct('{'))) =
+                (toks.get(i + 1), toks.get(i + 2))
+            {
+                pila.push(Some(nombre.clone()));
+                i += 3;
+                continue;
+            }
+        }
+        // El inicio de un `use`: `use` pelado, `pub use` o `pub(…) use`
+        // (nunca tras un `.`, que sería un campo llamado así).
+        let tras_punto = i > 0 && toks[i - 1] == Tok::Punct('.');
+        let mut inicio: Option<(VisMod, usize)> = None;
+        if !tras_punto {
+            if toks[i] == ident("use") {
+                inicio = Some((VisMod::Privada, i));
+            } else if toks[i] == ident("pub") {
+                if toks.get(i + 1) == Some(&ident("use")) {
+                    inicio = Some((VisMod::Pub, i + 1));
+                } else if toks.get(i + 1) == Some(&Tok::Punct('(')) {
+                    let mut profundidad = 0i32;
+                    let mut j = i + 1;
+                    let mut interno: Vec<Tok> = Vec::new();
+                    while j < toks.len() {
+                        match &toks[j] {
+                            Tok::Punct('(') => {
+                                profundidad += 1;
+                                if profundidad > 1 {
+                                    interno.push(toks[j].clone());
+                                }
+                            }
+                            Tok::Punct(')') => {
+                                profundidad -= 1;
+                                if profundidad == 0 {
+                                    break;
+                                }
+                                interno.push(toks[j].clone());
+                            }
+                            t => {
+                                if profundidad >= 1 {
+                                    interno.push(t.clone());
+                                }
+                            }
+                        }
+                        j += 1;
+                    }
+                    if toks.get(j + 1) == Some(&ident("use")) {
+                        let vis = if interno.contains(&ident("in")) {
+                            VisMod::Desconocida
+                        } else if interno.contains(&ident("crate")) {
+                            VisMod::PubCrate
+                        } else if interno.contains(&ident("super")) {
+                            VisMod::PubSuper
+                        } else if interno.contains(&ident("self")) {
+                            VisMod::Privada
+                        } else {
+                            VisMod::Desconocida
+                        };
+                        inicio = Some((vis, j + 1));
+                    }
+                }
+            }
+        }
+        if let Some((vis, idx_use)) = inicio {
+            if pila.iter().all(|f| f.is_some()) {
+                let mut cuerpo = String::new();
+                let mut j = idx_use + 1;
+                let mut cerrado = false;
+                while j < toks.len() {
+                    match &toks[j] {
+                        Tok::Punct(';') => {
+                            cerrado = true;
+                            break;
+                        }
+                        Tok::Ident(s) => {
+                            cuerpo.push_str(s);
+                            cuerpo.push(' ');
+                        }
+                        Tok::Punct(c) => cuerpo.push(*c),
+                        Tok::Str(s) => cuerpo.push_str(s),
+                        Tok::Otro => cuerpo.push(' '),
+                    }
+                    j += 1;
+                }
+                if cerrado {
+                    let mut contexto = filemod.to_vec();
+                    contexto.extend(pila.iter().filter_map(|o| o.clone()));
+                    out.push(UsoCrudo { contexto, vis, cuerpo });
+                }
+                i = if cerrado { j + 1 } else { toks.len() };
+            } else {
+                // `use` dentro de un cuerpo: no es de nivel de módulo;
+                // se salta entera para que sus llaves no muevan la pila.
+                let mut j = idx_use + 1;
+                while j < toks.len() && toks[j] != Tok::Punct(';') {
+                    j += 1;
+                }
+                i = (j + 1).min(toks.len());
+            }
+            continue;
+        }
+        match toks[i] {
+            Tok::Punct('{') => pila.push(None),
+            Tok::Punct('}') => {
+                pila.pop();
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Los prefijos de módulo de `modulo` (él mismo incluido), para el
+/// conjunto de módulos del proyecto.
+fn prefijos_modulo(modulo: &str, out: &mut BTreeSet<String>) {
+    if modulo.is_empty() {
+        out.insert(String::new());
+        return;
+    }
+    let mut actual = String::new();
+    for seg in modulo.split("::") {
+        if !actual.is_empty() {
+            actual.push_str("::");
+        }
+        actual.push_str(seg);
+        out.insert(actual.clone());
+    }
+}
+
+/// La tabla de comodines de un proyecto (ver el encabezado de la
+/// sección): los `use` por módulo, las declaraciones con su
+/// visibilidad y el conjunto de módulos, contra lo que se valida cada
+/// ruta escrita.
+struct TablaGlobs {
+    usos: BTreeMap<String, Vec<UsoMod>>,
+    declarados: BTreeMap<String, BTreeMap<String, VisMod>>,
+    modulos: BTreeSet<String>,
+    nombre_a_dir: BTreeMap<String, String>,
+    crate_dirs: BTreeSet<String>,
+}
+
+impl TablaGlobs {
+    fn segs(modulo: &str) -> Vec<String> {
+        if modulo.is_empty() {
+            Vec::new()
+        } else {
+            modulo.split("::").map(str::to_owned).collect()
+        }
+    }
+
+    fn unir(segs: &[String]) -> String {
+        segs.join("::")
+    }
+
+    /// El crate de un módulo: su primer segmento cuando nombra el
+    /// directorio de un paquete del workspace; `""` en el paquete raíz.
+    fn crate_de(&self, modulo: &str) -> String {
+        match Self::segs(modulo).into_iter().next() {
+            Some(first) if self.crate_dirs.contains(&first) => first,
+            _ => String::new(),
+        }
+    }
+
+    /// Cuántos segmentos iniciales de un contexto son su raíz de crate.
+    fn raiz_len(&self, contexto: &[String]) -> usize {
+        match contexto.first() {
+            Some(first) if self.crate_dirs.contains(first) => 1,
+            _ => 0,
+        }
+    }
+
+    /// `M` está dentro de `T` (es `T` o un descendiente suyo); la raíz
+    /// de un crate solo contiene a su propio crate.
+    fn dentro(&self, t: &str, m: &str) -> bool {
+        let ts = Self::segs(t);
+        if ts.is_empty() {
+            return self.crate_de(m) == self.crate_de(t);
+        }
+        let ms = Self::segs(m);
+        ms.len() >= ts.len() && ms[..ts.len()] == ts[..]
+    }
+
+    /// Si lo que vive en `dueno` con visibilidad `vis` alcanza a
+    /// `querier` (el módulo desde el que se lo nombra).
+    fn visible(&self, vis: &VisMod, dueno: &str, querier: &str) -> bool {
+        match vis {
+            VisMod::Pub => true,
+            VisMod::PubCrate => self.crate_de(dueno) == self.crate_de(querier),
+            VisMod::PubSuper => {
+                let ts = Self::segs(dueno);
+                if ts.len() <= self.raiz_len(&ts) {
+                    self.dentro(dueno, querier)
+                } else {
+                    self.dentro(&Self::unir(&ts[..ts.len() - 1]), querier)
+                }
+            }
+            VisMod::Privada | VisMod::Desconocida => self.dentro(dueno, querier),
+        }
+    }
+
+    /// Las rutas absolutas candidatas de la ruta escrita `w` vista
+    /// desde `contexto`, en orden de ámbito: la ligadura por nombre
+    /// del propio módulo manda; siguen `crate::`/`self::`/`super::`/
+    /// otro crate del workspace, y por último lo relativo al módulo,
+    /// a la raíz del crate y tal cual. El llamante valida cada
+    /// candidata contra el proyecto (módulo conocido, ítem de un
+    /// módulo conocido) y un comodín de fuera no valida ninguna.
+    fn candidatos(
+        &self,
+        w: &[String],
+        contexto: &[String],
+        vistos: &mut BTreeSet<(String, String)>,
+    ) -> Vec<Vec<String>> {
+        let mut out: Vec<Vec<String>> = Vec::new();
+        let Some(head) = w.first() else { return out };
+        if let Some(usos) = self.usos.get(&Self::unir(contexto)) {
+            if let Some(u) = usos
+                .iter()
+                .find(|u| !u.glob && u.ligado.as_deref() == Some(head.as_str()))
+            {
+                // La ligadura del módulo decide el primer segmento:
+                // sus candidatas (sin reentrar en la misma ligadura)
+                // son las únicas que se ofrecen.
+                let clave = (Self::unir(contexto), head.clone());
+                if vistos.insert(clave) {
+                    for mut base in self.candidatos(&u.escrito, contexto, vistos) {
+                        base.extend(w[1..].iter().cloned());
+                        if !out.contains(&base) {
+                            out.push(base);
+                        }
+                    }
+                }
+                return out;
+            }
+        }
+        let raiz = self.raiz_len(contexto);
+        let push = |c: Vec<String>, out: &mut Vec<Vec<String>>| {
+            if !out.contains(&c) {
+                out.push(c);
+            }
+        };
+        if head == "crate" {
+            let mut c = contexto[..raiz].to_vec();
+            c.extend(w[1..].iter().cloned());
+            push(c, &mut out);
+            return out;
+        }
+        if head == "self" {
+            let mut c = contexto.to_vec();
+            c.extend(w[1..].iter().cloned());
+            push(c, &mut out);
+            return out;
+        }
+        if head == "super" {
+            let mut ns = 0;
+            while ns < w.len() && w[ns] == "super" {
+                ns += 1;
+            }
+            if ns <= contexto.len().saturating_sub(raiz) {
+                let mut c = contexto[..contexto.len() - ns].to_vec();
+                c.extend(w[ns..].iter().cloned());
+                push(c, &mut out);
+            }
+            return out;
+        }
+        if let Some(dir) = self.nombre_a_dir.get(head) {
+            let mut c = vec![dir.clone()];
+            c.extend(w[1..].iter().cloned());
+            push(c, &mut out);
+            return out;
+        }
+        let mut relativo = contexto.to_vec();
+        relativo.extend(w.iter().cloned());
+        push(relativo, &mut out);
+        let mut en_raiz = contexto[..raiz].to_vec();
+        en_raiz.extend(w.iter().cloned());
+        push(en_raiz, &mut out);
+        push(w.to_vec(), &mut out);
+        out
+    }
+
+    /// El módulo al que apunta la ruta escrita `w` desde `contexto`,
+    /// si es un módulo del proyecto.
+    fn modulo_resuelto(&self, w: &[String], contexto: &[String]) -> Option<String> {
+        let mut vistos = BTreeSet::new();
+        for c in self.candidatos(w, contexto, &mut vistos) {
+            let s = Self::unir(&c);
+            if self.modulos.contains(&s) {
+                return Some(s);
+            }
+        }
+        None
+    }
+
+    /// La ruta real (segmentos) que `nombre` tiene en `modulo` visto
+    /// desde `querier`: lo declarado manda, después el `use` por
+    /// nombre (con su alias, siguiendo la cadena) y por último los
+    /// comodines propios del módulo, que deben alcanzar a `querier`.
+    /// Dos comodines con destinos distintos no deciden (`None`), y lo
+    /// que `visitando` ya recorrió corta los ciclos.
+    fn que_nombra(
+        &self,
+        modulo: &str,
+        nombre: &str,
+        querier: &str,
+        visitando: &mut BTreeSet<(String, String)>,
+    ) -> Option<Vec<String>> {
+        if !visitando.insert((modulo.to_owned(), nombre.to_owned())) {
+            return None;
+        }
+        if let Some(decls) = self.declarados.get(modulo) {
+            if let Some(vis) = decls.get(nombre) {
+                return self.visible(vis, modulo, querier).then(|| {
+                    let mut s = Self::segs(modulo);
+                    s.push(nombre.to_owned());
+                    s
+                });
+            }
+        }
+        let Some(usos) = self.usos.get(modulo) else {
+            return None;
+        };
+        if let Some(u) = usos
+            .iter()
+            .find(|u| !u.glob && u.ligado.as_deref() == Some(nombre))
+        {
+            if !self.visible(&u.vis, modulo, querier) {
+                return None;
+            }
+            let contexto = Self::segs(modulo);
+            let mut vistos = BTreeSet::new();
+            for cand in self.candidatos(&u.escrito, &contexto, &mut vistos) {
+                if cand.is_empty() {
+                    continue;
+                }
+                let padre = Self::unir(&cand[..cand.len() - 1]);
+                let ultimo = cand[cand.len() - 1].clone();
+                let mut v2 = visitando.clone();
+                if let Some(r) = self.que_nombra(&padre, &ultimo, querier, &mut v2) {
+                    return Some(r);
+                }
+            }
+            return None;
+        }
+        let mut resultados: BTreeSet<Vec<String>> = BTreeSet::new();
+        for u in usos.iter().filter(|u| u.glob) {
+            if !self.visible(&u.vis, modulo, querier) {
+                continue;
+            }
+            let Some(destino) = self.modulo_resuelto(&u.escrito, &Self::segs(modulo)) else {
+                continue;
+            };
+            let mut v2 = visitando.clone();
+            if let Some(r) = self.que_nombra(&destino, nombre, modulo, &mut v2) {
+                resultados.insert(r);
+            }
+        }
+        if resultados.len() == 1 {
+            resultados.into_iter().next()
+        } else {
+            None
+        }
+    }
+
+    /// Los nombres que `modulo` pone en juego visto desde `querier`:
+    /// lo declarado, lo importado por nombre y, en cada comodín que
+    /// alcanza a `querier`, lo que su destino pone en juego visto
+    /// desde `modulo`. Con el conjunto de módulos ya recorridos como
+    /// tope contra ciclos.
+    fn nombres_en(
+        &self,
+        modulo: &str,
+        querier: &str,
+        visitando: &mut BTreeSet<String>,
+    ) -> BTreeSet<String> {
+        if !visitando.insert(modulo.to_owned()) {
+            return BTreeSet::new();
+        }
+        let mut out: BTreeSet<String> = BTreeSet::new();
+        if let Some(decls) = self.declarados.get(modulo) {
+            out.extend(decls.keys().cloned());
+        }
+        if let Some(usos) = self.usos.get(modulo) {
+            for u in usos {
+                if !u.glob {
+                    if let Some(n) = &u.ligado {
+                        out.insert(n.clone());
+                    }
+                }
+            }
+            for u in usos.iter().filter(|u| u.glob) {
+                if !self.visible(&u.vis, modulo, querier) {
+                    continue;
+                }
+                if let Some(destino) =
+                    self.modulo_resuelto(&u.escrito, &Self::segs(modulo))
+                {
+                    out.extend(self.nombres_en(&destino, modulo, visitando));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Arma la tabla de comodines: por cada módulo que trae nombres con
+/// `use T::*`, el nombre que cada comodín le da y su ruta real, o nada
+/// si hay dos destinos o la visibilidad no alcanza. Un nombre
+/// declarado o importado por nombre en el propio módulo no entra: lo
+/// escrito gana por las vías de siempre. Devuelve además, por
+/// archivo, los contextos de módulo que sus `use` ligan (el del
+/// archivo y los de sus módulos en línea), para quien solo sabe el
+/// archivo del sitio.
+pub(crate) fn cargar_globs(
+    fuentes: &BTreeMap<String, String>,
+    declarados: &BTreeMap<String, BTreeMap<String, VisMod>>,
+    nombre_a_dir: &BTreeMap<String, String>,
+) -> (
+    BTreeMap<String, BTreeMap<String, String>>,
+    BTreeMap<String, Vec<String>>,
+) {
+    use rayon::prelude::*;
+    let mut usos: BTreeMap<String, Vec<UsoMod>> = BTreeMap::new();
+    let mut contextos: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut modulos: BTreeSet<String> = BTreeSet::new();
+    modulos.insert(String::new());
+    for v in nombre_a_dir.values() {
+        modulos.insert(v.clone());
+    }
+    for m in declarados.keys() {
+        prefijos_modulo(m, &mut modulos);
+    }
+    // Desarmar cada archivo es lo caro y no depende de los demás.
+    let crudos: Vec<(&String, Vec<String>, Vec<UsoCrudo>)> = fuentes
+        .par_iter()
+        .map(|(rel, src)| {
+            let filemod = modulo_de_rel(rel);
+            let usos = if src.contains("use") { usos_en_modulos(src, &filemod) } else { Vec::new() };
+            (rel, filemod, usos)
+        })
+        .collect();
+    for (rel, filemod, crudos_archivo) in crudos {
+        prefijos_modulo(&filemod.join("::"), &mut modulos);
+        let contextos_archivo = contextos.entry(rel.clone()).or_default();
+        contextos_archivo.insert(filemod.join("::"));
+        for crudo in crudos_archivo {
+            let ctx = crudo.contexto.join("::");
+            prefijos_modulo(&ctx, &mut modulos);
+            contextos_archivo.insert(ctx.clone());
+            for (ligado, escrito, glob) in parse_use_items(&crudo.cuerpo) {
+                usos.entry(ctx.clone()).or_default().push(UsoMod {
+                    ligado: if glob { None } else { Some(ligado) },
+                    escrito,
+                    vis: crudo.vis.clone(),
+                    glob,
+                });
+            }
+        }
+    }
+    let tabla = TablaGlobs {
+        usos,
+        declarados: declarados.clone(),
+        modulos,
+        nombre_a_dir: nombre_a_dir.clone(),
+        crate_dirs: nombre_a_dir.values().cloned().collect(),
+    };
+    let mut resuelto: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    for (modulo, usos_mod) in &tabla.usos {
+        if !usos_mod.iter().any(|u| u.glob) {
+            continue;
+        }
+        let mut destinos: BTreeSet<String> = BTreeSet::new();
+        for u in usos_mod.iter().filter(|u| u.glob) {
+            if let Some(t) = tabla.modulo_resuelto(&u.escrito, &TablaGlobs::segs(modulo)) {
+                destinos.insert(t);
+            }
+        }
+        if destinos.is_empty() {
+            continue;
+        }
+        let mut nombres: BTreeSet<String> = BTreeSet::new();
+        for t in &destinos {
+            let mut vistos = BTreeSet::from([modulo.clone()]);
+            nombres.extend(tabla.nombres_en(t, modulo, &mut vistos));
+        }
+        let mut tapados: BTreeSet<String> = BTreeSet::new();
+        if let Some(decls) = tabla.declarados.get(modulo) {
+            tapados.extend(decls.keys().cloned());
+        }
+        for u in usos_mod {
+            if !u.glob {
+                if let Some(n) = &u.ligado {
+                    tapados.insert(n.clone());
+                }
+            }
+        }
+        for nombre in nombres {
+            if tapados.contains(&nombre) {
+                continue;
+            }
+            let mut resultados: BTreeSet<Vec<String>> = BTreeSet::new();
+            for t in &destinos {
+                let mut visitando =
+                    BTreeSet::from([(modulo.clone(), nombre.clone())]);
+                if let Some(r) = tabla.que_nombra(t, &nombre, modulo, &mut visitando) {
+                    resultados.insert(r);
+                }
+            }
+            if resultados.len() == 1 {
+                let ruta = resultados.into_iter().next().expect("uno solo");
+                resuelto.entry(modulo.clone()).or_default().insert(nombre, ruta.join("::"));
+            }
+        }
+    }
+    (
+        resuelto,
+        contextos
+            .into_iter()
+            .map(|(k, v)| (k, v.into_iter().collect()))
+            .collect(),
+    )
+}
+
+// ---------------------------------------------------------------------
 // T-RUST-19EU: módulos reales tras `#[path]`.
 //
 // El extractor deduce el módulo de un símbolo de la ruta del archivo

@@ -21,6 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   there and no use of the function was seen. They used to be mixed with the
   confirmed ones. No file is lost: both lists together are the previous one.
   Rust, and Go with embedded types; other languages answer as before.
+- Go, TypeScript, Rust and Python: a method call now goes to the method of the
+  receiver's type, when that type can be read in the project (a field, a
+  parameter, a constructor, what a function returns, a parent class), instead
+  of to whatever shares its name. TypeScript finds the uses of class methods,
+  which used to have none. Against each language's own compiler or type checker,
+  on 24 public projects, `--impact` confirms more of the affected files in 20,
+  the same in 1 and fewer in 3 (two of them in Rust, because of the separate
+  list above). [Table and limits](docs/measurements.md#how-many-affected-files-are-right).
 
 ### Fixed
 
@@ -34,6 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shared helper held 37 % of the mass; since 0.4.0 this pushed the application
   down the map. They are still alive, and mass figures of Rust projects with
   build scripts change.
+- Python: a bare name (`log()`) no longer means a method called `log`, and a
+  name imported from outside the project no longer means its homonym inside.
+- TypeScript: an import whose module is not resolved no longer reaches a name
+  that the other file does not export.
 
 ## [0.7.2] - 2026-12-25
 

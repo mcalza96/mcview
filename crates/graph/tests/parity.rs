@@ -140,7 +140,7 @@ fn facts() -> BTreeMap<String, mcview_facts::FileFacts> {
 }
 
 fn graph_text() -> String {
-    let path = repo_root().join("crates/facts/tests/golden/graph.json");
+    let path = repo_root().join("crates/facts/tests/golden/graph_own_file.json");
     std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("missing golden {}: {e}", path.display()))
 }

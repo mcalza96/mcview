@@ -183,10 +183,34 @@ fn contratos_por_par_identicos() {
     eprintln!("contracts: pares={} rotos={}", g.contracts.len(), rotos);
 }
 
+/// The numbers of `graph_helpers.json` come from the frozen graph, which still
+/// split a call between homonyms of several files: the formulas are compared
+/// over that same graph.
+fn frozen_graph() -> mcview_graph::Graph {
+    let mut g = build(&facts(), &corpus_config());
+    let path = repo_root().join("crates/facts/tests/golden/graph.json");
+    let text = std::fs::read_to_string(path).expect("graph.json");
+    let v: serde_json::Value = serde_json::from_str(&text).expect("graph.json parses");
+    let of = |k: &str| v[k].clone();
+    g.edges = serde_json::from_value(of("edges")).expect("edges");
+    g.strong_edges = serde_json::from_value(of("strong_edges")).expect("strong_edges");
+    g.call_order = serde_json::from_value(of("call_order")).expect("call_order");
+    g.weights = of("weights")
+        .as_array()
+        .expect("weights")
+        .iter()
+        .map(|w| {
+            let end = |k: &str| w[k].as_str().expect("id").to_owned();
+            ((end("from"), end("to")), w["weight"].as_f64().expect("weight"))
+        })
+        .collect();
+    g
+}
+
 #[test]
 fn markov_paridad_con_tolerancia_1e9() {
     let g = golden();
-    let graph = build(&facts(), &corpus_config());
+    let graph = frozen_graph();
     let m = &g.markov;
 
     assert_eq!(

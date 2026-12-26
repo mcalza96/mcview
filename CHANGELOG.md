@@ -7,7 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-26
+
+`--impact` finds more of the affected files in Python and Rust, and is more
+precise in Go. The four languages now share the rules that link a use. No new
+token measurement was made for this version.
+
 ### Changed
+
+- Rust: `x.method()` no longer links firmly to the method of that name in the
+  same file when the type of `x` is not known and the project has several. All
+  of them stay, as weak evidence. In 8 projects the false firm links of this
+  kind went from 633 to 12; 33 of the 36 correct ones are now weak too.
 
 - Go, TypeScript, Rust and Python now follow the same rules when they link a
   use, checked by one table of cases for the four languages: a method call split
@@ -25,6 +36,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Rust: `f()` and `module::f()` no longer count as a use of a method called `f`
+  when a function of that name exists.
+- Rust, TypeScript and Python: the parameter of an anonymous function takes the
+  type declared by the project function that receives it
+  (`fn with_oven(f: impl Fn(&Oven))`, `f: (o: Oven) => void`,
+  `Callable[[Oven], None]`).
+- Rust: a type written by a macro that has its own `impl` (`bitflags!`), and
+  `<Type>::new()`, are recognised as the type of a receiver.
 - Rust: a receiver type written through a re-export, a wildcard-brought
   module or the root package's library name now resolves to the type that
   declares it, so `x.method()` and `Type::function` stay firm even with a

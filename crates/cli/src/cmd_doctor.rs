@@ -7,11 +7,21 @@
 //!   agente presente y si `mcview` está en el `PATH`. El registro MCP lo lee
 //!   de la config de cada agente (`cmd_doctor_mcp`), sin ejecutar su CLI.
 //! - Una línea por revisión, en inglés (la salida visible va en inglés): el
-//!   estado (`ok`, `problem`, `skip`), el área, el detalle y, si hay un
-//!   comando que lo arregla, `fix: <comando>`. Un agente que no está en el
+//!   estado (`ok`, `problem`, `advice`, `skip`), el área, el detalle y, si hay
+//!   un comando que lo arregla, `fix: <comando>`. Un agente que no está en el
 //!   `PATH` no es un problema (puede no usarse) y no tiene línea.
+//! - Los hooks de cada agente detectado (`<Agente> hooks`) y la regla del
+//!   proyecto (`agent rules`: `AGENTS.md`, y `CLAUDE.md` si hay Claude Code)
+//!   salen `advice` —con `fix: mcview setup`— cuando faltan o son distintas:
+//!   no cuentan como problema ni cambian el código de salida, porque se
+//!   pueden haber dejado fuera a propósito; el cierre cuenta los consejos.
+//!   Un archivo que no se puede leer sí es `problem`, como en las demás
+//!   revisiones. En Codex, con los hooks instalados, la línea recuerda que
+//!   se aprueban con `/hooks` (doctor no puede saber si ya se aprobaron), y
+//!   los hooks de Grok valen si están los de Claude Code (Grok los lee).
 //! - Fuera de un proyecto, la revisión del proyecto sale `skip` y no cuenta
-//!   como problema: `doctor` igual revisa la máquina.
+//!   como problema: `doctor` igual revisa la máquina. La de `agent rules`
+//!   también se salta (`skip`): sin raíz no hay archivo que revisar.
 //! - Sale con 1 si hay algún `problem` y con 0 si no; un argumento
 //!   desconocido sale con 2 (1 con `--json`, que imprime el error), como en
 //!   `setup` y `skill`.
@@ -20,6 +30,8 @@ use crate::cmd_common::json_for_display;
 use crate::cmd_setup::{args_registro, detectar_actual, nombre_agente, AgenteDet, McpEstado, Plan};
 use crate::cmd_skill::{home_dir, version, EntornoAgentes};
 use crate::cmd_doctor_mcp::estado_leido;
+use crate::cmd_setup_agents_md::{EstadoAgentsMd, PlanAgentsMd};
+use crate::cmd_setup_hooks::EstadoHooks;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -51,6 +63,18 @@ fn problem(area: impl Into<String>, detail: String, fix: String) -> Revision {
         status: "problem",
         detail,
         fix: Some(fix),
+    }
+}
+
+/// Un consejo: falta o es distinto, pero pudo dejarse fuera a propósito, así
+/// que no cuenta como problema ni cambia el código de salida (T-RUST-19FV).
+/// El arreglo es siempre `mcview setup`, la misma detección que se leyó acá.
+fn advice(area: impl Into<String>, detail: String) -> Revision {
+    Revision {
+        area: area.into(),
+        status: "advice",
+        detail,
+        fix: Some("mcview setup".to_owned()),
     }
 }
 
@@ -117,6 +141,177 @@ fn revisar_mcp(a: &AgenteDet, plan: &Plan) -> Revision {
             detail: format!("server not checked; see: {} mcp list", a.id),
             fix: None,
         },
+    }
+}
+
+/// Los hooks de Claude Code ya instalados, si Claude Code está detectado:
+/// Grok también los lee de ese archivo, así que cubren a Grok. Es el estado
+/// presente, no el plan de `setup` (allá también cuenta `Ausente`, porque
+/// `setup` los va a instalar; acá «estar» es estar instalado).
+fn claude_hooks_instalados(plan: &Plan) -> Option<String> {
+    plan.agents
+        .iter()
+        .find(|a| {
+            a.id == "claude"
+                && a.found
+                && matches!(a.hooks.estado, EstadoHooks::Instalado)
+        })
+        .and_then(|a| a.hooks.dest.as_ref())
+        .map(|d| d.display().to_string())
+}
+
+/// La revisión de los hooks de un agente (T-RUST-19FV): la misma detección
+/// de `setup --hooks`, leída sin pedirla ejecutar. Lo que falta o es
+/// distinto es `advice`; lo que no se puede leer es `problem`.
+fn revisar_hooks(a: &AgenteDet, plan: &Plan) -> Revision {
+    let area = format!("{} hooks", nombre_agente(a.id));
+    if a.id == "grok" {
+        if let Some(claude_dest) = claude_hooks_instalados(plan) {
+            let dest_txt = a
+                .hooks
+                .dest
+                .as_ref()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default();
+            return ok(
+                area,
+                format!(
+                    "Grok uses the Claude Code hooks at {claude_dest}; its own \
+                     hooks file at {dest_txt} is not needed"
+                ),
+            );
+        }
+    }
+    let dest_txt = a
+        .hooks
+        .dest
+        .as_ref()
+        .map(|d| d.display().to_string())
+        .unwrap_or_default();
+    match &a.hooks.estado {
+        EstadoHooks::Instalado => {
+            let mut detail = format!("hooks installed at {dest_txt}");
+            if a.id == "codex" {
+                // Codex no corre hooks nuevos hasta aprobarlos con /hooks y
+                // doctor no puede saber si ya se aprobaron: se recuerda sin
+                // darlo por problema ni por consejo pendiente.
+                detail.push_str(
+                    "; approve them with /hooks in Codex (doctor cannot tell \
+                     whether they were approved)",
+                );
+            }
+            ok(area, detail)
+        }
+        EstadoHooks::Ausente => advice(area, format!("hooks not installed at {dest_txt}")),
+        EstadoHooks::Distinto => {
+            advice(area, format!("a different plugin is installed at {dest_txt}"))
+        }
+        EstadoHooks::Ilegible => problem(
+            area,
+            format!("cannot read the hooks at {dest_txt}"),
+            "fix that file by hand and re-run mcview doctor".to_owned(),
+        ),
+        EstadoHooks::SinDestino => problem(
+            area,
+            "cannot check the hooks: no HOME".to_owned(),
+            "set HOME (or USERPROFILE) and re-run mcview doctor".to_owned(),
+        ),
+        EstadoHooks::NoPedido => Revision {
+            area,
+            status: "skip",
+            detail: "hooks not checked".to_owned(),
+            fix: None,
+        },
+    }
+}
+
+/// La frase de un archivo de reglas en el detalle de `agent rules`.
+fn frase_regla(ruta_txt: &str, estado: &EstadoAgentsMd) -> String {
+    match estado {
+        EstadoAgentsMd::Ausente => format!("{ruta_txt} does not exist"),
+        EstadoAgentsMd::SinBloque => format!("no mcview block in {ruta_txt}"),
+        EstadoAgentsMd::YaEsta => format!("mcview block already present in {ruta_txt}"),
+        EstadoAgentsMd::Actualizable => {
+            format!("mcview block in {ruta_txt} is outdated")
+        }
+        // El mensaje viene del archivo (error de lectura, marcas rotas): en
+        // una sola línea, como el error del `mcview.toml`.
+        EstadoAgentsMd::Malo(msg) => {
+            format!("cannot check {ruta_txt}: {}", msg.replace('\n', " "))
+        }
+        EstadoAgentsMd::EnlaceAAgents => format!(
+            "{ruta_txt} is a link to AGENTS.md; the mcview block goes to \
+             AGENTS.md only"
+        ),
+        EstadoAgentsMd::ImportaAgents => format!(
+            "{ruta_txt} already imports AGENTS.md (@AGENTS.md); the mcview \
+             block goes to AGENTS.md only"
+        ),
+        EstadoAgentsMd::SinProyecto => "skipped: not in a project".to_owned(),
+        EstadoAgentsMd::SinClaude => {
+            "CLAUDE.md: Claude Code is not detected".to_owned()
+        }
+    }
+}
+
+/// La revisión de la regla del proyecto (T-RUST-19FV): una sola línea
+/// `agent rules` con el `AGENTS.md` y, si hay Claude Code, el `CLAUDE.md`,
+/// en la misma detección de `setup`. Lo que falta o está desactualizado es
+/// `advice`; lo que no se puede leer (`Malo`) es `problem`. Sin proyecto se
+/// salta (`skip`).
+fn revisar_agent_rules(plan: &Plan) -> Revision {
+    let area = "agent rules";
+    if plan.project.is_none()
+        || matches!(plan.agents_md_plan.estado, EstadoAgentsMd::SinProyecto)
+    {
+        return Revision {
+            area: area.to_owned(),
+            status: "skip",
+            detail: "skipped: not in a project".to_owned(),
+            fix: None,
+        };
+    }
+    let claude_detectado = plan
+        .agents
+        .iter()
+        .any(|a| a.id == "claude" && a.found);
+    let mut planes: Vec<(&PlanAgentsMd, &str)> =
+        vec![(&plan.agents_md_plan, "AGENTS.md")];
+    if claude_detectado {
+        planes.push((&plan.claude_md_plan, "CLAUDE.md"));
+    }
+    let mut partes: Vec<String> = Vec::new();
+    let mut hay_problema = false;
+    let mut hay_consejo = false;
+    for (archivo, nombre) in planes {
+        if matches!(archivo.estado, EstadoAgentsMd::SinClaude) {
+            continue;
+        }
+        match &archivo.estado {
+            EstadoAgentsMd::Malo(_) => hay_problema = true,
+            EstadoAgentsMd::Ausente
+            | EstadoAgentsMd::SinBloque
+            | EstadoAgentsMd::Actualizable => hay_consejo = true,
+            _ => {}
+        }
+        let ruta_txt = archivo
+            .ruta
+            .as_ref()
+            .map(|r| r.display().to_string())
+            .unwrap_or_else(|| nombre.to_owned());
+        partes.push(frase_regla(&ruta_txt, &archivo.estado));
+    }
+    let detail = partes.join("; ");
+    if hay_problema {
+        problem(
+            area,
+            detail,
+            "fix that file by hand and re-run mcview doctor".to_owned(),
+        )
+    } else if hay_consejo {
+        advice(area, detail)
+    } else {
+        ok(area, detail)
     }
 }
 
@@ -206,7 +401,9 @@ fn revisar(plan: &Plan) -> Vec<Revision> {
             ),
         });
         rev.push(revisar_mcp(a, plan));
+        rev.push(revisar_hooks(a, plan));
     }
+    rev.push(revisar_agent_rules(plan));
     rev
 }
 
@@ -222,22 +419,30 @@ fn linea(r: &Revision) -> String {
     })
 }
 
-fn texto(rev: &[Revision], problemas: usize) -> String {
+fn texto(rev: &[Revision], problemas: usize, consejos: usize) -> String {
     let mut s = format!("mcview {} doctor\n", version());
     for r in rev {
         s.push_str(&format!("{}\n", linea(r)));
     }
     if problemas == 0 {
-        s.push_str("doctor: no problems found\n");
+        s.push_str("doctor: no problems found");
     } else if problemas == 1 {
-        s.push_str("doctor: 1 problem found\n");
+        s.push_str("doctor: 1 problem found");
     } else {
-        s.push_str(&format!("doctor: {problemas} problems found\n"));
+        s.push_str(&format!("doctor: {problemas} problems found"));
+    }
+    // El cierre cuenta los consejos, sin que cambien el código de salida.
+    if consejos == 1 {
+        s.push_str("; 1 advice\n");
+    } else if consejos > 1 {
+        s.push_str(&format!("; {consejos} advice\n"));
+    } else {
+        s.push('\n');
     }
     s
 }
 
-fn json_salida(rev: &[Revision], problemas: usize) -> Value {
+fn json_salida(rev: &[Revision], problemas: usize, consejos: usize) -> Value {
     let checks: Vec<Value> = rev
         .iter()
         .map(|r| {
@@ -253,6 +458,7 @@ fn json_salida(rev: &[Revision], problemas: usize) -> Value {
         "version": version(),
         "ok": problemas == 0,
         "problems": problemas,
+        "advice": consejos,
         "checks": checks,
         "nothing_written": true,
     })
@@ -282,9 +488,10 @@ pub(crate) fn run(args: &[String]) -> i32 {
         }
     }
 
-    // doctor no pide hooks: su revisión no los cubre (T-ONB-13); la
-    // detección compartida solo los mira cuando `setup` pasa --hooks.
-    let mut plan = detectar_actual(false, false, false, false);
+    // La detección compartida con `setup` incluye los hooks y el bloque de
+    // reglas (T-RUST-19FV), siempre solo leyendo: sin consultar el MCP por
+    // CLI (doctor no ejecuta a nadie) y sin aplicar nada.
+    let mut plan = detectar_actual(false, true, false, true);
     let entorno = EntornoAgentes::desde_entorno();
     let home = home_dir();
     let raiz = plan.project.as_ref().map(|p| p.root.clone());
@@ -300,10 +507,14 @@ pub(crate) fn run(args: &[String]) -> i32 {
     }
     let rev = revisar(&plan);
     let problemas = rev.iter().filter(|r| r.status == "problem").count();
+    let consejos = rev.iter().filter(|r| r.status == "advice").count();
     if json {
-        println!("{}", json_for_display(json_salida(&rev, problemas)));
+        println!(
+            "{}",
+            json_for_display(json_salida(&rev, problemas, consejos))
+        );
     } else {
-        print!("{}", texto(&rev, problemas));
+        print!("{}", texto(&rev, problemas, consejos));
     }
     if problemas == 0 {
         0
@@ -381,6 +592,138 @@ mod tests {
         assert!(claude.detail.contains("no HOME"), "{}", claude.detail);
         let fix = claude.fix.as_deref().unwrap_or("");
         assert!(fix.contains("HOME"), "{fix}");
+    }
+
+    fn agente_con_hooks(
+        id: &'static str,
+        hooks: crate::cmd_setup_hooks::HooksAgente,
+    ) -> AgenteDet {
+        AgenteDet {
+            id,
+            found: true,
+            path: Some(PathBuf::from("/bin/agente")),
+            skill_dest: None,
+            skill: "intact",
+            skill_version: None,
+            mcp: McpEstado::Registrado,
+            hooks,
+            legacy: None,
+        }
+    }
+
+    fn hooks_para(estado: EstadoHooks, dest: Option<PathBuf>) -> crate::cmd_setup_hooks::HooksAgente {
+        crate::cmd_setup_hooks::HooksAgente { dest, estado }
+    }
+
+    #[test]
+    fn hooks_ausentes_son_consejo_con_setup_e_ilegibles_problema() {
+        let mut plan = plan_base();
+        plan.agents.push(agente_con_hooks(
+            "claude",
+            hooks_para(EstadoHooks::Ausente, Some(PathBuf::from("/home/.claude/settings.json"))),
+        ));
+        let rev = revisar(&plan);
+        let linea_hooks = rev
+            .iter()
+            .find(|r| r.area == "Claude Code hooks")
+            .expect("línea de hooks");
+        assert_eq!(linea_hooks.status, "advice");
+        assert_eq!(linea_hooks.fix.as_deref(), Some("mcview setup"));
+
+        let mut plan = plan_base();
+        plan.agents.push(agente_con_hooks(
+            "claude",
+            hooks_para(
+                EstadoHooks::Ilegible,
+                Some(PathBuf::from("/home/.claude/settings.json")),
+            ),
+        ));
+        let rev = revisar(&plan);
+        let linea_hooks = rev
+            .iter()
+            .find(|r| r.area == "Claude Code hooks")
+            .expect("línea de hooks ilegibles");
+        assert_eq!(linea_hooks.status, "problem");
+        assert!(linea_hooks.detail.contains("cannot read"), "{}", linea_hooks.detail);
+    }
+
+    #[test]
+    fn grok_vale_con_los_hooks_instalados_de_claude_y_falla_sin_ellos() {
+        let instalados = hooks_para(
+            EstadoHooks::Instalado,
+            Some(PathBuf::from("/home/.claude/settings.json")),
+        );
+        let mut plan = plan_base();
+        plan.agents.push(agente_con_hooks("claude", instalados));
+        plan.agents.push(agente_con_hooks(
+            "grok",
+            hooks_para(
+                EstadoHooks::Ausente,
+                Some(PathBuf::from("/home/.grok/hooks/mcview.json")),
+            ),
+        ));
+        let rev = revisar(&plan);
+        let grok = rev
+            .iter()
+            .find(|r| r.area == "Grok hooks")
+            .expect("línea de hooks de Grok");
+        assert_eq!(grok.status, "ok", "{}", grok.detail);
+        assert!(grok.detail.contains("Claude Code hooks"), "{}", grok.detail);
+
+        let mut plan = plan_base();
+        plan.agents.push(agente_con_hooks(
+            "grok",
+            hooks_para(
+                EstadoHooks::Ausente,
+                Some(PathBuf::from("/home/.grok/hooks/mcview.json")),
+            ),
+        ));
+        let rev = revisar(&plan);
+        let grok = rev
+            .iter()
+            .find(|r| r.area == "Grok hooks")
+            .expect("línea de hooks de Grok sin Claude");
+        assert_eq!(grok.status, "advice");
+    }
+
+    #[test]
+    fn reglas_malas_son_problema_y_desactualizadas_consejo() {
+        let mut plan = plan_base();
+        plan.project = Some(Proyecto {
+            root: PathBuf::from("/repo"),
+            configured: true,
+            languages: Vec::new(),
+        });
+        plan.agents_md_plan = crate::cmd_setup_agents_md::PlanAgentsMd {
+            ruta: Some(PathBuf::from("/repo/AGENTS.md")),
+            estado: EstadoAgentsMd::Malo("could not be read (X)".to_owned()),
+        };
+        let rev = revisar(&plan);
+        let reglas = rev
+            .iter()
+            .find(|r| r.area == "agent rules")
+            .expect("línea de reglas");
+        assert_eq!(reglas.status, "problem");
+        assert!(reglas.detail.contains("could not be read"), "{}", reglas.detail);
+
+        let mut plan = plan_base();
+        plan.project = Some(Proyecto {
+            root: PathBuf::from("/repo"),
+            configured: true,
+            languages: Vec::new(),
+        });
+        plan.agents_md_plan = crate::cmd_setup_agents_md::PlanAgentsMd {
+            ruta: Some(PathBuf::from("/repo/AGENTS.md")),
+            estado: EstadoAgentsMd::Actualizable,
+        };
+        let rev = revisar(&plan);
+        let reglas = rev
+            .iter()
+            .find(|r| r.area == "agent rules")
+            .expect("línea de reglas desactualizadas");
+        assert_eq!(reglas.status, "advice");
+        assert_eq!(reglas.fix.as_deref(), Some("mcview setup"));
+        assert!(reglas.detail.contains("outdated"), "{}", reglas.detail);
     }
 
     #[test]

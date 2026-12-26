@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-12-26
+
+Recommended for anyone using 0.7.4 on Rust: some projects with many glob
+imports did not finish.
+
+### Added
+
 - `--sequence` (CLI and `mcview_process`) now marks loops split across two
   functions: a step whose function contains a loop or an iterator traversal
   gets `loop` in text and `has_loop: true` in JSON, and when the direct call
@@ -14,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `inside_loop: true` in JSON, plus a closing line suggesting where to
   measure. Both fields appear only when true; Python, TypeScript, `--all`,
   `--decisions` and `--mermaid` are unchanged.
+
+### Fixed
+
 - Rust: projects where thousands of modules import each other through globs
   (`use super::*` under a `pub use x::*` facade, as in generated bindings) are
   read in seconds again. Since 0.7.4 any command that needs the whole graph

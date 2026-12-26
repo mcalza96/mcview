@@ -85,6 +85,12 @@ It follows executing code: a file that only uses a derived type does not appear,
 because no firm use carries it there. A file or module target is rejected: the chain
 is per symbol, so ask with a symbol.
 
+A last section, `only through a type` (`type_only` in JSON, since 0.7.3), keeps apart the
+files the chain reaches only because a type or trait is used there: mcview keeps a trait's
+method alive while its type is, and that link shows no call. They may call the function
+through a generic or a `dyn`, or not at all, so check them before counting them. It appears
+in Rust and in Go with embedded types; TypeScript and Python answers have no such links.
+
 **The two surfaces are not two products.** The MCP server is started as `mcview --mcp` — the
 same Rust binary (`crates/cli`) over the same index (`crates/index`) the CLI answers from.
 So the question is never "CLI or MCP": it is which shape the answer has to take.

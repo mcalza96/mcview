@@ -1758,6 +1758,20 @@ pub struct ImpactRow {
     pub module_ref: bool,
 }
 
+/// The files the chain reaches only by crossing a link that keeps a
+/// method alive while its type or trait is (since 0.7.3): the type is
+/// used there, but no use of the function itself was seen. Same rows
+/// as the main lists, never repeated in them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImpactTypeOnly {
+    pub product_total: usize,
+    pub other_total: usize,
+    pub product_files: Vec<String>,
+    pub other_files: Vec<String>,
+    pub product: Vec<ImpactRow>,
+    pub other: Vec<ImpactRow>,
+}
+
 /// A branch that ended at a module-level use while other files
 /// import that file (T-RUST-19EZ, since 0.7.0): its users cannot be
 /// followed from here, and they are named instead of guessed.
@@ -1899,6 +1913,10 @@ pub struct SymbolImpact {
     /// doubts themselves stays in `ambiguous`/`module_terminated`.
     #[serde(default)]
     pub evidence: ImpactEvidence,
+    /// Files reached only because a type or trait is used (since
+    /// 0.7.3), apart from the lists above; omitted without any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_only: Option<ImpactTypeOnly>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ambiguous: Option<ImpactDoubts>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2006,6 +2024,9 @@ struct FirmUse {
     /// as opposed to `line` being the origin's definition fallback
     /// (T-RUST-19FC): only then does the step carry a proof line.
     real_site: bool,
+    /// A liveness link (type to method, trait to `impl`, embedded
+    /// type) and nothing else: no use of the destination was seen.
+    link: bool,
 }
 
 fn ordena_uses(uses: &mut [SymbolUse]) {
@@ -2122,6 +2143,11 @@ where
                 },
                 origin: Some(origin.clone()),
                 real_site: sitio.is_some(),
+                link: sitio.is_none()
+                    && graph
+                        .synthetic_call_order
+                        .get(origin)
+                        .is_some_and(|ss| ss.iter().any(|(_, t)| t == dest)),
             });
         }
     }
@@ -2157,6 +2183,7 @@ where
                 },
                 origin: None,
                 real_site: linea_tabla > 0,
+                link: false,
             });
         }
     }
@@ -2221,6 +2248,7 @@ where
                     Some(vu.origin.clone())
                 },
                 real_site: vu.line > 0,
+                link: false,
             });
         }
     }
@@ -2587,6 +2615,74 @@ struct ImpactCand {
     module_end: bool,
 }
 
+impl ImpactCand {
+    fn nuevo(fu: &FirmUse, usado: &crate::graph::Symbol, distance: usize) -> Self {
+        let module_end = fu.origin.is_none();
+        ImpactCand {
+            file: fu.u.file.clone(),
+            line: fu.u.line,
+            uses_line: if fu.real_site { fu.u.line } else { 0 },
+            symbol: if module_end { String::new() } else { fu.u.symbol.clone() },
+            uses: usado.name.clone(),
+            uses_file: usado.file.clone(),
+            via: fu.u.via.clone(),
+            distance,
+            product: fu.u.product,
+            module_ref: module_end || fu.u.module_ref,
+            module_end,
+        }
+    }
+
+    /// The best arrival first: product code, then the shortest path,
+    /// then line and names in a fixed order.
+    fn orden(&self, b: &Self) -> std::cmp::Ordering {
+        b.product
+            .cmp(&self.product)
+            .then_with(|| self.distance.cmp(&b.distance))
+            .then_with(|| self.line.cmp(&b.line))
+            .then_with(|| self.symbol.cmp(&b.symbol))
+            .then_with(|| self.uses_file.cmp(&b.uses_file))
+            .then_with(|| self.uses.cmp(&b.uses))
+            .then_with(|| self.via.cmp(&b.via))
+            .then_with(|| self.module_ref.cmp(&b.module_ref))
+    }
+}
+
+/// The candidate rows of every file reached from `tid` without crossing
+/// a liveness link: the same walk as the full chain, minus those steps.
+fn sin_enlaces_de_vida<F>(
+    cfg: &ProjectConfig,
+    test_sym: &F,
+    idx: &crate::graph::SymbolIndex,
+    firm: &BTreeMap<String, Vec<FirmUse>>,
+    tid: &str,
+) -> BTreeMap<String, Vec<ImpactCand>>
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
+    let mut out: BTreeMap<String, Vec<ImpactCand>> = BTreeMap::new();
+    let mut vistos: BTreeSet<&str> = BTreeSet::from([tid]);
+    let mut cola = std::collections::VecDeque::from([(tid, 0)]);
+    while let Some((cur, d)) = cola.pop_front() {
+        let Some(sym) = idx.get(cur) else { continue };
+        if cur != tid && es_prueba(cfg, test_sym, sym) {
+            continue;
+        }
+        for fu in firm.get(cur).into_iter().flatten().filter(|fu| !fu.link) {
+            if let Some(oid) = fu.origin.as_deref().filter(|o| idx.get(o).is_some()) {
+                if !vistos.insert(oid) {
+                    continue;
+                }
+                cola.push_back((oid, d + 1));
+            }
+            out.entry(fu.u.file.clone())
+                .or_default()
+                .push(ImpactCand::nuevo(fu, sym, d + 1));
+        }
+    }
+    out
+}
+
 /// Files that import each file through a strong module reference to
 /// some symbol defined in it (T-RUST-19EZ): who could reach a
 /// module-terminated branch from the other side.
@@ -2774,6 +2870,7 @@ where
         let mut expanded_files: BTreeSet<String> = BTreeSet::new();
         let mut ambiguous_seen: Vec<SymbolUse> = Vec::new();
         let mut evidence = ImpactEvidence::default();
+        let mut cruza_enlace = false;
         while let Some(cur) = cola.pop_front() {
             let Some(cur_sym) = idx.get(cur.as_str()) else {
                 continue;
@@ -2800,57 +2897,20 @@ where
                 match &fu.origin {
                     None => {
                         cuenta_paso(&mut evidence, &fu.u.via, true);
-                        cands.push(ImpactCand {
-                            file: fu.u.file.clone(),
-                            line: fu.u.line,
-                            uses_line: if fu.real_site { fu.u.line } else { 0 },
-                            symbol: String::new(),
-                            uses: cur_sym.name.clone(),
-                            uses_file: cur_sym.file.clone(),
-                            via: fu.u.via.clone(),
-                            distance: next,
-                            product: fu.u.product,
-                            module_ref: true,
-                            module_end: true,
-                        });
+                        cands.push(ImpactCand::nuevo(fu, cur_sym, next));
                     }
                     Some(oid) => {
-                        let Some(_osym) = idx.get(oid.as_str()) else {
-                            cuenta_paso(&mut evidence, &fu.u.via, false);
-                            cands.push(ImpactCand {
-                                file: fu.u.file.clone(),
-                                line: fu.u.line,
-                                uses_line: if fu.real_site { fu.u.line } else { 0 },
-                                symbol: fu.u.symbol.clone(),
-                                uses: cur_sym.name.clone(),
-                                uses_file: cur_sym.file.clone(),
-                                via: fu.u.via.clone(),
-                                distance: next,
-                                product: fu.u.product,
-                                module_ref: fu.u.module_ref,
-                                module_end: false,
-                            });
-                            continue;
-                        };
-                        if dist.contains_key(oid.as_str()) {
+                        let conocido = idx.get(oid.as_str()).is_some();
+                        if conocido && dist.contains_key(oid.as_str()) {
                             continue;
                         }
                         cuenta_paso(&mut evidence, &fu.u.via, false);
-                        dist.insert(oid.clone(), next);
-                        cands.push(ImpactCand {
-                            file: fu.u.file.clone(),
-                            line: fu.u.line,
-                            uses_line: if fu.real_site { fu.u.line } else { 0 },
-                            symbol: fu.u.symbol.clone(),
-                            uses: cur_sym.name.clone(),
-                            uses_file: cur_sym.file.clone(),
-                            via: fu.u.via.clone(),
-                            distance: next,
-                            product: fu.u.product,
-                            module_ref: fu.u.module_ref,
-                            module_end: false,
-                        });
-                        cola.push_back(oid.clone());
+                        cands.push(ImpactCand::nuevo(fu, cur_sym, next));
+                        if conocido {
+                            cruza_enlace |= fu.link;
+                            dist.insert(oid.clone(), next);
+                            cola.push_back(oid.clone());
+                        }
                     }
                 }
             }
@@ -2906,21 +2966,29 @@ where
         for c in cands {
             por_archivo.entry(c.file.clone()).or_default().push(c);
         }
+        // Second walk, only when the chain crossed a liveness link:
+        // a file it also reaches keeps the path that proves it, and
+        // one it does not goes apart (`type_only`).
+        let mut confirmados = cruza_enlace
+            .then(|| sin_enlaces_de_vida(cfg, test_sym, &idx, &firm, tid));
+        let mut solo_por_tipo: BTreeSet<String> = BTreeSet::new();
         let mut product: Vec<ImpactRow> = Vec::new();
         let mut other: Vec<ImpactRow> = Vec::new();
         for (file, mut cs) in por_archivo {
-            cs.sort_by(|a, b| {
-                b.product
-                    .cmp(&a.product)
-                    .then_with(|| a.distance.cmp(&b.distance))
-                    .then_with(|| a.line.cmp(&b.line))
-                    .then_with(|| a.symbol.cmp(&b.symbol))
-                    .then_with(|| a.uses_file.cmp(&b.uses_file))
-                    .then_with(|| a.uses.cmp(&b.uses))
-                    .then_with(|| a.via.cmp(&b.via))
-                    .then_with(|| a.module_ref.cmp(&b.module_ref))
-            });
-            let c = cs.into_iter().next().expect("non-empty bucket");
+            cs.sort_by(ImpactCand::orden);
+            let mut c = cs.into_iter().next().expect("non-empty bucket");
+            if let Some(conf) = &mut confirmados {
+                let mejor = conf
+                    .remove(&file)
+                    .and_then(|v| v.into_iter().min_by(ImpactCand::orden))
+                    .filter(|m| m.product == c.product);
+                match mejor {
+                    Some(m) => c = m,
+                    None => {
+                        solo_por_tipo.insert(file.clone());
+                    }
+                }
+            }
             // T-RUST-19FC: the proof text rides on product rows,
             // read through the caller's one-read-per-file closure.
             let uses_text = if c.product && c.uses_line > 0 {
@@ -2980,13 +3048,31 @@ where
             .filter(|u| ya_listado(&u.file, u.product))
             .count();
         let ambiguous = dudas_fuera_de_la_lista(ambiguous_seen, &ya_listado);
-        let mut product_files: Vec<String> =
-            product.iter().map(|r| r.file.clone()).collect();
-        product_files.sort();
-        product_files.dedup();
-        let mut other_files: Vec<String> = other.iter().map(|r| r.file.clone()).collect();
-        other_files.sort();
-        other_files.dedup();
+        let rutas = |filas: &[ImpactRow]| -> Vec<String> {
+            let unicas: BTreeSet<&String> = filas.iter().map(|r| &r.file).collect();
+            unicas.into_iter().cloned().collect()
+        };
+        let type_only = (!solo_por_tipo.is_empty()).then(|| {
+            let aparta = |filas: &mut Vec<ImpactRow>| {
+                let (aparte, quedan) = std::mem::take(filas)
+                    .into_iter()
+                    .partition(|r| solo_por_tipo.contains(&r.file));
+                *filas = quedan;
+                aparte
+            };
+            let product: Vec<ImpactRow> = aparta(&mut product);
+            let other: Vec<ImpactRow> = aparta(&mut other);
+            ImpactTypeOnly {
+                product_total: product.len(),
+                other_total: other.len(),
+                product_files: rutas(&product),
+                other_files: rutas(&other),
+                product,
+                other,
+            }
+        });
+        let product_files = rutas(&product);
+        let other_files = rutas(&other);
         out.push(SymbolImpact {
             symbol: tsym.name.clone(),
             file: tsym.file.clone(),
@@ -3000,6 +3086,7 @@ where
             product,
             other,
             evidence,
+            type_only,
             ambiguous,
             module_terminated,
         });

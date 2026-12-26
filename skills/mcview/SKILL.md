@@ -172,7 +172,9 @@ reading the code.
   `mcview --orient <file>::<symbol> --impact` (since 0.7.0), or `mcview_orient`
   with `impact: true`, follows the firm uses transitively (`via` rows included)
   and lists every file that reaches the symbol, product first, one row per file
-  on its shortest path. Right after the header comes `product_files` (paths
+  on its shortest path. Files listed under `only through a type` (`type_only`,
+  since 0.7.3; Rust, Go) use the type or trait, but no use of the function was
+  seen there: read them before counting them. Right after the header comes `product_files` (paths
   only, sorted; since 0.7.0), and the answer carries one `scope` block: the
   measured root, files indexed per language, and whether tests are declared in
   `[areas]` — if not, tests may appear as product. In the MCP the non-product

@@ -130,6 +130,30 @@ listed. Only the confirmed list counts.
 - Coverage is far from complete in several projects. Dynamic calls, macros and what a library calls
   back are not seen. A missing file is not proof that nothing depends on the function.
 
+#### 0.7.3 against 0.7.4
+
+Same question and same kind of sample, on 58 public projects. Average of the projects of each
+language, precision / coverage of the confirmed list:
+
+| Language | Projects | 0.7.0 | 0.7.3 | 0.7.4 |
+|---|---|---|---|---|
+| Go | 12 | .898 / .753 | .947 / .935 | .990 / .950 |
+| TypeScript | 11 | .897 / .701 | .966 / .904 | .966 / .904 |
+| Python | 15 | .873 / .466 | .911 / .715 | .919 / .880 |
+| Rust | 20 | .624 / .410 | .888 / .621 | .888 / .865 |
+
+- **Most of these projects helped to write the code**, so the averages are not what to expect in a
+  project of yours. The last four measured had not been looked at before: helix (Rust) went from
+  .917 / .651 to .924 / .775, ripgrep (Rust) from .925 / .473 to .982 / .676, pre-commit (Python)
+  from .995 / .910 to .995 / .978, and knip (TypeScript) stayed at .935 / .934.
+- **Do not compare the Rust rows with the table above.** The reference was corrected in between: it
+  counted as wrong some uses that come from tests, and files that rust-analyzer had not read. All
+  the versions of this table are measured with the corrected one.
+- Coverage went up at the cost of precision in some projects. Since 0.7.0, monolith went from
+  .921 / .492 to .799 / 1.000 and liteparse from .923 / .691 to .824 / .961.
+- Projects with fewer than 20 functions to ask about are left out, and so is one that did not finish
+  in the time given (gogf/gf).
+
 ### Tokens to find what a change affects
 
 Measured on 2026-12-24 and 2026-12-25 with an opencode agent running Hy4 flash, on one private

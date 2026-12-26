@@ -76,16 +76,19 @@ fn sin_agents_md_no_toca_el_archivo_y_el_plan_nombra_la_opcion() {
     let ruta = agentes_md(&proyecto);
     fs::write(&ruta, "hola\n").unwrap();
 
-    let (code, out, err) = ejecutar_en(&raíz, &proyecto, &["setup", "--dry-run"]);
+    // T-RUST-19FU: el bloque entra por defecto; con --no-agents-md el
+    // plan lo dice y el archivo no se toca.
+    let (code, out, err) =
+        ejecutar_en(&raíz, &proyecto, &["setup", "--dry-run", "--no-agents-md"]);
     assert_eq!(code, 0, "{out} {err}");
     assert!(
-        out.contains("not included (add it with --agents-md)"),
+        out.contains("not included (--no-agents-md)"),
         "el plan nombra la opción: {out}"
     );
     assert_eq!(fs::read_to_string(&ruta).unwrap(), "hola\n");
 
     let (code, out, err) =
-        ejecutar_en(&raíz, &proyecto, &["setup", "--dry-run", "--json"]);
+        ejecutar_en(&raíz, &proyecto, &["setup", "--dry-run", "--json", "--no-agents-md"]);
     assert_eq!(code, 0, "{out} {err}");
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["agents_md"]["requested"], false, "{v}");

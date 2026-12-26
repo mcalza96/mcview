@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `mcview setup` now includes the agents' hooks and the `AGENTS.md` block by default (and the same block in `CLAUDE.md` when Claude Code is detected, unless it links to or imports `AGENTS.md`); `--no-hooks` and `--no-agents-md` leave them out, `--hooks` and `--agents-md` are still accepted, and `--remove` also removes the `CLAUDE.md` block.
+
 - `--orient <file>::<symbol> --impact` lists apart, under `only through a type`
   (`type_only` in JSON), the files reached only because a type or trait is used
   there and no use of the function was seen. They used to be mixed with the

@@ -10,10 +10,12 @@
 //!
 //! - Proyecto: el índice `<raíz>/.mcview` que construye la primera
 //!   respuesta. `mcview.toml` no se toca.
-//! - `AGENTS.md`: solo el bloque entre marcas en la raíz (T-ONB-17); si
-//!   el archivo quedó vacío porque solo tenía el bloque, se borra (un
-//!   enlace se conserva y su destino queda vacío). Marcas rotas o un
-//!   enlace hacia fuera del proyecto no se tocan y se nombran.
+//! - `AGENTS.md` y `CLAUDE.md`: solo el bloque entre marcas en la raíz
+//!   (T-ONB-17 y T-RUST-19FU); si el archivo quedó vacío porque solo
+//!   tenía el bloque, se borra (un enlace se conserva y su destino
+//!   queda vacío). Marcas rotas o un enlace hacia fuera del proyecto no
+//!   se tocan y se nombran. Un `CLAUDE.md` enlazado al `AGENTS.md` o que
+//!   lo importa con `@AGENTS.md` no tiene bloque propio que quitar.
 //! - `PATH`: solo el bloque entre marcas, en cualquiera de los
 //!   perfiles que `setup` puede elegir (la terminal pudo cambiar
 //!   desde entonces); una línea `PATH` escrita a mano, fuera del
@@ -155,6 +157,9 @@ struct PlanQuitar {
     /// El `AGENTS.md` de la raíz y su bloque (T-ONB-17), tal como se
     /// leyó en la detección compartida de `setup`.
     agents_md: PlanAgentsMd,
+    /// El `CLAUDE.md` de la raíz y su bloque (T-RUST-19FU), tal como se
+    /// leyó en la detección compartida de `setup`.
+    claude_md: PlanAgentsMd,
     perfiles: Vec<PerfilQuitar>,
     agents: Vec<AgenteQuitar>,
     mcview_path: Option<PathBuf>,
@@ -329,9 +334,16 @@ fn detectar_quitar(
         .collect();
 
     let agents_md = base.agents_md_plan.clone();
+    let claude_md = base.claude_md_plan.clone();
     let hay_algo = matches!(indice, Indice::Borrar(_) | Indice::Intocable(_))
         || matches!(
             agents_md.estado,
+            EstadoAgentsMd::YaEsta
+                | EstadoAgentsMd::Actualizable
+                | EstadoAgentsMd::Malo(_)
+        )
+        || matches!(
+            claude_md.estado,
             EstadoAgentsMd::YaEsta
                 | EstadoAgentsMd::Actualizable
                 | EstadoAgentsMd::Malo(_)
@@ -417,6 +429,31 @@ fn detectar_quitar(
         if let Some((action, done)) = paso_agents {
             steps.push(Paso {
                 area: "AGENTS.md".to_owned(),
+                action,
+                done,
+            });
+        }
+    }
+    // CLAUDE.md (T-RUST-19FU): igual que AGENTS.md; enlazado a ese
+    // archivo o importándolo no tiene bloque propio y no hay paso.
+    if let Some(ruta) = claude_md.ruta.as_ref() {
+        let ruta_txt = ruta.display();
+        let paso_claude = match &claude_md.estado {
+            EstadoAgentsMd::YaEsta | EstadoAgentsMd::Actualizable => Some((
+                format!("remove the mcview block from {ruta_txt}"),
+                false,
+            )),
+            EstadoAgentsMd::Malo(msg) => Some((
+                format!(
+                    "the mcview block in {ruta_txt} ({msg}) will not be touched"
+                ),
+                true,
+            )),
+            _ => None,
+        };
+        if let Some((action, done)) = paso_claude {
+            steps.push(Paso {
+                area: "CLAUDE.md".to_owned(),
                 action,
                 done,
             });
@@ -556,6 +593,7 @@ fn detectar_quitar(
         }),
         indice,
         agents_md,
+        claude_md,
         perfiles,
         agents,
         mcview_path: base.mcview_path.clone(),
@@ -633,6 +671,24 @@ fn texto_plan_quitar(plan: &PlanQuitar, nota: &str) -> String {
             s.push_str(&format!("    {linea}\n"));
         }
     }
+    if matches!(
+        plan.claude_md.estado,
+        EstadoAgentsMd::YaEsta | EstadoAgentsMd::Actualizable
+    ) {
+        let ruta_txt = plan
+            .claude_md
+            .ruta
+            .as_ref()
+            .map(|r| r.display().to_string())
+            .unwrap_or_else(|| "CLAUDE.md".to_owned());
+        s.push_str(&format!(
+            "\n  CLAUDE.md block in {}\n",
+            display_message(&ruta_txt)
+        ));
+        for linea in crate::cmd_setup_agents_md::bloque_para_mostrar().lines() {
+            s.push_str(&format!("    {linea}\n"));
+        }
+    }
     for w in &plan.warnings {
         s.push_str(&format!("\n  warning: {}", display_message(w)));
     }
@@ -701,16 +757,30 @@ fn json_plan_quitar(plan: &PlanQuitar, dry_run: bool, yes: bool, terminal: bool)
             .ruta
             .as_ref()
             .map(|r| r.display().to_string()),
-        "state": match &plan.agents_md.estado {
-            EstadoAgentsMd::Ausente => "absent",
-            EstadoAgentsMd::SinBloque => "no-block",
-            EstadoAgentsMd::YaEsta => "present",
-            EstadoAgentsMd::Actualizable => "outdated",
-            EstadoAgentsMd::Malo(_) => "blocked",
-            EstadoAgentsMd::SinProyecto => "no-project",
-        },
+        "state": plan.agents_md.estado.etiqueta(),
         "block": if matches!(
             plan.agents_md.estado,
+            EstadoAgentsMd::YaEsta | EstadoAgentsMd::Actualizable
+        ) {
+            Value::String(crate::cmd_setup_agents_md::bloque_para_mostrar())
+        } else {
+            Value::Null
+        },
+    });
+    let claude_md = json!({
+        "detected": !matches!(plan.claude_md.estado, EstadoAgentsMd::SinClaude),
+        "path": plan
+            .claude_md
+            .ruta
+            .as_ref()
+            .map(|r| r.display().to_string()),
+        "state": plan.claude_md.estado.etiqueta(),
+        "detail": match &plan.claude_md.estado {
+            EstadoAgentsMd::Malo(msg) => Some(msg.clone()),
+            _ => None,
+        },
+        "block": if matches!(
+            plan.claude_md.estado,
             EstadoAgentsMd::YaEsta | EstadoAgentsMd::Actualizable
         ) {
             Value::String(crate::cmd_setup_agents_md::bloque_para_mostrar())
@@ -724,6 +794,7 @@ fn json_plan_quitar(plan: &PlanQuitar, dry_run: bool, yes: bool, terminal: bool)
         "project": project,
         "agents": agents,
         "agents_md": agents_md,
+        "claude_md": claude_md,
         "path": {
             "exe": plan.exe.display().to_string(),
             "exe_dir": plan.exe_dir.display().to_string(),
@@ -922,6 +993,55 @@ fn aplicar_quitar(plan: &PlanQuitar) -> SalidaAplicar {
             }
             EstadoAgentsMd::Malo(msg) => paso(
                 "AGENTS.md",
+                "failed",
+                format!(
+                    "{ruta_txt}: {msg}; it was not touched. To remove it \
+                     by hand, delete the lines between the mcview markers \
+                     in {ruta_txt}."
+                ),
+            ),
+            _ => {}
+        }
+    }
+
+    // CLAUDE.md (T-RUST-19FU): solo su bloque entre marcas, igual que
+    // AGENTS.md; deja el archivo como estaba y, si solo tenía el
+    // bloque, lo borra.
+    if let Some(ruta) = plan.claude_md.ruta.as_ref() {
+        let ruta_txt = ruta.display();
+        match &plan.claude_md.estado {
+            EstadoAgentsMd::YaEsta | EstadoAgentsMd::Actualizable => {
+                match crate::cmd_setup_agents_md::quitar(ruta) {
+                    Ok(CambioQuitar::Quitado { borrado: true }) => paso(
+                        "CLAUDE.md",
+                        "ok",
+                        format!(
+                            "removed the mcview block from {ruta_txt} and \
+                             deleted the file, which only held that block"
+                        ),
+                    ),
+                    Ok(CambioQuitar::Quitado { borrado: false }) => paso(
+                        "CLAUDE.md",
+                        "ok",
+                        format!("removed the mcview block from {ruta_txt}"),
+                    ),
+                    Ok(CambioQuitar::SinBloque) => paso(
+                        "CLAUDE.md",
+                        "already",
+                        format!("no mcview block in {ruta_txt}"),
+                    ),
+                    Err(e) => paso(
+                        "CLAUDE.md",
+                        "failed",
+                        format!(
+                            "{e}. To remove it by hand, delete the lines \
+                             between the mcview markers in {ruta_txt}."
+                        ),
+                    ),
+                }
+            }
+            EstadoAgentsMd::Malo(msg) => paso(
+                "CLAUDE.md",
                 "failed",
                 format!(
                     "{ruta_txt}: {msg}; it was not touched. To remove it \

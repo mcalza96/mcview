@@ -19,6 +19,8 @@
 //!   revisiones. En Codex, con los hooks instalados, la línea recuerda que
 //!   se aprueban con `/hooks` (doctor no puede saber si ya se aprobaron), y
 //!   los hooks de Grok valen si están los de Claude Code (Grok los lee).
+//! - Los archivos con sintaxis que mcview no leyó entera salen en una línea
+//!   `advice` (`files`), con la primera línea de cada uno; si no hay, nada.
 //! - Fuera de un proyecto, la revisión del proyecto sale `skip` y no cuenta
 //!   como problema: `doctor` igual revisa la máquina. La de `agent rules`
 //!   también se salta (`skip`): sin raíz no hay archivo que revisar.
@@ -315,6 +317,31 @@ fn revisar_agent_rules(plan: &Plan) -> Revision {
     }
 }
 
+/// Los archivos con una parte que mcview no supo leer: alrededor de esa línea
+/// pueden faltar símbolos o usos. Es un consejo, y no hay comando que lo
+/// arregle: suele ser sintaxis más nueva que la gramática. Sin ninguno, no
+/// hay línea.
+fn revisar_lectura(root: &Path) -> Option<Revision> {
+    const TOPE: usize = 3;
+    let cfg = mcview_facts::Config::load(&root.join("mcview.toml")).ok()?;
+    let partes = mcview_index::unread_parts(&cfg).ok()?;
+    if partes.is_empty() {
+        return None;
+    }
+    let plural = if partes.len() == 1 { "" } else { "s" };
+    let mut detail = format!(
+        "{} file{plural} with syntax mcview could not read in full (uses near that line may be missing): ",
+        partes.len()
+    );
+    let primeros: Vec<String> =
+        partes.iter().take(TOPE).map(|(rel, linea)| format!("{rel}:{linea}")).collect();
+    detail.push_str(&primeros.join(", "));
+    if partes.len() > TOPE {
+        detail.push_str(&format!(" and {} more", partes.len() - TOPE));
+    }
+    Some(Revision { area: "files".to_owned(), status: "advice", detail, fix: None })
+}
+
 /// Las revisiones de `doctor` sobre la detección de `setup`, más la lectura
 /// de `mcview.toml` (solo lee el archivo) cuando el proyecto ya está
 /// configurado. Función pura sobre el `Plan`: quien llama decide cómo
@@ -357,6 +384,9 @@ fn revisar(plan: &Plan) -> Vec<Revision> {
                 )),
             }
         }
+    }
+    if let Some(p) = plan.project.as_ref().filter(|p| p.configured) {
+        rev.extend(revisar_lectura(&p.root));
     }
     match &plan.mcview_path {
         Some(ruta) => rev.push(ok(

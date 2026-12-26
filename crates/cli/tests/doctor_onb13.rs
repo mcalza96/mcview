@@ -1011,3 +1011,17 @@ fn claude_enlazado_a_agents_no_pide_bloque_propio() {
         "{reglas}"
     );
 }
+
+#[test]
+fn un_archivo_leido_a_medias_es_consejo_con_su_linea() {
+    let (raiz, proyecto, binfake, _guarda) = equipo_sano("a-medias");
+    write(&proyecto, "src/sano.py", "def uno():\n    return 1\n");
+    write(&proyecto, "src/roto.py", "def dos():\n    return 2\n\n\ndef tres():\n    x = = 3\n");
+    let (code, out, err) = ejecutar(&raiz, &proyecto, &["doctor", "--json"], &[binfake]);
+    assert_eq!(code, 0, "un consejo no cambia la salida: {err}");
+    let c = revision(&json_de(&out), "files").expect("la revisión de los archivos");
+    assert_eq!(c["status"], "advice", "{c}");
+    let detalle = c["detail"].as_str().unwrap();
+    assert!(detalle.starts_with("1 file with"), "{detalle}");
+    assert!(detalle.ends_with("src/roto.py:6"), "{detalle}");
+}

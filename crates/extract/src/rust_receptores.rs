@@ -58,6 +58,7 @@ type Ligaduras<'a> = Vec<(&'a str, Option<Cadena>)>;
 struct Pase<'a> {
     src: &'a str,
     v: Vista<'a>,
+    de_macro: BTreeSet<String>,
     ambitos: Ambitos,
     /// Módulo de lo que se está leyendo: el del archivo más los `mod` abiertos.
     modulo: Vec<String>,
@@ -76,6 +77,7 @@ pub(crate) fn tipos_rust<'a>(raiz: Node<'a>, src: &'a str, v: Vista<'a>) -> Type
     let mut p = Pase {
         src,
         v,
+        de_macro: BTreeSet::new(),
         ambitos: Ambitos::default(),
         modulo,
         propios: Vec::new(),
@@ -84,6 +86,7 @@ pub(crate) fn tipos_rust<'a>(raiz: Node<'a>, src: &'a str, v: Vista<'a>) -> Type
         metodos: Vec::new(),
         out: Tipos::default(),
     };
+    p.de_macro = p.tipos_de_macro(raiz);
     receptor::recorrer(raiz, &mut p);
     TypeFacts {
         decl_fields: p.out.decl_fields,
@@ -118,6 +121,18 @@ fn con_genericos(kind: &str) -> bool {
             | "union_item"
             | "type_item"
     )
+}
+
+/// `(F, cotas)` de cada parámetro de tipo de `n`, también los del `where`.
+fn cotas_de(n: Node) -> Vec<(Node, Node)> {
+    let genericos = n.child_by_field_name("type_parameters").map(nombrados).unwrap_or_default();
+    let donde = children_of(n).into_iter().filter(|c| c.kind() == "where_clause");
+    genericos
+        .into_iter()
+        .map(|p| (p, "name"))
+        .chain(donde.flat_map(nombrados).map(|p| (p, "left")))
+        .filter_map(|(p, campo)| Some((p.child_by_field_name(campo)?, p.child_by_field_name("bounds")?)))
+        .collect()
 }
 
 fn es_tipo(nombre: &str) -> bool {
@@ -204,7 +219,36 @@ impl<'a> Pase<'a> {
     }
 
     fn segmentos(&self, n: Node) -> Option<Vec<String>> {
-        crate::rust_extract::path_segments(n, self.src)
+        match n.kind() {
+            // `<Caja>::nueva`, `Caja::<T>::nueva`: la ruta es `Caja`.
+            "bracketed_type" => self.segmentos(n.named_child(0)?),
+            "generic_type" => self.segmentos(n.child_by_field_name("type")?),
+            "scoped_identifier" | "scoped_type_identifier" => {
+                let mut segs = match n.child_by_field_name("path") {
+                    Some(p) => self.segmentos(p)?,
+                    None => Vec::new(),
+                };
+                segs.push(self.texto(n.child_by_field_name("name")?).to_owned());
+                Some(segs)
+            }
+            _ => crate::rust_extract::path_segments(n, self.src),
+        }
+    }
+
+    /// Los tipos con `impl` propio que el archivo no declara ni importa: los
+    /// escribió una macro (`bitflags! { struct Modo … }`), y viven aquí.
+    fn tipos_de_macro(&self, raiz: Node) -> BTreeSet<String> {
+        if self.v.con_glob {
+            return BTreeSet::new();
+        }
+        nombrados(raiz)
+            .into_iter()
+            .filter(|n| n.kind() == "impl_item" && n.child_by_field_name("trait").is_none())
+            .filter_map(|n| n.child_by_field_name("type"))
+            .filter(|t| t.kind() == "type_identifier")
+            .map(|t| self.texto(t).to_owned())
+            .filter(|t| !self.v.same_file.contains(t) && !self.v.use_map.contains_key(t))
+            .collect()
     }
 
     /// La ruta con módulo de un nombre escrito. Con un `use m::*` a la vista,
@@ -212,7 +256,7 @@ impl<'a> Pase<'a> {
     fn ruta(&self, segs: &[String]) -> Option<String> {
         if let [nombre] = segs {
             if !self.v.use_map.contains_key(nombre) {
-                if self.v.same_file.contains(nombre) {
+                if self.v.same_file.contains(nombre) || self.de_macro.contains(nombre) {
                     return Some(self.en_modulo(nombre));
                 }
                 return (self.v.con_glob
@@ -665,6 +709,17 @@ impl<'a> Pase<'a> {
             funcion = funcion.child_by_field_name("function").unwrap_or(funcion);
         }
         if funcion.kind() != "field_expression" {
+            let segs = self.segmentos(funcion).unwrap_or_default();
+            let dueno = match segs.as_slice() {
+                [antes @ .., tipo, metodo] if es_tipo(tipo) => self
+                    .tipo_escrito(&segs[..antes.len() + 1])
+                    .map(|t| (receptor::raiz(&t), metodo.as_str())),
+                [nombre] if !matches!(self.ambitos.de(nombre), Ligadura::Libre) => None,
+                _ => self.ruta(&segs).map(|f| (receptor::raiz(&f), "")),
+            };
+            if let Some((dueno, metodo)) = dueno {
+                self.preparar_clausuras(n, &dueno, metodo);
+            }
             return;
         }
         let (Some(valor), Some(metodo)) =
@@ -685,8 +740,64 @@ impl<'a> Pase<'a> {
                 }
                 self.al_entrar.insert(f.id(), out);
             }
+        } else if let Some(c) = &cadena {
+            self.preparar_clausuras(n, c, nombre);
         }
         self.anotar_receptor(linea(n), nombre, self.texto(valor), cadena);
+    }
+
+    /// `f(|x| …)`: `x` es del tipo que `f` escribió para ese argumento.
+    fn preparar_clausuras(&mut self, llamada: Node<'a>, dueno: &Cadena, metodo: &str) {
+        let args = llamada.child_by_field_name("arguments").map(nombrados).unwrap_or_default();
+        for (i, f) in args.into_iter().enumerate().filter(|(_, a)| a.kind() == "closure_expression") {
+            let params = f.child_by_field_name("parameters").map(nombrados).unwrap_or_default();
+            let mut out = Vec::new();
+            for (j, p) in params.into_iter().enumerate() {
+                self.patron(p, receptor::entregado(dueno, metodo, i, j), &mut out);
+            }
+            self.al_entrar.insert(f.id(), out);
+        }
+    }
+
+    /// Los tipos que `n` entrega a la función que recibe en cada parámetro.
+    fn anotar_entregados(&mut self, n: Node<'a>, dueno: &str, metodo: &str) {
+        let params = n.child_by_field_name("parameters").map(nombrados).unwrap_or_default();
+        let params = params.into_iter().filter(|p| p.kind() == "parameter");
+        for (i, p) in params.enumerate() {
+            let firma = p.child_by_field_name("type").and_then(|t| self.firma(t, n, HONDO));
+            for (j, t) in firma.map(nombrados).unwrap_or_default().into_iter().enumerate() {
+                if let Some(t) = self.tipo(t) {
+                    self.out.campo(dueno, "", &receptor::clave_entregado(metodo, i, j), t);
+                }
+            }
+        }
+    }
+
+    /// Los parámetros de `Fn(A, B)`, escrito en el sitio o como cota de `F`.
+    fn firma(&self, t: Node<'a>, funcion: Node<'a>, hondo: u8) -> Option<Node<'a>> {
+        let hondo = hondo.checked_sub(1)?;
+        match t.kind() {
+            "function_type" => t.child_by_field_name("parameters"),
+            "abstract_type" | "dynamic_type" => {
+                self.firma(t.child_by_field_name("trait")?, funcion, hondo)
+            }
+            "type_identifier" => {
+                let nombre = self.texto(t);
+                cotas_de(funcion)
+                    .into_iter()
+                    .filter(|(g, _)| self.texto(*g) == nombre)
+                    .find_map(|(_, cotas)| self.firma(cotas, funcion, hondo))
+            }
+            "generic_type" => self
+                .argumentos(t)
+                .into_iter()
+                .find_map(|a| self.firma(a, funcion, hondo)),
+            "reference_type" | "parenthesized_type" | "bounded_type" | "trait_bounds"
+            | "higher_ranked_trait_bound" => {
+                nombrados(t).into_iter().find_map(|c| self.firma(c, funcion, hondo))
+            }
+            _ => None,
+        }
     }
 
     fn anotar_receptor(&mut self, line: u32, metodo: &str, texto: &str, cadena: Option<Cadena>) {
@@ -779,6 +890,12 @@ impl<'a> Pase<'a> {
             let mismo = escrito.is_some_and(|t| receptor::nombra(self.texto(t), "Self"));
             let t = receptor::de_si_mismo(t, &propio, mismo);
             self.out.retorno(linea(n), nombre, &propio, t);
+        }
+        if propio.is_empty() {
+            let ruta = self.en_modulo(nombre);
+            self.anotar_entregados(n, &ruta, "");
+        } else {
+            self.anotar_entregados(n, &propio, nombre);
         }
         if n.kind() == "function_item" {
             let mut out = Vec::new();

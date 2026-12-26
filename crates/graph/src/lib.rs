@@ -4548,6 +4548,24 @@ fn refer_rust_inner(
             }
         })
         .collect();
+    // `f()` y `modulo::f()` llaman a una función; un método se llama por su
+    // tipo o su receptor. Habiendo una función `f`, los métodos sobran. Dentro
+    // de una macro (`fuerza < 1`) solo se ve la palabra, y puede ser `x.f()`.
+    let mut pool = pool;
+    if lexico
+        && fuerza >= 1.0
+        && !es_macro
+        && !despacho_calificado(path, name)
+        && pool.iter().any(|&t| es_funcion_libre(g, idx, t))
+    {
+        // Una función escrita dentro de un método lleva su dueño, y no es uno.
+        let interna = idx.interna(rel, line, &pool);
+        let es_metodo = |t: SymId| {
+            Some(t) != interna && (idx.dueno(t).is_some() || idx.impl_traits(t).is_some())
+        };
+        pool.retain(|&t| !es_metodo(t));
+        qhits.retain(|&t| !es_metodo(t));
+    }
     if pool.is_empty() {
         return;
     }
@@ -5105,23 +5123,12 @@ fn reparto_base(
     if nativo_sin_evidencia {
         return None;
     }
-    if !same.is_empty() {
-        // T-RUST-18F (a): una llamada por receptor (`s.m()`, la
-        // única que llega con `lexico=false`) nunca invoca a una
-        // función libre: el homónimo del mismo archivo no puede
-        // quedarse con el sitio. Mantiene su arista firme (lo que
-        // ya estaba vivo no se mueve) y suma el resto permitido
-        // como evidencia débil, igual que el caso ambiguo de abajo.
-        let extra = if !lexico {
-            allowed
-                .iter()
-                .copied()
-                .filter(|t| !same.contains(t))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        Some((same, false, extra))
+    if !same.is_empty() && !lexico && allowed.len() > 1 {
+        // `x.m()` va por el tipo de `x`. Si no se conoce y hay varios `m`,
+        // estar en este archivo no lo decide: quedan todos, en duda.
+        Some((allowed, true, Vec::new()))
+    } else if !same.is_empty() {
+        Some((same, false, Vec::new()))
     } else if idx.one_destination(qhits) {
         Some((qhits.to_vec(), false, Vec::new()))
     } else if uses.contains(key) || has_glob {

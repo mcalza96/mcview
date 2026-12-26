@@ -152,8 +152,14 @@ impl<'a> receptor::Visita<'a> for Pase<'a> {
             "class_definition" => self.entrar_clase(n),
             "lambda" => {
                 self.ambitos.abrir();
-                for p in n.child_by_field_name("parameters").map(nombrados).unwrap_or_default() {
+                let recibe = self.recibe(n, padre);
+                let params = n.child_by_field_name("parameters").map(nombrados);
+                for (j, p) in params.unwrap_or_default().into_iter().enumerate() {
                     self.parametro(p);
+                    if let (Some((dueno, metodo, i)), "identifier") = (&recibe, p.kind()) {
+                        let tipo = receptor::entregado(dueno, metodo, i, j);
+                        self.ambitos.ligar(self.texto(p), tipo);
+                    }
                 }
             }
             "for_statement" => {
@@ -835,14 +841,73 @@ impl<'a> Pase<'a> {
         }));
         self.ambitos.abrir();
         let mut params = n.child_by_field_name("parameters").map(nombrados).unwrap_or_default();
+        let duena = clase.clone();
         if let Some(dueno) = clase.filter(|_| !es("staticmethod")) {
             if params.first().is_some_and(|p| p.kind() == "identifier") {
                 let yo = params.remove(0);
                 self.ambitos.ligar(self.texto(yo), dueno.map(|d| receptor::raiz(&d)));
             }
         }
-        for p in params {
-            self.parametro(p);
+        for p in &params {
+            self.parametro(*p);
+        }
+        let (dueno, metodo) = match &duena {
+            Some(Some(clase)) => (clase.as_str(), nombre),
+            None if self.cuerpos.len() == 1 => (nombre, ""),
+            _ => return,
+        };
+        for (i, p) in params.into_iter().enumerate() {
+            let tipos = p.child_by_field_name("type").map(|t| self.entrega(t)).unwrap_or_default();
+            let nombre = p.child_by_field_name("name").or_else(|| nombrados(p).into_iter().next());
+            let lugares = [Some(i.to_string()), nombre.map(|x| self.texto(x).to_owned())];
+            for (j, t) in tipos.into_iter().enumerate() {
+                let Some(t) = t.filter(|t| t != NADA) else { continue };
+                for lugar in lugares.iter().flatten() {
+                    self.out.campo(dueno, "", &receptor::clave_entregado(metodo, lugar, j), t.clone());
+                }
+            }
+        }
+    }
+
+    /// Los tipos que recibe la función anotada `Callable[[A, B], R]`.
+    fn entrega(&self, t: Node<'a>) -> Vec<Option<String>> {
+        let mut out = Vec::new();
+        let Some((_, resto)) = self.texto(t).split_once("Callable") else { return out };
+        let mut l = Lector { resto };
+        if l.toma('[') && l.toma('[') {
+            while !l.toma(']') {
+                out.push(self.union(&mut l));
+                if !l.toma(',') && !l.ve(']') {
+                    return Vec::new();
+                }
+            }
+        }
+        out
+    }
+
+    /// A qué función se le pasa esta `lambda`: su dueño, su nombre si es un
+    /// método, y el lugar o el nombre del argumento.
+    fn recibe(&self, n: Node<'a>, padre: Option<Node<'a>>) -> Option<(Cadena, &'a str, String)> {
+        let padre = padre?;
+        let (args, lugar) = if padre.kind() == "keyword_argument" {
+            let nombre = padre.child_by_field_name("name")?;
+            (padre.parent()?, self.texto(nombre).to_owned())
+        } else {
+            let i = nombrados(padre).iter().position(|a| a.id() == n.id())?;
+            (padre, i.to_string())
+        };
+        let llamada = Some(args).filter(|a| a.kind() == "argument_list")?.parent()?;
+        let f = llamada.child_by_field_name("function")?;
+        match f.kind() {
+            "identifier" if matches!(self.ambitos.de(self.texto(f)), Ligadura::Libre) => {
+                Some((receptor::raiz(&self.ruta(self.texto(f))?), "", lugar))
+            }
+            "attribute" => Some((
+                self.expresion(f.child_by_field_name("object")?, HONDO)?,
+                self.texto(f.child_by_field_name("attribute")?),
+                lugar,
+            )),
+            _ => None,
         }
     }
 

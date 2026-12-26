@@ -304,6 +304,23 @@ pub(crate) fn campo_de_patron(cadena: Cadena, nombre: &str, i: usize) -> Option<
     con(cadena, ReceiverStep::Field { field: nombre.to_owned(), index })
 }
 
+/// El campo que guarda qué tipo entrega `metodo` (vacío si el dueño es la
+/// función misma) a la función de su parámetro `i` (su lugar o su nombre), en
+/// la posición `j`.
+pub(crate) fn clave_entregado(metodo: &str, i: impl std::fmt::Display, j: usize) -> String {
+    format!("{metodo}<{i}.{j}>")
+}
+
+/// La cadena de `x` en `dueno.metodo(|x| …)`.
+pub(crate) fn entregado(
+    dueno: &Cadena,
+    metodo: &str,
+    i: impl std::fmt::Display,
+    j: usize,
+) -> Option<Cadena> {
+    campo(dueno.clone(), &clave_entregado(metodo, i, j))
+}
+
 pub(crate) fn elemento(cadena: Cadena) -> Option<Cadena> {
     campo(cadena, ELEMENTO)
 }

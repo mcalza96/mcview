@@ -9,6 +9,7 @@
 use crate::{Graph, RsCtx, TsCtx};
 use mcview_facts::{DeclField, DeferredReceiver, FileFacts, FnReturn, MethodOwner, ReceiverStep as Paso};
 use std::cell::RefCell;
+use std::sync::Mutex;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -743,6 +744,11 @@ pub(crate) struct NombresRs<'a> {
     por_nombre: HashMap<&'a str, Vec<(&'a str, String)>>,
     /// Primeros segmentos de los módulos del proyecto.
     cabezas: BTreeSet<String>,
+    /// T-RUST-19FX: lo que la cadena de alias/reexportes decidió por
+    /// `(archivo, módulo escrito, nombre)`, memoizado una vez por
+    /// archivo: hay proyectos con millones de consultas y la cadena
+    /// no depende del sitio, solo del archivo que escribe la ruta.
+    por_alias: Mutex<HashMap<(String, String, String), Option<String>>>,
 }
 
 impl<'a> NombresRs<'a> {
@@ -765,7 +771,7 @@ impl<'a> NombresRs<'a> {
                 }
             }
         }
-        NombresRs { ctx, por_nombre, cabezas }
+        NombresRs { ctx, por_nombre, cabezas, por_alias: Mutex::new(HashMap::new()) }
     }
 }
 
@@ -789,6 +795,80 @@ impl<'a> NombresRs<'a> {
             [uno] => Some(uno.1.clone()),
             _ => None,
         })
+    }
+
+    /// T-RUST-19FX (fila 6): el primer segmento de `modulo` entra por
+    /// un comodín del módulo del archivo (`use super::*` trae el
+    /// módulo `util`): la ruta real es la de ese módulo más el resto
+    /// de la escrita. Lo declarado o importado por nombre en el
+    /// archivo tapa al comodín en la propia tabla, y acá solo se
+    /// afirma si el símbolo existe en la ruta real.
+    fn por_globo_cabeza(
+        &self,
+        g: &Graph,
+        rel: &str,
+        modulo: &str,
+        nombre: &str,
+    ) -> Option<String> {
+        if !self.ctx.glob_tiene_contextos(rel) {
+            return None;
+        }
+        let (primero, resto) = match modulo.split_once("::") {
+            Some((p, r)) => (p, Some(r)),
+            None => (modulo, None),
+        };
+        let real_mod = self.ctx.glob_cabeza_en_archivo(rel, primero)?;
+        let mut ruta = real_mod;
+        if let Some(r) = resto {
+            ruta.push_str("::");
+            ruta.push_str(r);
+        }
+        ruta.push_str("::");
+        ruta.push_str(nombre);
+        self.en_ruta_real(g, rel, &ruta)
+    }
+
+    /// T-RUST-19FX (filas 1 a 4 y 7): la ruta escrita llega por una
+    /// cadena de `pub use`/alias hasta el módulo que declara el tipo.
+    /// Se sigue con el único mapa que ya existía, una vez por
+    /// `(archivo, módulo, nombre)`; dos destinos distintos no afirman
+    /// nada y lo que no resuelve cae a las vías de siempre.
+    fn por_alias(
+        &self,
+        g: &Graph,
+        rel: &str,
+        modulo: &str,
+        nombre: &str,
+    ) -> Option<String> {
+        let clave = (rel.to_owned(), modulo.to_owned(), nombre.to_owned());
+        {
+            let cache = match self.por_alias.lock() {
+                Ok(c) => c,
+                Err(p) => p.into_inner(),
+            };
+            if let Some(hit) = cache.get(&clave) {
+                return hit.clone();
+            }
+        }
+        let ruta = if modulo.is_empty() {
+            nombre.to_owned()
+        } else {
+            format!("{modulo}::{nombre}")
+        };
+        let parada = self.ctx.alias_real_unico(rel, &ruta).and_then(|real| {
+            if real == ruta {
+                None
+            } else {
+                let norm = self.ctx.normalizar_ruta(&real);
+                self.en_ruta_real(g, rel, &norm)
+            }
+        });
+        let mut cache = match self.por_alias.lock() {
+            Ok(c) => c,
+            Err(p) => p.into_inner(),
+        };
+        cache.insert(clave, parada.clone());
+        parada
     }
 }
 
@@ -835,9 +915,23 @@ impl Nombres for NombresRs<'_> {
                 }
             }
         }
+        // T-RUST-19FX: el primer segmento puede llegar por un comodín
+        // del módulo del archivo (un módulo traído por `use super::*`),
+        // con la misma regla de lo escrito gana de la tabla.
+        if !modulo.is_empty() {
+            if let Some(id) = self.por_globo_cabeza(g, rel, &modulo, nombre) {
+                return Some(id);
+            }
+        }
         let ruta = if modulo.is_empty() { nombre.to_owned() } else { format!("{modulo}::{nombre}") };
         if self.ctx.ruta_externa(rel, &ruta) {
             return None;
+        }
+        // T-RUST-19FX: una cadena de `pub use`/alias lleva la ruta
+        // escrita al módulo que declara el tipo; visible como en
+        // `alias_de`, con tope contra ciclos y dos destinos dudosos.
+        if let Some(id) = self.por_alias(g, rel, &modulo, nombre) {
+            return Some(id);
         }
         // `mod tests { use super::*; }`: el tipo es del módulo de fuera.
         let mut fuera = modulo.as_ref();

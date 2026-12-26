@@ -12,7 +12,7 @@
 //! byte cae dentro de un carácter multibyte.
 
 use mcview_extract::rust_extract::{package_dir_of_rel, rel_in_package};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 /// Prefijo común de las dos lecturas de `use`: visibilidad opcional
 /// (`pub` → 1, `pub(…)` → 2, pelado → 0) seguida de `use` y un espacio.
@@ -760,13 +760,69 @@ fn prefijos_modulo(modulo: &str, out: &mut BTreeSet<String>) {
     }
 }
 
+/// The `use` items of one module, looked up by the name they bind. A module
+/// can hold thousands of them and is asked once per name, so scanning the
+/// list each time grows with the square of its size.
+#[derive(Debug, Clone, Default)]
+struct UsosDeModulo {
+    lista: Vec<UsoMod>,
+    /// Name bound -> its first item in `lista`.
+    por_nombre: HashMap<String, usize>,
+    /// Glob items that point at a module of the project, with that module.
+    globs: Vec<(usize, String)>,
+}
+
+/// Which globs of a module can give a name, for modules with many of them: a
+/// facade with `pub use a::*; pub use b::*; …` is asked for every name by every
+/// module below it. Leaves out only globs that cannot give it.
+#[derive(Debug, Clone, Default)]
+struct IndiceGlobs {
+    /// Name -> positions in `globs` whose destination declares or binds it.
+    por_nombre: HashMap<String, Vec<usize>>,
+    /// Positions whose destination has globs of its own that are visible here:
+    /// they may give any name.
+    siempre: Vec<usize>,
+}
+
+/// Below this many globs, trying them all is cheaper than the index.
+const GLOBS_PARA_INDICE: usize = 8;
+
+impl UsosDeModulo {
+    fn agregar(&mut self, uso: UsoMod) {
+        if let (false, Some(nombre)) = (uso.glob, &uso.ligado) {
+            self.por_nombre.entry(nombre.clone()).or_insert(self.lista.len());
+        }
+        self.lista.push(uso);
+    }
+
+    fn ligadura(&self, nombre: &str) -> Option<&UsoMod> {
+        self.por_nombre.get(nombre).map(|&i| &self.lista[i])
+    }
+
+    fn comodines(&self) -> impl Iterator<Item = (&UsoMod, &str)> {
+        self.globs.iter().map(|(i, destino)| (&self.lista[*i], destino.as_str()))
+    }
+}
+
+/// What the modules declare, seen through the globs: the items, or the child
+/// modules. Rust tells them apart by where they are written, so each has its
+/// own layer and neither hides the other.
+#[derive(Debug, Clone, Default)]
+struct Capa {
+    declarados: BTreeMap<String, BTreeMap<String, VisMod>>,
+    /// Only for the modules with more than [`GLOBS_PARA_INDICE`] globs.
+    indices: HashMap<String, IndiceGlobs>,
+}
+
 /// La tabla de comodines de un proyecto (ver el encabezado de la
 /// sección): los `use` por módulo, las declaraciones con su
 /// visibilidad y el conjunto de módulos, contra lo que se valida cada
 /// ruta escrita.
-struct TablaGlobs {
-    usos: BTreeMap<String, Vec<UsoMod>>,
-    declarados: BTreeMap<String, BTreeMap<String, VisMod>>,
+#[derive(Debug, Clone, Default)]
+pub(crate) struct TablaGlobs {
+    usos: BTreeMap<String, UsosDeModulo>,
+    items: Capa,
+    hijos: Capa,
     modulos: BTreeSet<String>,
     nombre_a_dir: BTreeMap<String, String>,
     crate_dirs: BTreeSet<String>,
@@ -847,10 +903,7 @@ impl TablaGlobs {
         let mut out: Vec<Vec<String>> = Vec::new();
         let Some(head) = w.first() else { return out };
         if let Some(usos) = self.usos.get(&Self::unir(contexto)) {
-            if let Some(u) = usos
-                .iter()
-                .find(|u| !u.glob && u.ligado.as_deref() == Some(head.as_str()))
-            {
+            if let Some(u) = usos.ligadura(head) {
                 // La ligadura del módulo decide el primer segmento:
                 // sus candidatas (sin reentrar en la misma ligadura)
                 // son las únicas que se ofrecen.
@@ -927,137 +980,174 @@ impl TablaGlobs {
         None
     }
 
-    /// La ruta real (segmentos) que `nombre` tiene en `modulo` visto
-    /// desde `querier`: lo declarado manda, después el `use` por
-    /// nombre (con su alias, siguiendo la cadena) y por último los
-    /// comodines propios del módulo, que deben alcanzar a `querier`.
-    /// Dos comodines con destinos distintos no deciden (`None`), y lo
-    /// que `visitando` ya recorrió corta los ciclos.
-    fn que_nombra(
-        &self,
-        modulo: &str,
-        nombre: &str,
-        querier: &str,
-        visitando: &mut BTreeSet<(String, String)>,
-    ) -> Option<Vec<String>> {
-        if !visitando.insert((modulo.to_owned(), nombre.to_owned())) {
-            return None;
-        }
-        if let Some(decls) = self.declarados.get(modulo) {
-            if let Some(vis) = decls.get(nombre) {
-                return self.visible(vis, modulo, querier).then(|| {
-                    let mut s = Self::segs(modulo);
-                    s.push(nombre.to_owned());
-                    s
-                });
-            }
-        }
-        let Some(usos) = self.usos.get(modulo) else {
-            return None;
-        };
-        if let Some(u) = usos
-            .iter()
-            .find(|u| !u.glob && u.ligado.as_deref() == Some(nombre))
-        {
-            if !self.visible(&u.vis, modulo, querier) {
-                return None;
-            }
-            let contexto = Self::segs(modulo);
-            let mut vistos = BTreeSet::new();
-            for cand in self.candidatos(&u.escrito, &contexto, &mut vistos) {
-                if cand.is_empty() {
-                    continue;
-                }
-                let padre = Self::unir(&cand[..cand.len() - 1]);
-                let ultimo = cand[cand.len() - 1].clone();
-                let mut v2 = visitando.clone();
-                if let Some(r) = self.que_nombra(&padre, &ultimo, querier, &mut v2) {
-                    return Some(r);
-                }
-            }
-            return None;
-        }
-        let mut resultados: BTreeSet<Vec<String>> = BTreeSet::new();
-        for u in usos.iter().filter(|u| u.glob) {
-            if !self.visible(&u.vis, modulo, querier) {
-                continue;
-            }
-            let Some(destino) = self.modulo_resuelto(&u.escrito, &Self::segs(modulo)) else {
-                continue;
-            };
-            let mut v2 = visitando.clone();
-            if let Some(r) = self.que_nombra(&destino, nombre, modulo, &mut v2) {
-                resultados.insert(r);
-            }
-        }
-        if resultados.len() == 1 {
-            resultados.into_iter().next()
-        } else {
-            None
-        }
+    fn capa(&self, declarados: BTreeMap<String, BTreeMap<String, VisMod>>) -> Capa {
+        use rayon::prelude::*;
+        let grandes = self.usos.par_iter().filter(|(_, u)| u.globs.len() > GLOBS_PARA_INDICE);
+        let indices = grandes
+            .map(|(modulo, usos)| (modulo.clone(), self.indice_de(&declarados, modulo, usos)))
+            .collect();
+        Capa { declarados, indices }
     }
 
-    /// Los nombres que `modulo` pone en juego visto desde `querier`:
-    /// lo declarado, lo importado por nombre y, en cada comodín que
-    /// alcanza a `querier`, lo que su destino pone en juego visto
-    /// desde `modulo`. Con el conjunto de módulos ya recorridos como
-    /// tope contra ciclos.
-    fn nombres_en(
+    /// The globs of `modulo` worth following for `nombre`.
+    fn comodines_para<'a>(
+        &'a self,
+        capa: &Capa,
+        modulo: &str,
+        usos: &'a UsosDeModulo,
+        nombre: &str,
+    ) -> Vec<(&'a UsoMod, &'a str)> {
+        let Some(indice) = capa.indices.get(modulo) else {
+            return usos.comodines().collect();
+        };
+        let directos = indice.por_nombre.get(nombre).into_iter().flatten();
+        directos
+            .chain(&indice.siempre)
+            .map(|&p| (&usos.lista[usos.globs[p].0], usos.globs[p].1.as_str()))
+            .collect()
+    }
+
+    fn indice_de(
         &self,
+        declarados: &BTreeMap<String, BTreeMap<String, VisMod>>,
+        modulo: &str,
+        usos: &UsosDeModulo,
+    ) -> IndiceGlobs {
+        let mut indice = IndiceGlobs::default();
+        for (posicion, (_, destino)) in usos.globs.iter().enumerate() {
+            let alla = self.usos.get(destino);
+            if alla.is_some_and(|a| a.comodines().any(|(u, _)| self.visible(&u.vis, destino, modulo))) {
+                indice.siempre.push(posicion);
+                continue;
+            }
+            let propios = declarados.get(destino).into_iter().flat_map(|d| d.keys());
+            let ligados = alla.into_iter().flat_map(|a| a.por_nombre.keys());
+            let nombres: BTreeSet<&String> = propios.chain(ligados).collect();
+            for nombre in nombres {
+                indice.por_nombre.entry(nombre.clone()).or_default().push(posicion);
+            }
+        }
+        indice
+    }
+
+    /// Every real path that `nombre` can have, asked for from each
+    /// (module, who asks) of `inicio`: what a module declares wins, then what
+    /// it imports by name (with its alias, following the chain), and last its
+    /// own globs that reach who asks. Each pair is visited once: modules that
+    /// import each other have too many paths between them to try them all.
+    /// `ligaduras` holds the imports by name being followed, to cut cycles.
+    fn origenes<'a>(
+        &'a self,
+        capa: &Capa,
+        inicio: Vec<(&'a str, &'a str)>,
+        nombre: &str,
+        ligaduras: &mut Vec<(String, String)>,
+    ) -> BTreeSet<Vec<String>> {
+        let mut origenes: BTreeSet<Vec<String>> = BTreeSet::new();
+        let mut vistos: HashSet<(&str, &str)> = inicio.iter().copied().collect();
+        let mut cola = inicio;
+        while let Some((modulo, querier)) = cola.pop() {
+            if let Some(vis) = capa.declarados.get(modulo).and_then(|d| d.get(nombre)) {
+                if self.visible(vis, modulo, querier) {
+                    let mut ruta = Self::segs(modulo);
+                    ruta.push(nombre.to_owned());
+                    origenes.insert(ruta);
+                }
+                continue;
+            }
+            let Some(usos) = self.usos.get(modulo) else {
+                continue;
+            };
+            if let Some(u) = usos.ligadura(nombre) {
+                if self.visible(&u.vis, modulo, querier) {
+                    origenes.extend(self.tras_ligadura(capa, u, modulo, querier, ligaduras));
+                }
+                continue;
+            }
+            for (u, destino) in self.comodines_para(capa, modulo, usos, nombre) {
+                if self.visible(&u.vis, modulo, querier) && vistos.insert((destino, modulo)) {
+                    cola.push((destino, modulo));
+                }
+            }
+        }
+        origenes
+    }
+
+    /// The real path behind an import by name of `modulo`: the first candidate
+    /// that leads to a single one.
+    fn tras_ligadura(
+        &self,
+        capa: &Capa,
+        uso: &UsoMod,
         modulo: &str,
         querier: &str,
-        visitando: &mut BTreeSet<String>,
-    ) -> BTreeSet<String> {
-        if !visitando.insert(modulo.to_owned()) {
-            return BTreeSet::new();
+        ligaduras: &mut Vec<(String, String)>,
+    ) -> Option<Vec<String>> {
+        let clave = (modulo.to_owned(), uso.ligado.clone()?);
+        if ligaduras.contains(&clave) {
+            return None;
         }
-        let mut out: BTreeSet<String> = BTreeSet::new();
-        if let Some(decls) = self.declarados.get(modulo) {
-            out.extend(decls.keys().cloned());
+        ligaduras.push(clave);
+        let candidatos = self.candidatos(&uso.escrito, &Self::segs(modulo), &mut BTreeSet::new());
+        let ruta = candidatos.iter().find_map(|candidato| {
+            let (ultimo, padre) = candidato.split_last()?;
+            let padre = Self::unir(padre);
+            unico(self.origenes(capa, vec![(&padre, querier)], ultimo, ligaduras))
+        });
+        ligaduras.pop();
+        ruta
+    }
+
+    /// The real path that `nombre` gets in `modulo` from the globs of that
+    /// module, or nothing when none brings it, it is not visible, or two bring
+    /// different things. What the module declares or imports by name is not
+    /// answered here: what is written wins. Worked out when asked: with
+    /// thousands of modules under a facade, all the answers are millions and
+    /// very few are used.
+    fn traido<'a>(&'a self, capa: &Capa, modulo: &'a str, nombre: &str) -> Option<String> {
+        let usos = self.usos.get(modulo)?;
+        let escrito = capa.declarados.get(modulo).is_some_and(|d| d.contains_key(nombre))
+            || usos.por_nombre.contains_key(nombre);
+        if escrito {
+            return None;
         }
-        if let Some(usos) = self.usos.get(modulo) {
-            for u in usos {
-                if !u.glob {
-                    if let Some(n) = &u.ligado {
-                        out.insert(n.clone());
-                    }
-                }
-            }
-            for u in usos.iter().filter(|u| u.glob) {
-                if !self.visible(&u.vis, modulo, querier) {
-                    continue;
-                }
-                if let Some(destino) =
-                    self.modulo_resuelto(&u.escrito, &Self::segs(modulo))
-                {
-                    out.extend(self.nombres_en(&destino, modulo, visitando));
-                }
-            }
-        }
-        out
+        let globs = self.comodines_para(capa, modulo, usos, nombre);
+        let inicio: BTreeSet<(&str, &str)> = globs.iter().map(|(_, d)| (*d, modulo)).collect();
+        let origenes = self.origenes(capa, inicio.into_iter().collect(), nombre, &mut Vec::new());
+        unico(origenes).map(|ruta| ruta.join("::"))
+    }
+
+    /// The real path of the item `nombre` that a glob of `modulo` brings.
+    pub(crate) fn item(&self, modulo: &str, nombre: &str) -> Option<String> {
+        self.traido(&self.items, modulo, nombre)
+    }
+
+    /// The same for the modules those globs bring.
+    pub(crate) fn modulo_hijo(&self, modulo: &str, nombre: &str) -> Option<String> {
+        self.traido(&self.hijos, modulo, nombre)
     }
 }
 
-/// Arma la tabla de comodines: por cada módulo que trae nombres con
-/// `use T::*`, el nombre que cada comodín le da y su ruta real, o nada
-/// si hay dos destinos o la visibilidad no alcanza. Un nombre
-/// declarado o importado por nombre en el propio módulo no entra: lo
-/// escrito gana por las vías de siempre. Devuelve además la misma
-/// tabla para los módulos que esos comodines traen y, por archivo, los contextos de módulo que sus `use` ligan (el del
-/// archivo y los de sus módulos en línea), para quien solo sabe el
-/// archivo del sitio.
+fn unico(mut origenes: BTreeSet<Vec<String>>) -> Option<Vec<String>> {
+    if origenes.len() == 1 {
+        origenes.pop_first()
+    } else {
+        None
+    }
+}
+
+/// Arma la tabla de comodines, a la que se le pregunta por nombre (ver
+/// [`TablaGlobs::item`] y [`TablaGlobs::modulo_hijo`]). Devuelve además, por
+/// archivo, los contextos de módulo que sus `use` ligan (el del archivo y los
+/// de sus módulos en línea), para quien solo sabe el archivo del sitio.
 pub(crate) fn cargar_globs(
     fuentes: &BTreeMap<String, String>,
-    declarados: &BTreeMap<String, BTreeMap<String, VisMod>>,
+    declarados: BTreeMap<String, BTreeMap<String, VisMod>>,
     mods: &BTreeMap<String, VisMod>,
     nombre_a_dir: &BTreeMap<String, String>,
-) -> (
-    BTreeMap<String, BTreeMap<String, String>>,
-    BTreeMap<String, BTreeMap<String, String>>,
-    BTreeMap<String, Vec<String>>,
-) {
+) -> (TablaGlobs, BTreeMap<String, Vec<String>>) {
     use rayon::prelude::*;
-    let mut usos: BTreeMap<String, Vec<UsoMod>> = BTreeMap::new();
+    let mut usos: BTreeMap<String, UsosDeModulo> = BTreeMap::new();
     let mut contextos: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut modulos: BTreeSet<String> = BTreeSet::new();
     modulos.insert(String::new());
@@ -1085,7 +1175,7 @@ pub(crate) fn cargar_globs(
             prefijos_modulo(&ctx, &mut modulos);
             contextos_archivo.insert(ctx.clone());
             for (ligado, escrito, glob) in parse_use_items(&crudo.cuerpo) {
-                usos.entry(ctx.clone()).or_default().push(UsoMod {
+                usos.entry(ctx.clone()).or_default().agregar(UsoMod {
                     ligado: if glob { None } else { Some(ligado) },
                     escrito,
                     vis: crudo.vis.clone(),
@@ -1107,79 +1197,32 @@ pub(crate) fn cargar_globs(
     }
     let mut tabla = TablaGlobs {
         usos,
-        declarados: declarados.clone(),
+        items: Capa::default(),
+        hijos: Capa::default(),
         modulos,
         nombre_a_dir: nombre_a_dir.clone(),
         crate_dirs: nombre_a_dir.values().cloned().collect(),
     };
-    let resuelto = resolver_globs(&tabla);
-    // Un módulo y una función pueden llamarse igual (`mod lanza;` junto a
-    // `pub use self::lanza::lanza;`): Rust los distingue por el sitio donde
-    // se escriben. Van en tablas separadas para que ninguno tape al otro.
-    tabla.declarados = hijos_mod;
-    let modulos_traidos = resolver_globs(&tabla);
-    (
-        resuelto,
-        modulos_traidos,
-        contextos
-            .into_iter()
-            .map(|(k, v)| (k, v.into_iter().collect()))
-            .collect(),
-    )
-}
-
-/// Lo que los comodines de cada módulo le traen según `tabla.declarados`:
-/// módulo → nombre → ruta real, solo cuando hay un único destino visible.
-fn resolver_globs(tabla: &TablaGlobs) -> BTreeMap<String, BTreeMap<String, String>> {
-    let mut resuelto: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
-    for (modulo, usos_mod) in &tabla.usos {
-        if !usos_mod.iter().any(|u| u.glob) {
-            continue;
-        }
-        let mut destinos: BTreeSet<String> = BTreeSet::new();
-        for u in usos_mod.iter().filter(|u| u.glob) {
-            if let Some(t) = tabla.modulo_resuelto(&u.escrito, &TablaGlobs::segs(modulo)) {
-                destinos.insert(t);
-            }
-        }
-        if destinos.is_empty() {
-            continue;
-        }
-        let mut nombres: BTreeSet<String> = BTreeSet::new();
-        for t in &destinos {
-            let mut vistos = BTreeSet::from([modulo.clone()]);
-            nombres.extend(tabla.nombres_en(t, modulo, &mut vistos));
-        }
-        let mut tapados: BTreeSet<String> = BTreeSet::new();
-        if let Some(decls) = tabla.declarados.get(modulo) {
-            tapados.extend(decls.keys().cloned());
-        }
-        for u in usos_mod {
-            if !u.glob {
-                if let Some(n) = &u.ligado {
-                    tapados.insert(n.clone());
-                }
-            }
-        }
-        for nombre in nombres {
-            if tapados.contains(&nombre) {
-                continue;
-            }
-            let mut resultados: BTreeSet<Vec<String>> = BTreeSet::new();
-            for t in &destinos {
-                let mut visitando =
-                    BTreeSet::from([(modulo.clone(), nombre.clone())]);
-                if let Some(r) = tabla.que_nombra(t, &nombre, modulo, &mut visitando) {
-                    resultados.insert(r);
-                }
-            }
-            if resultados.len() == 1 {
-                let ruta = resultados.into_iter().next().expect("uno solo");
-                resuelto.entry(modulo.clone()).or_default().insert(nombre, ruta.join("::"));
-            }
-        }
+    // Where each glob points depends on the module that writes it, not on the
+    // name asked for: worked out once.
+    let destinos: Vec<Vec<(usize, String)>> = tabla
+        .usos
+        .par_iter()
+        .map(|(modulo, usos)| {
+            let contexto = TablaGlobs::segs(modulo);
+            let globs = usos.lista.iter().enumerate().filter(|(_, u)| u.glob);
+            globs
+                .filter_map(|(i, u)| Some((i, tabla.modulo_resuelto(&u.escrito, &contexto)?)))
+                .collect()
+        })
+        .collect();
+    for (usos, globs) in tabla.usos.values_mut().zip(destinos) {
+        usos.globs = globs;
     }
-    resuelto
+    tabla.items = tabla.capa(declarados);
+    tabla.hijos = tabla.capa(hijos_mod);
+    let contextos = contextos.into_iter().map(|(k, v)| (k, v.into_iter().collect())).collect();
+    (tabla, contextos)
 }
 
 // ---------------------------------------------------------------------

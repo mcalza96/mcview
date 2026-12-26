@@ -94,6 +94,11 @@ impl Tipo {
         self.id.as_deref().filter(|_| self.marcas == 0)
     }
 
+    /// ¿Es algo de fuera, sin contenedor?
+    fn ajeno(&self) -> bool {
+        self.id.is_none() && self.marcas == 0
+    }
+
     /// El archivo, si es un módulo usado como objeto.
     fn en_modulo(&self, nombres: &dyn Nombres) -> Option<&str> {
         nombres.modulo_de(self.propio()?)
@@ -345,6 +350,8 @@ impl Declarado {
                 let t = actual?;
                 self.valor(g, nombres, t.en_modulo(nombres)?, "", miembro, TOPE_BASES)
             }
+            // Lo que sale de algo de fuera también es de fuera.
+            Paso::Field { .. } if actual.as_ref().is_some_and(Tipo::ajeno) => actual,
             Paso::Field { field, .. } => {
                 let t = actual?;
                 let ver = |id: &str| self.campos.get(id)?.get(field).cloned();
@@ -357,6 +364,9 @@ impl Declarado {
                     let n = nombres.de_biblioteca(method, t.marcas)?;
                     Some(Tipo { marcas: t.marcas.checked_sub(n)?, ..t })
                 };
+                if t.ajeno() {
+                    return Some(t);
+                }
                 let Some(id) = t.propio() else { return abre(t) };
                 if let Some(sid) = self.metodo(g, nombres, id, method) {
                     return self.miembro(g, nombres, &t, self.valores.get(sid.first()?)?);
@@ -462,6 +472,21 @@ impl Declarado {
         }
         out
     }
+}
+
+/// Python: el `__init__` que corre cada clase, propio o heredado.
+pub(crate) fn inicios(
+    g: &Graph,
+    hechos: &BTreeMap<String, FileFacts>,
+    nombres: &impl Nombres,
+    es_del_lenguaje: &dyn Fn(&str) -> bool,
+) -> BTreeMap<String, Vec<String>> {
+    let declarado = Declarado::juntar(g, hechos, nombres, es_del_lenguaje);
+    g.symbols
+        .iter()
+        .filter(|(_, s)| s.kind == "class" && es_del_lenguaje(&s.file))
+        .filter_map(|(id, _)| Some((id.clone(), declarado.metodo(g, nombres, id, "__init__")?)))
+        .collect()
 }
 
 /// Los destinos de cada archivo de un lenguaje. Cada archivo se resuelve

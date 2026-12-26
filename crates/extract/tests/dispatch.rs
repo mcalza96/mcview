@@ -1,7 +1,6 @@
 //! T0: the language registry is data plus one dispatch hook.
 
-use mcview_extract::{extract_for_path, language_for_path, LANGUAGES};
-use mcview_facts::FileFacts;
+use mcview_extract::{extract_for_path, language_for_path, unread_line, LANGUAGES};
 use std::path::Path;
 
 #[test]
@@ -40,8 +39,14 @@ fn unregistered_extension_is_none_without_panic() {
 }
 
 #[test]
-fn unparseable_registered_file_yields_empty_facts() {
-    let facts = extract_for_path("broken.py", "def broken(:\n    pass\n")
-        .expect("registered extension still dispatches");
-    assert_eq!(facts, FileFacts::default());
+fn a_syntax_error_loses_only_what_surrounds_it() {
+    let broken = "def whole():\n    pass\n\n\ndef broken():\n    x = = 1\n";
+    let facts = extract_for_path("broken.py", broken).expect("registered extension dispatches");
+    assert!(facts.symbols.iter().any(|s| s.name == "whole"), "{:?}", facts.symbols);
+    assert_eq!(unread_line("broken.py", broken), Some(6));
+    assert_eq!(unread_line("whole.py", "def whole():\n    pass\n"), None);
+    // Nothing in the file parses: no facts, and it is said.
+    let nothing = "def broken(:\n    pass\n";
+    assert!(extract_for_path("broken.py", nothing).is_some());
+    assert_eq!(unread_line("broken.py", nothing), Some(1));
 }

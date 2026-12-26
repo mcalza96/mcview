@@ -23,10 +23,12 @@
 //! - **Short.** At most [`CAP`] characters, always with the caveat.
 
 use crate::card::CARD;
+use crate::cmd_skill::home_dir;
 use mcview_views::display::display;
 use mcview_extract::cache::PACK_NAME;
 use mcview_facts::worktree::{canon, worktree_tops};
 use serde_json::{json, Value};
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -595,6 +597,8 @@ fn shell_repos(
 /// `(effective cwd, relative path)` of each file a shell command may write,
 /// in the order they appear. Read-only commands return an empty list.
 pub(crate) fn shell_write_targets(command: &str, cwd: &Path) -> Vec<(PathBuf, String)> {
+    let home = home_dir();
+    let mut vars: HashMap<String, String> = HashMap::new();
     let mut out = Vec::new();
     let mut here = cwd.to_path_buf();
     for segment in shell_segments(command) {
@@ -602,53 +606,116 @@ pub(crate) fn shell_write_targets(command: &str, cwd: &Path) -> Vec<(PathBuf, St
         if seg.is_empty() {
             continue;
         }
-        if let Some(next) = cd_target(seg, &here) {
+        register_leading_assignments(seg, &mut vars, home.as_deref());
+        let expanded = expand_shell_segment(seg, &vars, home.as_deref());
+        if let Some(next) = cd_target(&expanded, &here) {
             here = next;
             continue;
         }
-        for path in writes_in_segment(seg) {
+        for path in writes_in_segment(&expanded) {
             out.push((here.clone(), path));
         }
     }
     out
 }
 
-/// Split a command on `&&` and `;` outside quotes.
+/// Split a command on `&&`, `;` and newlines outside quotes. A heredoc
+/// body stays with the command that opens it: its lines (and the closing
+/// delimiter line) do not split, whatever they contain.
 fn shell_segments(command: &str) -> Vec<String> {
+    let chars: Vec<char> = command.chars().collect();
     let mut segments = Vec::new();
     let mut current = String::new();
     let mut quote = None;
-    let bytes = command.as_bytes();
+    let mut pending: VecDeque<(String, bool)> = VecDeque::new();
+    let mut body: Option<(String, bool)> = None;
+    let mut line = String::new();
+    let mut prev = '\0';
     let mut i = 0;
-    while i < bytes.len() {
-        let c = bytes[i] as char;
+    while i < chars.len() {
+        let c = chars[i];
+        if let Some((delim, strip_tabs)) = &body {
+            current.push(c);
+            line.push(c);
+            if c == '\n' {
+                let text = line.trim_end_matches(|ch| ch == '\n' || ch == '\r');
+                let text = if *strip_tabs {
+                    text.trim_start_matches('\t')
+                } else {
+                    text
+                };
+                let matched = text == delim.as_str();
+                line.clear();
+                if matched {
+                    match pending.pop_front() {
+                        Some(next) => body = Some(next),
+                        None => {
+                            body = None;
+                            segments.push(current.clone());
+                            current.clear();
+                        }
+                    }
+                }
+            }
+            prev = c;
+            i += 1;
+            continue;
+        }
         if let Some(q) = quote {
             current.push(c);
-            if c == q && bytes.get(i.wrapping_sub(1)) != Some(&b'\\') {
+            if c == q && prev != '\\' {
                 quote = None;
             }
+            prev = c;
             i += 1;
             continue;
         }
-        if c == '\'' || c == '"' {
-            quote = Some(c);
-            current.push(c);
-            i += 1;
-            continue;
+        if c == '<'
+            && chars.get(i + 1) == Some(&'<')
+            && chars.get(i + 2) != Some(&'<')
+        {
+            if let Some((delim, strip_tabs, len)) = parse_heredoc_op(&chars, i) {
+                current.extend(&chars[i..i + len]);
+                pending.push_back((delim, strip_tabs));
+                prev = '<';
+                i += len;
+                continue;
+            }
         }
-        if bytes.get(i) == Some(&b'&') && bytes.get(i + 1) == Some(&b'&') {
+        if c == '&' && chars.get(i + 1) == Some(&'&') {
             segments.push(current.clone());
             current.clear();
+            prev = '&';
             i += 2;
             continue;
         }
         if c == ';' {
             segments.push(current.clone());
             current.clear();
+            prev = c;
             i += 1;
             continue;
         }
+        if c == '\n' {
+            if let Some(next) = pending.pop_front() {
+                body = Some(next);
+                current.push(c);
+                line.clear();
+            } else if prev != '\\' {
+                segments.push(current.clone());
+                current.clear();
+            } else {
+                current.push(c);
+            }
+            prev = c;
+            i += 1;
+            continue;
+        }
+        if c == '\'' || c == '"' {
+            quote = Some(c);
+        }
         current.push(c);
+        prev = c;
         i += 1;
     }
     if !current.is_empty() {
@@ -665,6 +732,343 @@ fn cd_target(segment: &str, cwd: &Path) -> Option<PathBuf> {
     }
     let target = tokens.get(1)?;
     Some(absolute_under(cwd, target))
+}
+
+fn is_var_start(c: char) -> bool {
+    c.is_ascii_alphabetic() || c == '_'
+}
+
+fn is_var_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+fn skip_ws(chars: &[char], i: &mut usize) {
+    while chars.get(*i).is_some_and(|c| c.is_whitespace()) {
+        *i += 1;
+    }
+}
+
+/// `$NAME` or `${NAME}` at `chars[i]` (a `$`): the name and the length
+/// consumed, `$` included. `$(`, `$1` and malformed braces are not
+/// references this reader can settle.
+fn shell_var_ref(chars: &[char], i: usize) -> Option<(String, usize)> {
+    if chars.get(i) != Some(&'$') {
+        return None;
+    }
+    if chars.get(i + 1) == Some(&'{') {
+        let mut j = i + 2;
+        let mut name = String::new();
+        while chars.get(j).is_some_and(|c| is_var_char(*c)) {
+            name.push(chars[j]);
+            j += 1;
+        }
+        if name.is_empty()
+            || !is_var_start(name.chars().next().unwrap())
+            || chars.get(j) != Some(&'}')
+        {
+            return None;
+        }
+        return Some((name, j + 1 - i));
+    }
+    if !chars.get(i + 1).is_some_and(|c| is_var_start(*c)) {
+        return None;
+    }
+    let mut j = i + 1;
+    let mut name = String::new();
+    while chars.get(j).is_some_and(|c| is_var_char(*c)) {
+        name.push(chars[j]);
+        j += 1;
+    }
+    Some((name, j - i))
+}
+
+fn lookup_shell_var(
+    name: &str,
+    vars: &HashMap<String, String>,
+    home: Option<&Path>,
+) -> Option<String> {
+    if let Some(v) = vars.get(name) {
+        return Some(v.clone());
+    }
+    if name == "HOME" {
+        return home.map(|h| h.to_string_lossy().into_owned());
+    }
+    None
+}
+
+/// A shell word with its quotes as written, resolved against `vars` and
+/// `home`. `None` when any part cannot be settled from the text: an
+/// unassigned variable, `$(…)`, a dangling quote. Single quotes keep
+/// their content literal; a leading unquoted `~` is the home folder.
+fn expand_word_raw(
+    raw: &[char],
+    vars: &HashMap<String, String>,
+    home: Option<&Path>,
+) -> Option<String> {
+    let mut out = String::new();
+    let mut quote = None;
+    let mut at_start = true;
+    let mut i = 0;
+    while i < raw.len() {
+        let c = raw[i];
+        match quote {
+            Some(q) if c == q => {
+                quote = None;
+                i += 1;
+            }
+            Some('"') if c == '$' => {
+                let (name, len) = shell_var_ref(raw, i)?;
+                out.push_str(&lookup_shell_var(&name, vars, home)?);
+                at_start = false;
+                i += len;
+            }
+            Some(_) => {
+                out.push(c);
+                at_start = false;
+                i += 1;
+            }
+            None if c == '\'' || c == '"' => {
+                quote = Some(c);
+                i += 1;
+            }
+            None if c == '~' && at_start && (i + 1 >= raw.len() || raw[i + 1] == '/') => {
+                out.push_str(&home?.to_string_lossy());
+                at_start = false;
+                i += 1;
+            }
+            None if c == '$' => {
+                let (name, len) = shell_var_ref(raw, i)?;
+                out.push_str(&lookup_shell_var(&name, vars, home)?);
+                at_start = false;
+                i += len;
+            }
+            None => {
+                out.push(c);
+                at_start = false;
+                i += 1;
+            }
+        }
+    }
+    if quote.is_some() {
+        return None;
+    }
+    Some(out)
+}
+
+/// Leading `NAME=value` words of a segment (`export F=…` included) joined
+/// to `vars` with their values resolved. A value that cannot be settled
+/// drops the name: what the shell would put there is not in the text.
+fn register_leading_assignments(
+    seg: &str,
+    vars: &mut HashMap<String, String>,
+    home: Option<&Path>,
+) {
+    let chars: Vec<char> = seg.chars().collect();
+    let mut i = 0;
+    skip_ws(&chars, &mut i);
+    if chars[i..].starts_with(&['e', 'x', 'p', 'o', 'r', 't'])
+        && chars.get(i + 6).is_some_and(|c| c.is_whitespace())
+    {
+        i += 6;
+        skip_ws(&chars, &mut i);
+    }
+    loop {
+        if !chars.get(i).is_some_and(|c| is_var_start(*c)) {
+            break;
+        }
+        let mut j = i;
+        while chars.get(j).is_some_and(|c| is_var_char(*c)) {
+            j += 1;
+        }
+        if chars.get(j) != Some(&'=') {
+            break;
+        }
+        let name: String = chars[i..j].iter().collect();
+        j += 1;
+        let start = j;
+        let mut quote = None;
+        while j < chars.len() {
+            let c = chars[j];
+            match quote {
+                Some(q) => {
+                    if c == q && chars[j - 1] != '\\' {
+                        quote = None;
+                    }
+                    j += 1;
+                }
+                None if c == '\'' || c == '"' => {
+                    quote = Some(c);
+                    j += 1;
+                }
+                None if c.is_whitespace() => break,
+                None => j += 1,
+            }
+        }
+        match expand_word_raw(&chars[start..j], vars, home) {
+            Some(v) => {
+                vars.insert(name, v);
+            }
+            None => {
+                vars.remove(&name);
+            }
+        }
+        i = j;
+        skip_ws(&chars, &mut i);
+    }
+}
+
+/// The segment with `$NAME`/`${NAME}` and a leading unquoted `~` settled
+/// against `vars` and `home`, wherever the shell settles them: not in
+/// single quotes, and not in a heredoc body. What cannot be settled is
+/// left as written, so no recognizer downstream can match a real file.
+fn expand_shell_segment(seg: &str, vars: &HashMap<String, String>, home: Option<&Path>) -> String {
+    let chars: Vec<char> = seg.chars().collect();
+    let head_end = heredoc_body_start(&chars).unwrap_or(chars.len());
+    let mut out = String::new();
+    let mut quote = None;
+    let mut at_word_start = true;
+    let mut i = 0;
+    while i < head_end {
+        let c = chars[i];
+        match quote {
+            Some(q) if c == q && i > 0 && chars[i - 1] != '\\' => {
+                quote = None;
+                at_word_start = false;
+                out.push(c);
+                i += 1;
+            }
+            Some('"') if c == '$' => {
+                match shell_var_ref(&chars, i)
+                    .and_then(|(name, len)| lookup_shell_var(&name, vars, home).map(|v| (v, len)))
+                {
+                    Some((v, len)) => {
+                        out.push_str(&v);
+                        i += len;
+                    }
+                    None => {
+                        out.push(c);
+                        i += 1;
+                    }
+                }
+                at_word_start = false;
+            }
+            Some(_) => {
+                out.push(c);
+                i += 1;
+            }
+            None if c == '\'' || c == '"' => {
+                quote = Some(c);
+                out.push(c);
+                i += 1;
+            }
+            None if c == '~'
+                && at_word_start
+                && (i + 1 >= chars.len()
+                    || chars[i + 1] == '/'
+                    || chars[i + 1].is_whitespace()
+                    || ";|&<>".contains(chars[i + 1])) =>
+            {
+                match home {
+                    Some(h) => out.push_str(&h.to_string_lossy()),
+                    None => out.push('~'),
+                }
+                at_word_start = false;
+                i += 1;
+            }
+            None if c == '$' => {
+                match shell_var_ref(&chars, i)
+                    .and_then(|(name, len)| lookup_shell_var(&name, vars, home).map(|v| (v, len)))
+                {
+                    Some((v, len)) => {
+                        out.push_str(&v);
+                        i += len;
+                    }
+                    None => {
+                        out.push(c);
+                        i += 1;
+                    }
+                }
+                at_word_start = false;
+            }
+            None => {
+                out.push(c);
+                at_word_start = c.is_whitespace() || ";&|()<>= ".contains(c);
+                i += 1;
+            }
+        }
+    }
+    out.extend(chars[head_end..].iter());
+    out
+}
+
+/// Index just after the newline that opens the first heredoc body in
+/// `chars`, when the segment (`<<` outside quotes) declares one.
+fn heredoc_body_start(chars: &[char]) -> Option<usize> {
+    let mut quote = None;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        match quote {
+            Some(q) => {
+                if c == q && i > 0 && chars[i - 1] != '\\' {
+                    quote = None;
+                }
+                i += 1;
+            }
+            None if c == '\'' || c == '"' => {
+                quote = Some(c);
+                i += 1;
+            }
+            None if c == '<'
+                && chars.get(i + 1) == Some(&'<')
+                && chars.get(i + 2) != Some(&'<') =>
+            {
+                if let Some((_, _, len)) = parse_heredoc_op(chars, i) {
+                    let nl = chars[i + len..].iter().position(|&x| x == '\n')?;
+                    return Some(i + len + nl + 1);
+                }
+                i += 1;
+            }
+            None => i += 1,
+        }
+    }
+    None
+}
+
+/// `<<DELIM`, `<<-DELIM`, `<<'DELIM'` and spacing variants at `chars[i]`:
+/// the delimiter, whether leading tabs are stripped, and the length.
+fn parse_heredoc_op(chars: &[char], i: usize) -> Option<(String, bool, usize)> {
+    let mut j = i + 2;
+    let mut strip_tabs = false;
+    if chars.get(j) == Some(&'-') {
+        strip_tabs = true;
+        j += 1;
+    }
+    while chars.get(j).is_some_and(|c| *c == ' ' || *c == '\t') {
+        j += 1;
+    }
+    let mut q = None;
+    if let Some(c) = chars.get(j) {
+        if *c == '\'' || *c == '"' {
+            q = Some(*c);
+            j += 1;
+        }
+    }
+    if !chars.get(j).is_some_and(|c| is_var_start(*c)) {
+        return None;
+    }
+    let start = j;
+    while chars.get(j).is_some_and(|c| is_var_char(*c)) {
+        j += 1;
+    }
+    let delim: String = chars[start..j].iter().collect();
+    if let Some(q) = q {
+        if chars.get(j) != Some(&q) {
+            return None;
+        }
+        j += 1;
+    }
+    Some((delim, strip_tabs, j - i))
 }
 
 /// File paths a single shell segment may create or overwrite.
@@ -709,54 +1113,388 @@ fn shell_words(segment: &str) -> Vec<String> {
     out
 }
 
-fn python_write_paths(segment: &str) -> Vec<String> {
-    if !segment.contains("python") {
-        return Vec::new();
+fn py_skip_ws(chars: &[char], mut i: usize) -> usize {
+    while chars.get(i).is_some_and(|c| c.is_whitespace()) {
+        i += 1;
     }
-    let mut out = Vec::new();
-    let mut at = 0;
-    while let Some(rel) = segment[at..].find("open(") {
-        let pos = at + rel + 5;
-        if let Some(path) = parse_open_write_arg(&segment[pos..]) {
-            out.push(path);
-        }
-        at = pos.saturating_add(1);
-        if at >= segment.len() {
-            break;
-        }
+    i
+}
+
+fn py_ident(chars: &[char], i: usize) -> (String, usize) {
+    let mut j = i;
+    let mut name = String::new();
+    while chars.get(j).is_some_and(|c| is_var_char(*c)) {
+        name.push(chars[j]);
+        j += 1;
     }
-    for (open, close) in [("Path('", "')"), ("Path(\"", "\")")] {
-        let mut s = segment;
-        while let Some(i) = s.find(open) {
-            let tail = &s[i + open.len()..];
-            if let Some(end) = tail.find(close) {
-                let path = &tail[..end];
-                let after = &tail[end + close.len()..];
-                if after.contains(".write_text") {
-                    out.push(path.to_owned());
+    (name, j)
+}
+
+/// A quoted literal at `chars[i]`: its raw content and the index after
+/// the closing quote.
+fn py_string(chars: &[char], i: usize) -> Option<(String, usize)> {
+    let q = *chars.get(i)?;
+    if q != '\'' && q != '"' {
+        return None;
+    }
+    // A triple-quoted literal runs to its triple closing quote, so an
+    // apostrophe inside it (`'''it's'''`) cannot misalign the quotes.
+    if chars.get(i + 1) == Some(&q) && chars.get(i + 2) == Some(&q) {
+        let mut j = i + 3;
+        let mut body = String::new();
+        while j < chars.len() {
+            let c = chars[j];
+            if c == '\\' && j + 1 < chars.len() {
+                body.push(c);
+                body.push(chars[j + 1]);
+                j += 2;
+                continue;
+            }
+            if c == q && chars.get(j + 1) == Some(&q) && chars.get(j + 2) == Some(&q) {
+                return Some((body, j + 3));
+            }
+            body.push(c);
+            j += 1;
+        }
+        return None;
+    }
+    let mut j = i + 1;
+    let mut body = String::new();
+    while j < chars.len() {
+        let c = chars[j];
+        if c == '\\' && j + 1 < chars.len() {
+            body.push(c);
+            body.push(chars[j + 1]);
+            j += 2;
+            continue;
+        }
+        if c == q {
+            return Some((body, j + 1));
+        }
+        body.push(c);
+        j += 1;
+    }
+    None
+}
+
+/// What a python variable holds in `vars`: the path it was assigned and
+/// whether `Path('…')` built it.
+type PyValue = Option<(String, bool)>;
+
+/// First argument of a call at `chars[from..]`: a literal, or a name
+/// settled with the assignments seen so far. The path when settled, and
+/// the index after the argument.
+fn py_first_arg(
+    chars: &[char],
+    from: usize,
+    vars: &HashMap<String, PyValue>,
+) -> Option<(Option<String>, usize)> {
+    let j = py_skip_ws(chars, from);
+    if chars.get(j).is_some_and(|c| *c == '\'' || *c == '"') {
+        let (lit, next) = py_string(chars, j)?;
+        return Some((Some(lit), next));
+    }
+    if chars.get(j).is_some_and(|c| is_var_start(*c)) {
+        let (name, next) = py_ident(chars, j);
+        let path = vars
+            .get(&name)
+            .and_then(|v| v.as_ref())
+            .map(|(p, _)| p.clone());
+        return Some((path, next));
+    }
+    None
+}
+
+/// Path of `open(ARG,'w')` when `after_name` follows the `open` name, with
+/// the literal-or-variable first argument settled by `vars`. Reads —
+/// `open(p)`, `open(p,'r')` — and unsettled names return `None`.
+fn py_open_path(
+    chars: &[char],
+    after_name: usize,
+    vars: &HashMap<String, PyValue>,
+) -> Option<String> {
+    let j = py_skip_ws(chars, after_name);
+    if chars.get(j) != Some(&'(') {
+        return None;
+    }
+    let (path, j) = py_first_arg(chars, j + 1, vars)?;
+    let path = path?;
+    let j = py_skip_ws(chars, j);
+    if chars.get(j) != Some(&',') {
+        return None;
+    }
+    let (mode, _) = py_string(chars, py_skip_ws(chars, j + 1))?;
+    (mode == "w").then_some(path)
+}
+
+/// Path of `Path(ARG).write_text(` when `after_name` follows the `Path`
+/// name, with the first argument settled by `vars`.
+fn py_path_call_path(
+    chars: &[char],
+    after_name: usize,
+    vars: &HashMap<String, PyValue>,
+) -> Option<String> {
+    let j = py_skip_ws(chars, after_name);
+    if chars.get(j) != Some(&'(') {
+        return None;
+    }
+    let (path, j) = py_first_arg(chars, j + 1, vars)?;
+    let path = path?;
+    let j = py_skip_ws(chars, j);
+    if chars.get(j) != Some(&')') {
+        return None;
+    }
+    let j = py_skip_ws(chars, j + 1);
+    if chars.get(j) != Some(&'.') {
+        return None;
+    }
+    let (method, j) = py_ident(chars, j + 1);
+    if method != "write_text" {
+        return None;
+    }
+    if chars.get(py_skip_ws(chars, j)) != Some(&'(') {
+        return None;
+    }
+    Some(path)
+}
+
+/// Value of an assignment whose `=` ended at `rhs`: a quoted literal or
+/// `Path('…')`. Anything built from the literal (`+`, a call, another
+/// name, an f-string) settles nothing: `None`.
+fn py_assignment_value(chars: &[char], rhs: usize) -> PyValue {
+    let j = py_skip_ws(chars, rhs);
+    let settled_tail = |next: usize, chars: &[char]| -> bool {
+        !matches!(
+            chars.get(py_skip_ws(chars, next)),
+            Some('+') | Some('.') | Some('=') | Some('\'') | Some('"')
+        )
+    };
+    if chars.get(j).is_some_and(|c| *c == '\'' || *c == '"') {
+        let (lit, next) = py_string(chars, j)?;
+        return settled_tail(next, chars).then_some((lit, false));
+    }
+    if chars.get(j).is_some_and(|c| is_var_start(*c)) {
+        let (name, next) = py_ident(chars, j);
+        if name != "Path" {
+            return None;
+        }
+        let k = py_skip_ws(chars, next);
+        if chars.get(k) != Some(&'(') {
+            return None;
+        }
+        let (lit, next) = py_string(chars, py_skip_ws(chars, k + 1))?;
+        let k = py_skip_ws(chars, next);
+        if chars.get(k) != Some(&')') {
+            return None;
+        }
+        return settled_tail(k + 1, chars).then_some((lit, true));
+    }
+    None
+}
+
+/// Body of the first heredoc in `chars`, up to its closing delimiter
+/// line (or the end when unterminated).
+fn first_heredoc_body(chars: &[char]) -> Option<String> {
+    let mut quote = None;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        match quote {
+            Some(q) => {
+                if c == q && i > 0 && chars[i - 1] != '\\' {
+                    quote = None;
                 }
-                s = tail;
-            } else {
+                i += 1;
+            }
+            None if c == '\'' || c == '"' => {
+                quote = Some(c);
+                i += 1;
+            }
+            None if c == '<'
+                && chars.get(i + 1) == Some(&'<')
+                && chars.get(i + 2) != Some(&'<') =>
+            {
+                if let Some((delim, strip_tabs, len)) = parse_heredoc_op(chars, i) {
+                    let nl = chars[i + len..].iter().position(|&x| x == '\n')?;
+                    let start = i + len + nl + 1;
+                    let mut end = chars.len();
+                    let mut line_start = start;
+                    while line_start < chars.len() {
+                        let line_end = chars[line_start..]
+                            .iter()
+                            .position(|&x| x == '\n')
+                            .map_or(chars.len(), |p| line_start + p);
+                        let mut text: String = chars[line_start..line_end]
+                            .iter()
+                            .collect::<String>()
+                            .trim_end_matches('\r')
+                            .to_string();
+                        if strip_tabs {
+                            text = text.trim_start_matches('\t').to_string();
+                        }
+                        if text == delim {
+                            end = line_start;
+                            break;
+                        }
+                        line_start = line_end + 1;
+                    }
+                    return Some(chars[start..end].iter().collect());
+                }
+                i += 1;
+            }
+            None => i += 1,
+        }
+    }
+    None
+}
+
+/// Shell-quoted (or bare) arguments of every `-c` word in `chars`.
+fn dash_c_args(chars: &[char]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\'' || c == '"' {
+            // Skip a quoted span that is not a `-c` argument.
+            let q = c;
+            i += 1;
+            while i < chars.len() && chars[i] != q {
+                if q == '"' && chars[i] == '\\' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        let after_c = chars.get(i + 2).copied();
+        if c == '-'
+            && chars.get(i + 1) == Some(&'c')
+            && (i == 0 || chars[i - 1].is_whitespace())
+            && (after_c.is_none()
+                || after_c.is_some_and(|x| x.is_whitespace() || x == '\'' || x == '"'))
+        {
+            let mut j = py_skip_ws(chars, i + 2);
+            if j >= chars.len() {
                 break;
             }
+            let q = chars[j];
+            if q == '\'' || q == '"' {
+                let mut body = String::new();
+                j += 1;
+                while j < chars.len() {
+                    let ch = chars[j];
+                    if q == '"' && ch == '\\' && j + 1 < chars.len() {
+                        let nxt = chars[j + 1];
+                        if matches!(nxt, '"' | '\\' | '$' | '`') {
+                            body.push(nxt);
+                        } else {
+                            body.push(ch);
+                            body.push(nxt);
+                        }
+                        j += 2;
+                        continue;
+                    }
+                    if ch == q {
+                        j += 1;
+                        break;
+                    }
+                    body.push(ch);
+                    j += 1;
+                }
+                out.push(body);
+                i = j;
+            } else {
+                let start = j;
+                while j < chars.len() && !chars[j].is_whitespace() {
+                    j += 1;
+                }
+                out.push(chars[start..j].iter().collect());
+                i = j;
+            }
+            continue;
         }
+        i += 1;
     }
     out
 }
 
-/// Path from `open('PATH','w')` / `open("PATH","w")` when `rest` starts at the
-/// character after `open(`.
-fn parse_open_write_arg(rest: &str) -> Option<String> {
-    let quote = rest.chars().next().filter(|c| *c == '\'' || *c == '"')?;
-    let inner = &rest[1..];
-    let end = inner.find(quote)?;
-    let path = inner[..end].to_owned();
-    let after = inner[end + 1..].trim_start();
-    let after = after.strip_prefix(',')?.trim_start();
-    let mode_quote = after.chars().next().filter(|c| *c == '\'' || *c == '"')?;
-    let mode = &after[1..];
-    let mode_end = mode.find(mode_quote)?;
-    (&mode[..mode_end] == "w").then_some(path)
+/// Write paths in the Python text of `segment` only: a heredoc body when
+/// the segment opens one (the shell quotes around `<<'…'` are not code),
+/// else the argument of `python … -c`. Scanning the whole segment would
+/// take shell quotes for Python strings and misalign every literal.
+fn python_write_paths(segment: &str) -> Vec<String> {
+    if !segment.contains("python") {
+        return Vec::new();
+    }
+    let chars: Vec<char> = segment.chars().collect();
+    let sources = match first_heredoc_body(&chars) {
+        Some(body) => vec![body],
+        None => dash_c_args(&chars),
+    };
+    let mut out = Vec::new();
+    for source in &sources {
+        out.extend(python_write_paths_in(source));
+    }
+    out
+}
+
+fn python_write_paths_in(source: &str) -> Vec<String> {
+    let chars: Vec<char> = source.chars().collect();
+    let mut vars: HashMap<String, PyValue> = HashMap::new();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '#' {
+            // A comment runs to end of line; an apostrophe in it must not
+            // be taken for a string delimiter.
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == '\'' || c == '"' {
+            // String contents hold no assignments or calls to settle.
+            i = py_string(&chars, i).map_or(i + 1, |(_, next)| next);
+            continue;
+        }
+        if !is_var_start(c) {
+            i += 1;
+            continue;
+        }
+        let (name, next) = py_ident(&chars, i);
+        let dotted = i > 0 && chars[i - 1] == '.';
+        if !dotted && name == "open" {
+            if let Some(path) = py_open_path(&chars, next, &vars) {
+                out.push(path);
+            }
+        } else if name == "Path" {
+            if let Some(path) = py_path_call_path(&chars, next, &vars) {
+                out.push(path);
+            }
+        } else if !dotted {
+            let j = py_skip_ws(&chars, next);
+            if chars.get(j) == Some(&'.') {
+                let (method, after) = py_ident(&chars, j + 1);
+                if method == "write_text"
+                    && chars.get(py_skip_ws(&chars, after)) == Some(&'(')
+                {
+                    if let Some(Some((p, true))) = vars.get(&name) {
+                        out.push(p.clone());
+                    }
+                }
+            }
+            if chars.get(j) == Some(&'=')
+                && !matches!(chars.get(j + 1), Some('=') | Some('>'))
+            {
+                let value = py_assignment_value(&chars, j + 1);
+                vars.insert(name.clone(), value);
+            }
+        }
+        i = next;
+    }
+    out
 }
 
 fn redirect_write_paths(segment: &str) -> Vec<String> {
@@ -1191,47 +1929,71 @@ fn after_shell(
     })
 }
 
-/// Folders a shell command points into: absolute paths (and `~/...`) that
-/// exist, and the target of a relative `cd`. Duplicates and missing paths
-/// are dropped; at most eight.
+/// Folders a shell command points into: the target of every `cd`
+/// (relative, `~/…`, `$HOME/…`, through a variable assigned in the same
+/// command), and absolute paths that exist. Each segment is settled with
+/// the assignments before it, as in [`shell_write_targets`]. Duplicates
+/// and missing paths are dropped; at most eight.
 fn command_dirs(command: &str, cwd: &Path) -> Vec<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let tokens: Vec<&str> = command
-        .split(|c: char| c.is_whitespace() || ";&|()<>'\"`=".contains(c))
-        .filter(|t| !t.is_empty())
-        .collect();
+    let home = home_dir();
+    let mut vars: HashMap<String, String> = HashMap::new();
+    let mut here = cwd.to_path_buf();
     let mut out: Vec<PathBuf> = Vec::new();
-    for (i, tok) in tokens.iter().enumerate() {
-        let path = if let Some(rest) = tok.strip_prefix("~/") {
-            match &home {
-                Some(h) => h.join(rest),
-                None => continue,
-            }
-        } else if Path::new(tok).is_absolute() {
-            PathBuf::from(tok)
-        } else if i > 0 && tokens[i - 1] == "cd" {
-            cwd.join(tok)
-        } else {
+    for segment in shell_segments(command) {
+        let seg = segment.trim();
+        if seg.is_empty() {
             continue;
-        };
-        let dir = if path.is_dir() {
-            path
-        } else if path.is_file() {
-            match path.parent() {
-                Some(p) => p.to_path_buf(),
-                None => continue,
-            }
-        } else {
-            continue;
-        };
-        if !out.contains(&dir) {
-            out.push(dir);
+        }
+        register_leading_assignments(seg, &mut vars, home.as_deref());
+        let expanded = expand_shell_segment(seg, &vars, home.as_deref());
+        if let Some(dir) = cd_target(&expanded, &here) {
+            add_dir_candidate(&mut out, &dir);
+            here = dir;
+        }
+        for tok in expanded
+            .split(|c: char| c.is_whitespace() || ";&|()<>'\"`=".contains(c))
+            .filter(|t| !t.is_empty())
+        {
+            let path = if let Some(rest) = tok.strip_prefix("~/") {
+                match &home {
+                    Some(h) => h.join(rest),
+                    None => continue,
+                }
+            } else if tok == "~" {
+                match &home {
+                    Some(h) => h.clone(),
+                    None => continue,
+                }
+            } else if Path::new(tok).is_absolute() {
+                PathBuf::from(tok)
+            } else {
+                continue;
+            };
+            add_dir_candidate(&mut out, &path);
         }
         if out.len() == 8 {
             break;
         }
     }
     out
+}
+
+/// `path` itself when it is a folder, its parent when it is a file;
+/// anything else, a duplicate, or a ninth folder is dropped.
+fn add_dir_candidate(out: &mut Vec<PathBuf>, path: &Path) {
+    let dir = if path.is_dir() {
+        path.to_path_buf()
+    } else if path.is_file() {
+        match path.parent() {
+            Some(p) => p.to_path_buf(),
+            None => return,
+        }
+    } else {
+        return;
+    };
+    if !out.contains(&dir) && out.len() < 8 {
+        out.push(dir);
+    }
 }
 
 /// Files under `root` that differ from `HEAD` or are new and not ignored,
@@ -2048,6 +2810,157 @@ mod tests {
         let wt = shell_write_targets("cd /wt && sed -i s/a/b/ a.rs", Path::new("/main"));
         assert_eq!(wt[0].0, Path::new("/wt"));
         assert_eq!(wt[0].1, "a.rs");
+    }
+
+    #[test]
+    fn shell_write_targets_resolve_python_variables() {
+        let cwd = Path::new("/repo");
+        let heredoc = |body: &str| format!("python3 - <<'EOF'\n{body}\nEOF");
+        // `p = '…'` before `open(p, 'w')`.
+        let t = shell_write_targets(&heredoc("p='src/a.rs'\nopen(p,'w')"), cwd);
+        assert_eq!(t.len(), 1);
+        assert_eq!(t[0].1, "src/a.rs");
+        // The last assignment before the use wins.
+        let t = shell_write_targets(&heredoc("p='src/old.rs'\np='src/a.rs'\nopen(p,'w')"), cwd);
+        assert_eq!(t[0].1, "src/a.rs");
+        // `p = Path('…')` followed by `p.write_text(`.
+        let t = shell_write_targets(&heredoc("p=Path('src/a.rs')\np.write_text('x')"), cwd);
+        assert_eq!(t.len(), 1);
+        assert_eq!(t[0].1, "src/a.rs");
+        // `Path(p).write_text(` with `p` assigned a literal.
+        let t = shell_write_targets(&heredoc("p='src/a.rs'\nPath(p).write_text('x')"), cwd);
+        assert_eq!(t[0].1, "src/a.rs");
+        // A literal `Path('…').write_text(` still counts.
+        let t = shell_write_targets(&heredoc("Path('src/a.rs').write_text('x')"), cwd);
+        assert_eq!(t[0].1, "src/a.rs");
+    }
+
+    #[test]
+    fn shell_write_targets_keep_python_reads_and_unsettled_paths_silent() {
+        let cwd = Path::new("/repo");
+        let heredoc = |body: &str| format!("python3 - <<'EOF'\n{body}\nEOF");
+        // Reads do not warn.
+        assert!(shell_write_targets(&heredoc("p='src/a.rs'\nopen(p)"), cwd).is_empty());
+        assert!(shell_write_targets(&heredoc("p='src/a.rs'\nopen(p,'r')"), cwd).is_empty());
+        // An assignment after the use does not count, nor an unassigned name.
+        assert!(shell_write_targets(&heredoc("open(p,'w')\np='src/a.rs'"), cwd).is_empty());
+        assert!(shell_write_targets(&heredoc("open(p,'w')"), cwd).is_empty());
+        // A path built with `+` or an f-string is not guessed.
+        assert!(shell_write_targets(&heredoc("p='src/'+'a.rs'\nopen(p,'w')"), cwd).is_empty());
+        assert!(shell_write_targets(&heredoc("open('src/'+'a.rs','w')"), cwd).is_empty());
+        assert!(shell_write_targets(&heredoc("p=f'src/{x}.rs'\nopen(p,'w')"), cwd).is_empty());
+    }
+
+    #[test]
+    fn shell_write_targets_read_python_dash_c_comments_and_triple_strings() {
+        let cwd = Path::new("/repo");
+        let heredoc = |body: &str| format!("python3 - <<'EOF'\n{body}\nEOF");
+        // `-c` in double quotes, single quotes, `Path(…).write_text(` and
+        // with a variable: the shell quotes are not Python strings.
+        for cmd in [
+            "python3 -c \"open('src/a.rs','w').write('x')\"",
+            "python3 -c 'open(\"src/a.rs\",\"w\")'",
+            "python3 -c \"Path('src/a.rs').write_text('x')\"",
+            "python3 -c \"p='src/a.rs';open(p,'w')\"",
+            "python3 -c 'p=\"src/a.rs\";open(p,\"w\")'",
+        ] {
+            let t = shell_write_targets(cmd, cwd);
+            assert_eq!(t.len(), 1, "{cmd}");
+            assert_eq!(t[0].1, "src/a.rs", "{cmd}");
+        }
+        // An apostrophe in a comment or inside a triple-quoted string
+        // before the assignment must not misalign the scan.
+        for body in [
+            "# don't touch\np='src/a.rs'\nopen(p,'w')",
+            "s='''it's'''\np='src/a.rs'\nopen(p,'w')",
+        ] {
+            let t = shell_write_targets(&heredoc(body), cwd);
+            assert_eq!(t.len(), 1, "{body}");
+            assert_eq!(t[0].1, "src/a.rs", "{body}");
+        }
+        // Reads stay silent, in `-c` and behind the same traps.
+        assert!(shell_write_targets("python3 -c \"open('src/a.rs')\"", cwd).is_empty());
+        assert!(shell_write_targets("python3 -c \"p='src/a.rs';open(p,'r')\"", cwd).is_empty());
+        assert!(shell_write_targets(
+            &heredoc("# don't touch\ns='''it's'''\nopen('src/a.rs','r')"),
+            cwd
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn shell_write_targets_resolve_shell_variables() {
+        let cwd = Path::new("/repo");
+        for cmd in [
+            "F=src/a.rs; sed -i s/a/b/ $F",
+            "F=src/a.rs; sed -i s/a/b/ ${F}",
+            "F=src/a.rs; sed -i s/a/b/ \"$F\"",
+            "F=src/a.rs && echo x > $F",
+            "F=src/a.rs; echo x | tee $F",
+            "export F=src/a.rs; sed -i s/a/b/ $F",
+        ] {
+            let t = shell_write_targets(cmd, cwd);
+            assert_eq!(t.len(), 1, "{cmd}");
+            assert_eq!(t[0].1, "src/a.rs", "{cmd}");
+        }
+        // The variable also settles a `cd`, and the last assignment wins.
+        let t = shell_write_targets("D=sub; cd $D; sed -i s/a/b/ a.rs", cwd);
+        assert_eq!(t[0].0, Path::new("/repo/sub"));
+        assert_eq!(t[0].1, "a.rs");
+        let t = shell_write_targets("F=src/old.rs; F=src/a.rs; sed -i s/a/b/ $F", cwd);
+        assert_eq!(t[0].1, "src/a.rs");
+    }
+
+    #[test]
+    fn shell_write_targets_leave_unsettled_shell_paths_as_written() {
+        let cwd = Path::new("/repo");
+        // Unassigned, positional and command-substituted paths stay as
+        // written: no existing file matches them, so the hook stays silent.
+        let t = shell_write_targets("sed -i s/a/b/ $NOPE", cwd);
+        assert_eq!(t[0].1, "$NOPE");
+        let t = shell_write_targets("sed -i s/a/b/ $1", cwd);
+        assert_eq!(t[0].1, "$1");
+        let t = shell_write_targets("echo x > $(echo src/a.rs)", cwd);
+        assert!(t.iter().all(|(_, p)| p != "src/a.rs"), "{t:?}");
+        // Single quotes do not expand the variable.
+        let t = shell_write_targets("F=src/a.rs; sed -i s/a/b/ '$F'", cwd);
+        assert_eq!(t[0].1, "$F");
+    }
+
+    #[test]
+    fn shell_write_targets_resolve_home_and_newline_separated_commands() {
+        let cwd = Path::new("/repo");
+        let home = crate::cmd_skill::home_dir().expect("a home folder");
+        let home_str = home.to_string_lossy().replace('\\', "/");
+        // `~` in a destination and in a `cd`.
+        let t = shell_write_targets("echo x > ~/proy/src/a.rs", cwd);
+        assert_eq!(t.len(), 1);
+        assert!(t[0].1.replace('\\', "/").starts_with(&home_str), "{}", t[0].1);
+        assert!(t[0].1.replace('\\', "/").ends_with("/proy/src/a.rs"), "{}", t[0].1);
+        let t = shell_write_targets("cd ~/proy; sed -i s/a/b/ src/a.rs", cwd);
+        assert_eq!(t[0].0, home.join("proy"));
+        // `$HOME` and `${HOME}` in a `cd` and in a destination.
+        let t = shell_write_targets("cd ${HOME}/proy; sed -i s/a/b/ src/a.rs", cwd);
+        assert_eq!(t[0].0, home.join("proy"));
+        let t = shell_write_targets("echo x > $HOME/proy/src/a.rs", cwd);
+        assert!(t[0].1.replace('\\', "/").ends_with("/proy/src/a.rs"), "{}", t[0].1);
+        // A newline outside quotes separates commands like `;`.
+        let t = shell_write_targets("cd sub\nsed -i s/a/b/ a.rs", cwd);
+        assert_eq!(t[0].0, Path::new("/repo/sub"));
+        assert_eq!(t[0].1, "a.rs");
+        // `~` between quotes is literal, and `~otro` is not settled.
+        let t = shell_write_targets("cd \"~/proy\"; sed -i s/a/b/ src/a.rs", cwd);
+        assert!(
+            t[0].0.to_string_lossy().replace('\\', "/").ends_with("/~/proy"),
+            "{}",
+            t[0].0.display()
+        );
+        let t = shell_write_targets("cd ~otro/proy; sed -i s/a/b/ src/a.rs", cwd);
+        assert!(
+            t[0].0.to_string_lossy().replace('\\', "/").ends_with("/~otro/proy"),
+            "{}",
+            t[0].0.display()
+        );
     }
 
     #[test]

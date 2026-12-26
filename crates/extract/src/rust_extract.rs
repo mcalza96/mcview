@@ -78,11 +78,11 @@ use mcview_facts::{blank_strings_and_comments, BlockEntry, CfgCond, DeclField, D
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::{Node, Point};
 
-fn text<'a>(node: Node, src: &'a str) -> &'a str {
+pub(crate) fn text<'a>(node: Node, src: &'a str) -> &'a str {
     node.utf8_text(src.as_bytes()).unwrap_or("")
 }
 
-fn line_of(node: Node) -> u32 {
+pub(crate) fn line_of(node: Node) -> u32 {
     (node.start_position().row + 1) as u32
 }
 
@@ -4475,7 +4475,7 @@ fn fn_blocks(fn_node: Node) -> Vec<(u32, String, String)> {
 
 /// Parse `src` as Rust: `None` when the grammar cannot be loaded or the
 /// text yields no tree.
-fn rust_tree(src: &str) -> Option<tree_sitter::Tree> {
+pub(crate) fn rust_tree(src: &str) -> Option<tree_sitter::Tree> {
     let language: tree_sitter::Language = tree_sitter_rust::LANGUAGE.into();
     let mut parser = tree_sitter::Parser::new();
     if parser.set_language(&language).is_err() {

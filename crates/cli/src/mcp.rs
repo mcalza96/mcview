@@ -947,7 +947,11 @@ fn tool_process(
         obs: obs_set.as_ref(),
     };
     let (vgraph, rank, pcfg, entrada) = ground(server, dst.as_deref())?;
-    let outcome = trazar(&vgraph, &pcfg, &rank, &target, entrada.as_ref(), &opts);
+    let mut outcome = trazar(&vgraph, &pcfg, &rank, &target, entrada.as_ref(), &opts);
+    if entrada.is_none() {
+        let root = server.fresh_cfg.root.clone();
+        crate::cmd_sequence::marcar_bucles(&vgraph, &mut outcome, &root);
+    }
     let mut v: Value = serde_json::from_str(&crate::cmd_sequence::trace_json_with_types(&vgraph, &outcome)).unwrap_or(Value::Null);
     if let Value::Object(m) = &mut v {
         m.insert("caveat".to_owned(), Value::String(CAVEAT_ORDER.to_owned()));

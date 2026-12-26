@@ -620,7 +620,7 @@ mod tests {
         let mut plan = plan_base();
         plan.agents.push(agente_con_hooks(
             "claude",
-            hooks_para(EstadoHooks::Ausente, Some(PathBuf::from("/home/.claude/settings.json"))),
+            hooks_para(EstadoHooks::Ausente, Some(PathBuf::from("/inicio/.claude/settings.json"))),
         ));
         let rev = revisar(&plan);
         let linea_hooks = rev
@@ -635,7 +635,7 @@ mod tests {
             "claude",
             hooks_para(
                 EstadoHooks::Ilegible,
-                Some(PathBuf::from("/home/.claude/settings.json")),
+                Some(PathBuf::from("/inicio/.claude/settings.json")),
             ),
         ));
         let rev = revisar(&plan);
@@ -651,7 +651,7 @@ mod tests {
     fn grok_vale_con_los_hooks_instalados_de_claude_y_falla_sin_ellos() {
         let instalados = hooks_para(
             EstadoHooks::Instalado,
-            Some(PathBuf::from("/home/.claude/settings.json")),
+            Some(PathBuf::from("/inicio/.claude/settings.json")),
         );
         let mut plan = plan_base();
         plan.agents.push(agente_con_hooks("claude", instalados));
@@ -659,7 +659,7 @@ mod tests {
             "grok",
             hooks_para(
                 EstadoHooks::Ausente,
-                Some(PathBuf::from("/home/.grok/hooks/mcview.json")),
+                Some(PathBuf::from("/inicio/.grok/hooks/mcview.json")),
             ),
         ));
         let rev = revisar(&plan);
@@ -675,7 +675,7 @@ mod tests {
             "grok",
             hooks_para(
                 EstadoHooks::Ausente,
-                Some(PathBuf::from("/home/.grok/hooks/mcview.json")),
+                Some(PathBuf::from("/inicio/.grok/hooks/mcview.json")),
             ),
         ));
         let rev = revisar(&plan);

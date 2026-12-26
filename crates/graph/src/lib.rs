@@ -762,14 +762,10 @@ struct RsCtx {
     /// The package at the repository root (`[package]` in `<root>/Cargo.toml`
     /// next to `src/`), when there is one.
     raiz: Option<PaqueteRaiz>,
-    /// T-RUST-19FW: módulo llamante → nombre traído por sus comodines
-    /// (`use T::*`) → ruta real (`modulo::nombre`); se arma una vez por
-    /// construcción en [`RsCtx::cargar_globs`] y la consultan la
-    /// resolución de nombres, el despacho `Tipo::fn` y el receptor.
-    glob_resuelto: BTreeMap<String, BTreeMap<String, String>>,
-    /// T-RUST-19FX: lo mismo para los módulos que esos comodines traen;
-    /// solo valen como primer tramo de una ruta escrita (`util::Tipo`).
-    glob_modulos: BTreeMap<String, BTreeMap<String, String>>,
+    /// T-RUST-19FW: qué nombra cada comodín (`use T::*`); la consultan la
+    /// resolución de nombres, el despacho `Tipo::fn` y el receptor. Compartida
+    /// porque el contexto se clona.
+    globs: std::sync::Arc<reexports::TablaGlobs>,
     /// T-RUST-19FW: archivo → contextos de módulo que sus `use` ligan
     /// (el del archivo y los de sus módulos en línea).
     glob_contextos: BTreeMap<String, Vec<String>>,
@@ -1029,10 +1025,9 @@ impl RsCtx {
                 mods.entry(full).or_insert(vis);
             }
         }
-        let (resuelto, modulos, contextos) =
-            reexports::cargar_globs(&fuentes, &declarados, &mods, &self.nombre_a_dir);
-        self.glob_resuelto = resuelto;
-        self.glob_modulos = modulos;
+        let (globs, contextos) =
+            reexports::cargar_globs(&fuentes, declarados, &mods, &self.nombre_a_dir);
+        self.globs = std::sync::Arc::new(globs);
         self.glob_contextos = contextos;
     }
 
@@ -1040,7 +1035,7 @@ impl RsCtx {
     /// módulo `modulo` cuando entra por un comodín de ese módulo, o
     /// nada si ningún comodín lo trae a un único destino visible.
     fn glob_que_nombra(&self, modulo: &str, nombre: &str) -> Option<String> {
-        self.glob_resuelto.get(modulo)?.get(nombre).cloned()
+        self.globs.item(modulo, nombre)
     }
 
     /// T-RUST-19FW: como [`Self::glob_que_nombra`] para el módulo del
@@ -1063,7 +1058,7 @@ impl RsCtx {
     /// función del mismo nombre no cuenta.
     fn glob_cabeza_en_archivo(&self, rel: &str, primero: &str) -> Option<String> {
         self.unico_en_contextos(rel, |contexto| {
-            self.glob_modulos.get(contexto)?.get(primero).cloned()
+            self.globs.modulo_hijo(contexto, primero)
         })
         .or_else(|| self.glob_en_archivo(rel, primero))
     }

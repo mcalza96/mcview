@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `inside_loop: true` in JSON, plus a closing line suggesting where to
   measure. Both fields appear only when true; Python, TypeScript, `--all`,
   `--decisions` and `--mermaid` are unchanged.
+- Rust: projects where thousands of modules import each other through globs
+  (`use super::*` under a `pub use x::*` facade, as in generated bindings) are
+  read in seconds again. Since 0.7.4 any command that needs the whole graph
+  could take minutes there. The answers do not change.
 
 ## [0.7.4] - 2026-12-26
 

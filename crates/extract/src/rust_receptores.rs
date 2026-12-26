@@ -686,7 +686,7 @@ impl<'a> Pase<'a> {
                 self.al_entrar.insert(f.id(), out);
             }
         }
-        self.anotar_receptor(linea(metodo), nombre, self.texto(valor), cadena);
+        self.anotar_receptor(linea(n), nombre, self.texto(valor), cadena);
     }
 
     fn anotar_receptor(&mut self, line: u32, metodo: &str, texto: &str, cadena: Option<Cadena>) {

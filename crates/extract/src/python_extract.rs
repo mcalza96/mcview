@@ -1085,8 +1085,8 @@ fn last_component(name: &str) -> String {
     name.rsplit('.').next().unwrap_or(name).to_owned()
 }
 
-/// Python source text → facts. A file that does not parse yields empty
-/// facts (the oracle's `None`), never a panic.
+/// Python source text → facts. As in the other languages, a syntax error
+/// does not drop the file: the statements that parse still count.
 pub fn extract_python(src: &str) -> FileFacts {
     let mut parser = tree_sitter::Parser::new();
     if parser
@@ -1099,9 +1099,7 @@ pub fn extract_python(src: &str) -> FileFacts {
         return FileFacts::default();
     };
     let root = tree.root_node();
-    if root.has_error() {
-        return FileFacts::default();
-    }
+    // Syntax the grammar does not know only loses the statement around it.
     let py = Translator::new(src).translate_module(root);
     let mut facts = extract_from_py_ast(&py);
     // T-RUST-19DB: `globals()["f"]` / `globals().get("f")` con literal de

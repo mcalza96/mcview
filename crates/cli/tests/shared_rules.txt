@@ -1,0 +1,173 @@
+The same small program in four languages. The files `yes_multiline` and
+`yes_broken` call `keep` of `Crate`, and `yes_maker` builds a `Crate`; no file
+`no_*` does either. Read by shared_rules.rs.
+
+=== rust Cargo.toml
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+faraway = "1"
+=== rust src/lib.rs
+pub mod things;
+pub mod yes_multiline;
+pub mod yes_broken;
+pub mod yes_maker;
+pub mod no_field_read;
+pub mod no_from_outside;
+=== rust src/things.rs
+pub struct Crate { size: i32 }
+impl Crate {
+    pub fn new() -> Crate { Crate { size: 1 } }
+    pub fn keep(&self) -> i32 { self.size }
+    pub fn twin(&self) -> &Crate { self }
+}
+=== rust src/yes_multiline.rs
+use crate::things::Crate;
+pub fn run(x: &Crate) -> i32 {
+    x
+        .twin()
+        .keep()
+}
+=== rust src/yes_broken.rs
+use crate::things::Crate;
+pub fn run(x: &Crate) -> i32 { x.keep() }
+pub fn odd() { let = ; }
+=== rust src/yes_maker.rs
+use crate::things::Crate;
+pub fn run() -> Crate { Crate::new() }
+=== rust src/no_field_read.rs
+pub fn run(x: faraway::Thing) -> i32 { x.keep }
+=== rust src/no_from_outside.rs
+use faraway::Session;
+pub fn run(x: &Session) -> i32 { x.context().keep() }
+
+=== go go.mod
+module demo
+
+go 1.22
+=== go src/things/things.go
+package things
+
+type Crate struct{ size int }
+
+func New() *Crate { return &Crate{size: 1} }
+
+func (c *Crate) Keep() int { return c.size }
+
+func (c *Crate) Twin() *Crate { return c }
+=== go src/yes_multiline.go
+package src
+
+import "demo/src/things"
+
+func RunMultiline(x *things.Crate) int {
+	return x.
+		Twin().
+		Keep()
+}
+=== go src/yes_broken.go
+package src
+
+import "demo/src/things"
+
+func RunBroken(x *things.Crate) int { return x.Keep() }
+
+func Odd() { var = }
+=== go src/yes_maker.go
+package src
+
+import "demo/src/things"
+
+func RunMaker() *things.Crate { return things.New() }
+=== go src/no_field_read.go
+package src
+
+import "example.org/faraway"
+
+func RunFieldRead(x faraway.Thing) int { return x.Keep }
+=== go src/no_from_outside.go
+package src
+
+import "example.org/faraway"
+
+func RunFromOutside(x *faraway.Session) int { return x.Context().Keep() }
+
+=== typescript package.json
+{"name":"demo","version":"1.0.0","dependencies":{"faraway":"1.0.0"}}
+=== typescript tsconfig.json
+{"compilerOptions":{"strict":true}}
+=== typescript src/things.ts
+export class Crate {
+  size: number;
+  constructor() { this.size = 1; }
+  keep(): number { return this.size; }
+  twin(): Crate { return this; }
+}
+=== typescript src/yes_multiline.ts
+import { Crate } from './things';
+export function runMultiline(x: Crate): number {
+  return x
+    .twin()
+    .keep();
+}
+=== typescript src/yes_broken.ts
+import { Crate } from './things';
+export function runBroken(x: Crate): number { return x.keep(); }
+export function odd() { const = ; }
+=== typescript src/yes_maker.ts
+import { Crate } from './things';
+export function runMaker(): Crate { return new Crate(); }
+=== typescript src/no_field_read.ts
+export function runFieldRead(x: any): number { return x.keep; }
+=== typescript src/no_from_outside.ts
+import { Session } from 'faraway';
+export function runFromOutside(x: Session): number { return x.context().keep(); }
+
+=== python src/pkg/__init__.py
+=== python src/pkg/things.py
+class Crate:
+    def __init__(self) -> None:
+        self.size = 1
+
+    def keep(self) -> int:
+        return self.size
+
+    def twin(self) -> "Crate":
+        return self
+=== python src/pkg/yes_multiline.py
+from pkg.things import Crate
+
+
+def run_multiline(x: Crate) -> int:
+    return (
+        x
+        .twin()
+        .keep()
+    )
+=== python src/pkg/yes_broken.py
+from pkg.things import Crate
+
+
+def run_broken(x: Crate) -> int:
+    return x.keep()
+
+
+def odd():
+    x = = 1
+=== python src/pkg/yes_maker.py
+from pkg.things import Crate
+
+
+def run_maker() -> Crate:
+    return Crate()
+=== python src/pkg/no_field_read.py
+def run_field_read(x) -> int:
+    return x.keep
+=== python src/pkg/no_from_outside.py
+from faraway import Session
+
+
+def run_from_outside(x: Session) -> int:
+    return x.context().keep()

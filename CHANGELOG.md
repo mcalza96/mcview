@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Go, TypeScript, Rust and Python now follow the same rules when they link a
+  use, checked by one table of cases for the four languages: a method call split
+  over several lines is followed like one on a single line; what comes from a
+  type outside the project is no longer linked to a project method that shares
+  its name; and reading a field is not a use of the method with that name.
+- `mcview doctor` names the files whose syntax it could not read in full, with
+  the line, because uses near that line may be missing. It prints nothing when
+  there are none.
+
+### Fixed
+
+- Python: a file with a syntax error loses only what surrounds the error, not
+  all its uses, and creating an object counts as a use of its `__init__`.
+
 ## [0.7.3] - 2026-12-26
 
 `--impact` and `--orient` follow a method call by the type of its receiver, in

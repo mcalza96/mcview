@@ -234,6 +234,20 @@ pub struct Index {
     js_omitted: usize,
 }
 
+/// The files of the project with a part the grammar could not read, each with
+/// the first line of it. Reads the tree directly: it opens and writes no cache.
+pub fn unread_parts(cfg: &Config) -> Result<Vec<(String, usize)>, String> {
+    let excluded = compile_excluded(cfg)?;
+    let files = collect::walk(&cfg.root, cfg, &excluded, false).files;
+    Ok(files
+        .par_iter()
+        .filter_map(|(rel, path)| {
+            let src = std::fs::read_to_string(path).ok()?;
+            Some((rel.clone(), mcview_extract::unread_line(rel, &src)?))
+        })
+        .collect())
+}
+
 /// The config's exclude patterns, compiled (shared by [`Index::open`] and
 /// [`Index::exists_from_config`] so both fail with the same message).
 fn compile_excluded(cfg: &Config) -> Result<Vec<regex::Regex>, String> {

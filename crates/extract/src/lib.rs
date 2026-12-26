@@ -298,6 +298,32 @@ pub fn extract_for_path(path: &str, src: &str) -> Option<FileFacts> {
     })
 }
 
+/// The first line of `src` its grammar could not read, if any. The rest of
+/// the file is still extracted: only what surrounds that line may be missing.
+pub fn unread_line(path: &str, src: &str) -> Option<usize> {
+    let tree = match entry_for_path(path)?.id {
+        "typescript" => typescript::parse_para_rel(path, src)?,
+        "python" => parse_with(tree_sitter_python::LANGUAGE.into(), src)?,
+        "rust" => parse_with(tree_sitter_rust::LANGUAGE.into(), src)?,
+        "go" => parse_with(tree_sitter_go::LANGUAGE.into(), src)?,
+        _ => return None,
+    };
+    let mut node = tree.root_node();
+    if !node.has_error() {
+        return None;
+    }
+    while let Some(inner) = children_of(node).into_iter().find(|c| c.has_error()) {
+        node = inner;
+    }
+    Some(node.start_position().row + 1)
+}
+
+fn parse_with(language: tree_sitter::Language, src: &str) -> Option<tree_sitter::Tree> {
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&language).ok()?;
+    parser.parse(src, None)
+}
+
 /// Extract `src` by language id; `None` when no row has that id or the
 /// extractor produced no facts.
 pub fn extract_for_language(id: &str, src: &str) -> Option<FileFacts> {

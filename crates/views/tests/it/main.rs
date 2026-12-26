@@ -33,6 +33,7 @@ mod orient_callers_19di;
 mod orient_consumption_parity;
 mod orient_impact_19ez;
 mod orient_impact_19fc;
+mod orient_impact_type_only_073;
 mod orient_symbol_19ev;
 mod page_parity;
 mod pagina_dom;

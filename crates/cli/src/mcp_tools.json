@@ -19,7 +19,7 @@
         },
         "impact": {
           "type": "boolean",
-          "description": "For a symbol: only the files that break if it changes, through any number of firm uses, product first. Ambiguous uses are named, not followed; a file that only uses a derived type does not appear. Not with `flow`."
+          "description": "For a symbol: only the files that break if it changes, through any number of firm uses, product first. Ambiguous uses are named, not followed; a file that only uses a derived type does not appear. `type_only` lists apart the files that use the type or trait with no use of the function seen: check before counting them. Not with `flow`."
         },
         "full": {
           "type": "boolean",

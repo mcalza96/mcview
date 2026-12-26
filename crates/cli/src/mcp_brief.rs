@@ -224,11 +224,35 @@ fn strings(v: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
+/// The `type_only` block of every symbol that has one.
+fn type_only(v: &mut Value) -> impl Iterator<Item = &mut Map<String, Value>> {
+    v.get_mut("impact")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.get_mut("type_only")?.as_object_mut())
+}
+
 /// `mcview_orient` with `impact: true`. The rows arrive nearest first: the
 /// ones that fit keep their evidence, every other file goes by folder.
 pub(crate) fn impact(v: &mut Value) {
+    // Files reached only through a type: their names; the path of each
+    // one comes with `full: true`.
+    for t in type_only(v) {
+        t.remove("product");
+        t.retain(|_, x| *x != 0 && x.as_array().is_none_or(|a| !a.is_empty()));
+    }
     if compact_len(v) <= IMPACT_LIMIT {
         return;
+    }
+    for t in type_only(v) {
+        for (list, tree) in [("product_files", "product_tree"), ("other_files", "other_tree")] {
+            if let Some(l) = t.remove(list) {
+                let mut files = Folder::new(&strings(Some(&l)));
+                files.open(IMPACT_LIMIT / 8);
+                t.insert(tree.to_owned(), files.json());
+            }
+        }
     }
     let total = compact_len(v);
     let Some(symbols) = v.get_mut("impact").and_then(Value::as_array_mut) else {

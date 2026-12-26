@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `--orient <file>::<symbol> --impact` lists apart, under `only through a type`
+  (`type_only` in JSON), the files reached only because a type or trait is used
+  there and no use of the function was seen. They used to be mixed with the
+  confirmed ones. No file is lost: both lists together are the previous one.
+  Rust, and Go with embedded types; other languages answer as before.
+
 ## [0.7.2] - 2026-12-25
 
 Following what a function calls costs an agent less, and more of those calls

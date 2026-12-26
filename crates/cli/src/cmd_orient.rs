@@ -682,7 +682,7 @@ fn print_impact(
                 println!("    {}", display(f));
             }
         }
-        if imp.product.is_empty() && imp.other.is_empty() {
+        if imp.product.is_empty() && imp.other.is_empty() && imp.type_only.is_none() {
             println!(
                 "  no firm uses — nothing reaches this symbol with firm evidence; \
                  that alone does not prove it is safe to delete."
@@ -694,6 +694,16 @@ fn print_impact(
             }
             println!("  other: {} files", imp.other_total);
             for r in &imp.other {
+                println!("    {}", impacto_linea(r));
+            }
+        }
+        if let Some(t) = &imp.type_only {
+            println!(
+                "  only through a type: {} product files, {} other — they use the type or \
+                 trait, but no use of this function was seen there; check before counting them:",
+                t.product_total, t.other_total
+            );
+            for r in t.product.iter().chain(&t.other) {
                 println!("    {}", impacto_linea(r));
             }
         }

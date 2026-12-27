@@ -1592,6 +1592,24 @@ pub fn call_site_with(
     })
 }
 
+/// Whether `src -> dst` exists only because the graph keeps `dst` alive
+/// through `src` (a trait or type and its methods, the methods of one `impl`
+/// among themselves): no written use says so. A class is left as it was: it
+/// is also what `new` calls, and its link cannot tell one from the other.
+pub(crate) fn only_a_link(
+    graph: &Graph,
+    idx: &crate::graph::SymbolIndex,
+    src: &str,
+    dst: &str,
+) -> bool {
+    idx.get(src).is_some_and(|s| s.kind != "class")
+        && graph
+            .synthetic_call_order
+            .get(src)
+            .is_some_and(|ss| ss.iter().any(|(_, t)| t == dst))
+        && call_site_with(graph, idx, src, dst).is_none()
+}
+
 /// For every symbol in `files`, the distinct symbols outside `files` that
 /// call it through a firm edge, each as the `file:line` of the real call
 /// (T-RUST-19DI: a synthetic link or a site outside the caller is not a
@@ -1715,6 +1733,10 @@ pub struct SymbolTarget {
     pub uses: Vec<SymbolUse>,
     /// Ambiguous uses (weak edges only), apart and not counted above.
     pub ambiguous_uses: Vec<SymbolUse>,
+    /// Who keeps the symbol alive without using it: the trait or type it
+    /// belongs to and, in Rust, the other methods of its `impl`. Not uses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked: Vec<SymbolUse>,
 }
 
 /// One file reached by the impact chain of a symbol (T-RUST-19EZ,
@@ -2382,10 +2404,14 @@ where
     ids.iter()
         .filter_map(|id| {
             let s = idx.get(id)?;
-            let uses: Vec<SymbolUse> = firm
-                .get(id)
-                .map(|v| v.iter().map(|x| x.u.clone()).collect())
-                .unwrap_or_default();
+            let part = |linked: bool| -> Vec<SymbolUse> {
+                let is_link = |x: &&FirmUse| {
+                    x.origin.as_ref().is_some_and(|src| only_a_link(graph, &idx, src, id))
+                };
+                let all = firm.get(id).into_iter().flatten();
+                all.filter(|x| is_link(x) == linked).map(|x| x.u.clone()).collect()
+            };
+            let uses = part(false);
             let ambiguous_uses: Vec<SymbolUse> =
                 ambiguous.get(id).cloned().unwrap_or_default();
             // T-RUST-19EY: los usos con `via` se listan pero no suman:
@@ -2411,6 +2437,7 @@ where
                 firm_users_production: firm_prod.len(),
                 uses,
                 ambiguous_uses,
+                linked: part(true),
             })
         })
         .collect()
@@ -2439,7 +2466,8 @@ pub struct UseTally {
 
 /// Tallies the direct uses of every id in `ids` in one pass over the
 /// graph (T-RUST-19FI, since 0.7.0), counting over the same edges
-/// `--orient` lists its firm and ambiguous uses from — no second
+/// `--orient` lists its firm and ambiguous uses from, plus the links it
+/// tells apart as `linked` (they do keep the symbol alive) — no second
 /// resolver, and no per-use listing built just to count it: the
 /// module-reference trim (`sin_imports_uses`) is applied to the
 /// ambiguous count, and a use from the symbol itself (recursion)

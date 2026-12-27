@@ -6,7 +6,7 @@
 //! tipos de cada receptor que se puede leer. No resuelve nada.
 
 use crate::children_of;
-use crate::receptor::{self, linea, Tipos, Ambitos, Cadena, Ligadura, ABIERTO, BASE, ELEMENTO};
+use crate::receptor::{self, linea, Tipos, Ambitos, Cadena, Ligadura, ABIERTO, BASE, ELEMENTO, LLAMADA};
 use mcview_facts::{DeferredReceiver, ImportBinding};
 use std::collections::BTreeMap;
 use tree_sitter::Node;
@@ -399,12 +399,9 @@ impl<'a> Pase<'a> {
         self.ambitos.ligar(alias, tipo);
     }
 
-    fn anotar_retorno(&mut self, n: Node<'a>) {
-        let (Some(nombre), Some(resultado)) =
-            (n.child_by_field_name("name"), n.child_by_field_name("result"))
-        else {
-            return;
-        };
+    /// Lo primero que devuelve una función o la firma de una interfaz.
+    fn resultado(&self, n: Node<'a>) -> Option<String> {
+        let resultado = n.child_by_field_name("result")?;
         let primero = if resultado.kind() == "parameter_list" {
             children_of(resultado)
                 .into_iter()
@@ -413,7 +410,11 @@ impl<'a> Pase<'a> {
         } else {
             Some(resultado)
         };
-        let Some(tipo) = primero.and_then(|t| self.tipo(t)) else {
+        primero.and_then(|t| self.tipo(t))
+    }
+
+    fn anotar_retorno(&mut self, n: Node<'a>) {
+        let (Some(nombre), Some(tipo)) = (n.child_by_field_name("name"), self.resultado(n)) else {
             return;
         };
         let owner = n
@@ -437,6 +438,25 @@ impl<'a> Pase<'a> {
             }
         } else if tipo.kind() == "interface_type" {
             filas.push((String::new(), ABIERTO, String::new()));
+            for c in children_of(tipo) {
+                match c.kind() {
+                    // Cada firma, aunque no se sepa leer lo que devuelve: un
+                    // tipo cumple la interfaz si las tiene todas.
+                    "method_elem" => {
+                        if let Some(m) = c.child_by_field_name("name") {
+                            let m = format!("{}{LLAMADA}", self.texto(m));
+                            filas.push((m, "", self.resultado(c).unwrap_or_default()));
+                        }
+                    }
+                    // `interface { Lector }`; una unión no presta métodos.
+                    "type_elem" if c.named_child_count() == 1 => {
+                        if let Some(t) = c.named_child(0).and_then(|t| self.tipo(t)) {
+                            filas.push((String::new(), BASE, t));
+                        }
+                    }
+                    _ => {}
+                }
+            }
         } else if tipo.kind() == "struct_type" {
             let campos = children_of(tipo)
                 .into_iter()

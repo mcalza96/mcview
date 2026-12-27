@@ -41,6 +41,18 @@ pub(crate) trait Nombres {
         None
     }
 
+    /// `true` si un tipo cumple una interfaz por tener sus métodos, sin
+    /// decirlo, y nunca recibe los de quien lo contiene. Entonces lo que un
+    /// tipo conocido no declara no es de ningún otro tipo del proyecto.
+    fn cumple_por_forma(&self) -> bool {
+        false
+    }
+
+    /// `false` si lo que declara `archivo` no se compila junto a `rel`.
+    fn a_la_vista(&self, _rel: &str, _archivo: &str) -> bool {
+        true
+    }
+
     /// El archivo donde buscar los miembros de `id`, si es un módulo usado
     /// como objeto.
     fn modulo_de<'b>(&self, _id: &'b str) -> Option<&'b str> {
@@ -120,6 +132,8 @@ pub(crate) struct Declarado {
     valores: HashMap<String, Escrito>,
     /// Los tipos que heredan directamente de cada uno.
     hijos: HashMap<String, Vec<String>>,
+    /// Los tipos que tienen todos los métodos de cada interfaz.
+    cumplen: HashMap<String, Vec<String>>,
 }
 
 /// El destino de un sitio: los métodos y el tipo que los decidió.
@@ -200,6 +214,77 @@ impl Declarado {
             }
         }
         out.hijos = hijos;
+        if nombres.cumple_por_forma() {
+            out.cumplen = out.quienes_cumplen(g, nombres);
+        }
+        out
+    }
+
+    /// Las firmas de una interfaz y de las que embebe.
+    fn firmas(&self, g: &Graph, nombres: &dyn Nombres, id: &str, tope: u8) -> BTreeSet<&str> {
+        let propias = self.campos.get(id).into_iter().flat_map(|cs| cs.keys());
+        let mut out: BTreeSet<&str> =
+            propias.filter_map(|c| c.strip_suffix(LLAMADA)).collect();
+        if tope > 0 {
+            for base in self.bases.get(id).into_iter().flatten() {
+                if let Some(id) = self.encontrar(g, nombres, base).and_then(|t| t.id) {
+                    out.extend(self.firmas(g, nombres, &id, tope - 1));
+                }
+            }
+        }
+        out
+    }
+
+    fn quienes_cumplen(&self, g: &Graph, nombres: &dyn Nombres) -> HashMap<String, Vec<String>> {
+        // Quién tiene cada método, propio o de un tipo que embebe.
+        let mut tienen: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+        for (id, metodos) in &self.metodos {
+            let mut vistos = BTreeSet::from([id.as_str()]);
+            let mut pila = vec![id.as_str()];
+            while let Some(id) = pila.pop() {
+                for hijo in self.hijos.get(id).into_iter().flatten() {
+                    if vistos.insert(hijo) {
+                        pila.push(hijo);
+                    }
+                }
+            }
+            for m in metodos.keys() {
+                tienen.entry(m).or_default().extend(&vistos);
+            }
+        }
+        let mut out = HashMap::new();
+        for id in &self.abiertos {
+            let firmas = self.firmas(g, nombres, id, TOPE_BASES);
+            let grupos: Option<Vec<_>> = firmas.iter().map(|m| tienen.get(m)).collect();
+            let Some(grupos) = grupos else { continue };
+            let Some(menor) = grupos.iter().min_by_key(|s| s.len()) else { continue };
+            let todos = menor
+                .iter()
+                .filter(|t| !self.abiertos.contains(**t) && grupos.iter().all(|s| s.contains(*t)))
+                .map(|t| (*t).to_owned())
+                .collect();
+            out.insert(id.clone(), todos);
+        }
+        out
+    }
+
+    /// Los métodos `m` a los que puede llegar una llamada sobre `id`, que no
+    /// lo declara: los de quienes cumplen la interfaz que sí. Vacío si `m` es
+    /// un campo o viene de fuera.
+    fn por_forma(&self, g: &Graph, nombres: &dyn Nombres, id: &str, m: &str) -> Vec<String> {
+        let firma = format!("{m}{LLAMADA}");
+        let ver = |id: &str| self.campos.get(id)?.get(&firma).map(|_| id.to_owned());
+        let Some(interfaz) = self.subiendo(g, nombres, id, &ver, TOPE_BASES) else {
+            return Vec::new();
+        };
+        // Quien embebe la interfaz también la cumple, aunque cambie solo `m`.
+        let mut out: Vec<String> =
+            self.bajando(&interfaz, m).into_iter().map(str::to_owned).collect();
+        // `id` puede embeber otra más chica que la suya: manda la que se nombra.
+        let cumplen = self.cumplen.get(id).or_else(|| self.cumplen.get(&interfaz));
+        for tipo in cumplen.into_iter().flatten() {
+            out.extend(self.metodo(g, nombres, tipo, m).into_iter().flatten());
+        }
         out
     }
 
@@ -447,6 +532,11 @@ impl Declarado {
                 }
                 Some(id) => match self.metodo(g, nombres, id, &d.method) {
                     Some(metodos) => metodos,
+                    None if nombres.cumple_por_forma() => {
+                        let mut metodos = self.por_forma(g, nombres, id, &d.method);
+                        metodos.retain(|m| nombres.a_la_vista(rel, archivo_de(g, m)));
+                        metodos
+                    }
                     None => {
                         let campo = |id: &str| self.campos.get(id)?.get(&d.method).map(|_| ());
                         let es_campo =
@@ -636,6 +726,14 @@ impl Nombres for NombresGo {
 
     fn es_externo(&self, _g: &Graph, _rel: &str, modulo: &str, _nombre: &str) -> bool {
         !modulo.is_empty() && self.modulo.is_some() && self.dir_de(modulo).is_none()
+    }
+
+    fn cumple_por_forma(&self) -> bool {
+        true
+    }
+
+    fn a_la_vista(&self, rel: &str, archivo: &str) -> bool {
+        !archivo.ends_with("_test.go") || rel.ends_with("_test.go")
     }
 }
 

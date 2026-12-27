@@ -75,6 +75,23 @@ fn the_other_methods_of_an_impl_are_not_steps() {
     assert!(marked("vent"), "only the impl leads there: {text}");
 }
 
+#[test]
+fn what_a_mentioned_type_names_is_marked() {
+    let d = workspace(
+        "links_attr",
+        &[
+            RUST[0],
+            (
+                "src/lib.rs",
+                "#[derive(Serialize)]\npub struct Tile {\n    #[serde(serialize_with = \"glaze\")]\n    \
+                 pub tint: u8,\n}\n\npub fn glaze() {}\n\npub fn lay() -> Tile {\n    todo!()\n}\n",
+            ),
+        ],
+    );
+    let (_, text, _) = run(&d, &["--sequence", "src/lib.rs:lay", "--all", "--full"]);
+    assert!(text.lines().any(|l| l.ends_with(":glaze  ~type")), "{text}");
+}
+
 fn go(caller: &str, extra: &[(&str, &str)]) -> Vec<(String, String)> {
     let mut files = vec![
         ("go.mod".to_owned(), "module example.com/m\n\ngo 1.23\n".to_owned()),

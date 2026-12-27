@@ -817,11 +817,13 @@ pub struct ReachResult {
     /// `None` when the weak edges were followed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weak_only: Option<usize>,
-    /// Of `reachable`, how many are reached only because a type or trait
-    /// holds them (its methods, the other methods of one `impl`), with no
-    /// path of written uses; types themselves are not counted. Naming a type
-    /// does not run its methods, so this part is far less certain than the
-    /// rest. Firm reach only, and `None` when there is none.
+    /// Of `reachable`, how many are reached only by going on past a type
+    /// (what it names or implements) or because a type or trait holds them
+    /// (the other methods of one `impl`), with no path of uses that avoids
+    /// both; types themselves are not counted. In Rust a constant has the
+    /// kind of a type and counts as one here. Naming a type does not run what
+    /// hangs from it, so this part is far less certain than the rest. Firm
+    /// reach only, and `None` when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub through_types: Option<usize>,
     /// Those ids, sorted. Never serialized: the text of `--full` marks each
@@ -900,15 +902,19 @@ fn reach_all_core(
     let ids = ids.clone();
     let sym_idx = graph.index();
 
-    let closure = |edges: &BTreeMap<String, Vec<String>>, links: bool| -> BTreeSet<String> {
+    let closure = |edges: &BTreeMap<String, Vec<String>>, past_types: bool| -> BTreeSet<String> {
         let mut seen: BTreeSet<String> = ids.clone();
         let mut frontier: BTreeSet<String> = ids.clone();
         while !frontier.is_empty() {
             let mut next: BTreeSet<String> = BTreeSet::new();
             for sid in &frontier {
+                let is_type = sym_idx.get(sid).is_some_and(|s| s.kind == "type");
+                let asked = ids.contains(sid);
+                if !past_types && is_type && !asked {
+                    continue;
+                }
                 // What the type asked about holds is its content.
-                let links = links
-                    || ids.contains(sid) && sym_idx.get(sid).is_some_and(|s| s.kind == "type");
+                let links = past_types || is_type;
                 if let Some(ds) = edges.get(sid) {
                     for d in ds {
                         if !seen.contains(d)
@@ -936,9 +942,9 @@ fn reach_all_core(
         (closure(&graph.edges, true), None)
     };
     let through_types: BTreeSet<String> = if firm_only {
-        let written = closure(&graph.strong_edges, false);
+        let direct = closure(&graph.strong_edges, false);
         reachable
-            .difference(&written)
+            .difference(&direct)
             .filter(|sid| sym_idx.get(sid).is_some_and(|s| s.kind != "type"))
             .cloned()
             .collect()
@@ -1375,7 +1381,7 @@ pub fn report_reach(outcome: &ReachOutcome) -> String {
     ];
     if let Some(n) = r.through_types {
         f.push(format!(
-            "  {n} only because a type or trait holds them, not by a call (`~type`)\n"
+            "  {n} only past a type or trait, not by a call (`~type`)\n"
         ));
     }
     if let Some(narrated) = r.narrated {

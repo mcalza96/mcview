@@ -61,6 +61,34 @@ pub const N_GRAMA: usize = 5;
 /// a copy is the same function copied, not two names sharing a shape.
 /// Near pairs (Type-3) keep the floor: only identical copies bypass.
 pub const MIN_STATEMENTS_FN: usize = 4;
+/// Under [`MIN_STATEMENTS_FN`] two functions are twins only when their whole
+/// skeleton and all the names they reference match. That still pairs every
+/// getter with every other one, so there must be at least this many names.
+pub const MIN_SMALL_REFS: usize = 2;
+
+/// The fingerprint of a whole skeleton under the minimum statements, or
+/// `None` when it uses too few names to call two of them the same.
+pub fn small_fingerprint(skeleton: &str, refs: usize) -> Option<String> {
+    if skeleton.is_empty() || refs < MIN_SMALL_REFS {
+        return None;
+    }
+    Some(blake2b_hex(skeleton.as_bytes(), 8))
+}
+
+/// What `--exists` and `--diff` say about the functions whose shape they did
+/// not compare; `None` when there are none.
+pub fn too_small_note(names: &[String]) -> Option<String> {
+    let first = names.first()?;
+    let more = match names.len() - 1 {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    Some(format!(
+        "{} function(s) too small to compare by shape, not checked for near copies: {}{more}",
+        names.len(),
+        crate::display::display(first)
+    ))
+}
 
 /// Minimum statements for a nested block to enter the queue (M-360):
 /// the CLI's `min_statements_block` default, same single rule.

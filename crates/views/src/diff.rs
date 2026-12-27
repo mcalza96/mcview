@@ -81,6 +81,48 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
+/// One function under the minimum statements. Its shape alone proves
+/// nothing, so it is compared whole: same skeleton and same names.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SmallEntry {
+    pub file: String,
+    pub name: String,
+    /// `duplicates::small_fingerprint`: `None` when the body is trivial.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    pub statements: usize,
+    /// Every name the body references, sorted and deduplicated.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub test: bool,
+}
+
+impl SmallEntry {
+    fn same_body(&self, other: &SmallEntry) -> bool {
+        self.fingerprint.is_some()
+            && self.fingerprint == other.fingerprint
+            && self.refs == other.refs
+    }
+
+    fn key(&self) -> (&str, &str) {
+        (self.file.as_str(), self.name.as_str())
+    }
+
+    /// The entry the twin confidence reads.
+    fn as_gram(&self) -> GramEntry {
+        GramEntry {
+            file: self.file.clone(),
+            name: self.name.clone(),
+            grams: Vec::new(),
+            statements: self.statements,
+            calls: self.refs.clone(),
+            fields: Vec::new(),
+            test: self.test,
+        }
+    }
+}
+
 /// One FIRM edge (`strong_edges`) at snapshot time, with the line of each
 /// end. Identity across snapshots is `(origin file, origin name) ->
 /// (target file, target name)`: a line shift is not a new edge.
@@ -124,6 +166,10 @@ pub struct Snapshot {
     pub rows: Vec<FileMass>,
     pub conc: Concentration,
     pub grams: Vec<GramEntry>,
+    /// Functions under the minimum statements, which have no `grams`.
+    /// Default keeps the goldens and old snapshots readable.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub small: Vec<SmallEntry>,
     /// `cfg.jaccard_threshold` at snapshot time; `compare` reads the
     /// BEFORE snapshot's threshold, as Python does.
     pub jaccard_threshold: f64,
@@ -338,6 +384,10 @@ pub struct DiffReport {
     /// goldens and old reports readable (T-RUST-19DG).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub movidas: usize,
+    /// New functions under the minimum statements with no identical twin:
+    /// their shape was not compared, so the report does not vouch for them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub too_small: Vec<SymKey>,
     /// Subcommands of this project that had a production invocation in the
     /// base and none in HEAD (T-RUST-19CV). `compare` leaves it empty (the
     /// scan needs the repository, not the snapshots) and the CLI fills it;
@@ -426,6 +476,17 @@ impl RefStats {
             .map(|n| 1.0 / df.get(n).copied().filter(|&d| d > 0).unwrap_or(1) as f64)
             .sum()
     }
+}
+
+/// Jaccard of a function's 5-grams against another entry's.
+fn jaccard_of(g: &BTreeSet<&str>, other: &GramEntry) -> f64 {
+    let o: BTreeSet<&str> = other.grams.iter().map(String::as_str).collect();
+    let inter = g.intersection(&o).count();
+    let union = g.len() + o.len() - inter;
+    if union == 0 {
+        return 0.0;
+    }
+    inter as f64 / union as f64
 }
 
 /// The confidence of one twin and its components (T-RUST-19DG).
@@ -566,6 +627,9 @@ pub fn compare_with_fan_in(before: &Snapshot, after: &Snapshot, fan_in: usize) -
     let nuevos: BTreeSet<SymKey> = after_keys.difference(&before_keys).cloned().collect();
     let gone: BTreeSet<SymKey> = before_keys.difference(&after_keys).cloned().collect();
 
+    let after_grams: HashMap<(&str, &str), &GramEntry> =
+        after.grams.iter().map(|g| ((g.file.as_str(), g.name.as_str()), g)).collect();
+
     // -- duplication introduced: a new function whose skeleton ALREADY existed --
     let threshold = before.jaccard_threshold;
     let stats = RefStats::of(before, after);
@@ -620,6 +684,15 @@ pub fn compare_with_fan_in(before: &Snapshot, after: &Snapshot, fan_in: usize) -
                 movidas += 1;
                 continue;
             }
+            // Neither is an extraction: the original kept its name but its
+            // body went to the new function, so the head holds one copy.
+            let still_twin = after_grams
+                .get(&(old.file.as_str(), old.name.as_str()))
+                .is_some_and(|now| jaccard_of(&g, now) >= threshold);
+            if !still_twin {
+                movidas += 1;
+                continue;
+            }
             let (confidence, components) = twin_confidence(g_entry, old, j, &stats);
             dup_intro.push(DupIntroducida {
                 name: s.name.clone(),
@@ -630,6 +703,68 @@ pub fn compare_with_fan_in(before: &Snapshot, after: &Snapshot, fan_in: usize) -
                 confidence,
                 components,
             });
+        }
+    }
+    // Under the floor: the whole body decides, and what has no twin is told.
+    let mut too_small: Vec<SymKey> = Vec::new();
+    let mut by_body: HashMap<&str, Vec<&SmallEntry>> = HashMap::new();
+    for old in &before.small {
+        if let Some(h) = &old.fingerprint {
+            by_body.entry(h.as_str()).or_default().push(old);
+        }
+    }
+    // A function of the head and the names it uses, whatever its size: the
+    // original may have grown over the floor in this same change.
+    let mut after_body: HashMap<(&str, &str), (Option<&str>, BTreeSet<&str>)> = HashMap::new();
+    for g in &after.grams {
+        let used = g.calls.iter().chain(&g.fields).map(String::as_str).collect();
+        after_body.insert((g.file.as_str(), g.name.as_str()), (None, used));
+    }
+    for e in &after.small {
+        let used = e.refs.iter().map(String::as_str).collect();
+        after_body.insert(e.key(), (e.fingerprint.as_deref(), used));
+    }
+    let area: HashMap<(&str, &str), &str> = after
+        .symbols
+        .iter()
+        .map(|s| ((s.file.as_str(), s.name.as_str()), s.area.as_str()))
+        .collect();
+    for e in &after.small {
+        let sid = SymKey { file: e.file.clone(), name: e.name.clone() };
+        if !nuevos.contains(&sid) {
+            continue;
+        }
+        let mut matched = false;
+        for old in e.fingerprint.as_deref().and_then(|h| by_body.get(h)).into_iter().flatten() {
+            if !e.same_body(old) || (e.test && old.test) {
+                continue;
+            }
+            // Same two rules as above: a move and an extraction leave one
+            // copy. An original edited in the same change is still a copy:
+            // it keeps the shape, or at least half of the names it used.
+            matched = true;
+            let still_there = after_body.get(&old.key()).is_some_and(|(shape, used)| {
+                let kept = old.refs.iter().filter(|n| used.contains(n.as_str())).count();
+                *shape == old.fingerprint.as_deref() || kept * 2 >= old.refs.len().max(1)
+            });
+            if !still_there {
+                movidas += 1;
+                continue;
+            }
+            let (confidence, components) =
+                twin_confidence(&e.as_gram(), &old.as_gram(), 1.0, &stats);
+            dup_intro.push(DupIntroducida {
+                name: e.name.clone(),
+                file: e.file.clone(),
+                area: area.get(&e.key()).copied().unwrap_or_default().to_owned(),
+                jaccard: 1.0,
+                twin: format!("{} ({})", old.name, old.file),
+                confidence,
+                components,
+            });
+        }
+        if !matched {
+            too_small.push(sid);
         }
     }
     // Confidence descending; the rest only makes equal scores stable.
@@ -829,6 +964,7 @@ pub fn compare_with_fan_in(before: &Snapshot, after: &Snapshot, fan_in: usize) -
         change_heat_pct: round2(heat),
         files_touched,
         movidas,
+        too_small,
         // El escaneo de invocaciones necesita el repositorio, no las
         // instantáneas: lo llena el CLI y `verdict` lo lee si viene.
         invocaciones_perdidas: Vec::new(),

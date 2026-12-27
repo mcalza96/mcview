@@ -57,7 +57,7 @@ use rayon::prelude::*;
 pub use seams::WorkspaceSeams;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// Index-cache format version. Bump whenever the derived blob's meaning
@@ -1803,8 +1803,36 @@ impl Index {
     ) -> Result<mcview_views::exists::ExistsResult, String> {
         let cfg = Config::load(config_path)?;
         let excluded = compile_excluded(&cfg)?;
-        Ok(derived::exists_query(&cfg.root, &cfg, &excluded, src, rel, lang))
+        let rel = index_name(config_path, &cfg.root, rel);
+        Ok(derived::exists_query(&cfg.root, &cfg, &excluded, src, &rel, lang))
     }
+}
+
+/// `path` as the index names it: relative to the configured root when it is
+/// a file under it, else its full path (a draft elsewhere is not the
+/// project's file of that name). A path that is no file stays as written.
+/// `--exists` leaves the candidate's own file out by this name, so `./a.py`,
+/// an absolute path or one written from another folder must not turn the
+/// file into a copy of itself.
+///
+/// `path` is read from the working directory, then from the config's folder,
+/// then from the root; the first that exists decides.
+fn index_name(config_path: &Path, root: &Path, path: &str) -> String {
+    let config_dir = config_path.parent().unwrap_or(Path::new(""));
+    let found = [PathBuf::from(path), config_dir.join(path), root.join(path)]
+        .into_iter()
+        .find(|p| p.is_file());
+    // Only the folder is resolved: the index names a link by its own name.
+    let full = found.and_then(|f| {
+        let dir = f.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        Some(dir.canonicalize().ok()?.join(f.file_name()?))
+    });
+    let Some(full) = full else {
+        return path.to_owned();
+    };
+    let root = root.canonicalize();
+    let rel = root.ok().and_then(|r| full.strip_prefix(r).ok()).unwrap_or(&full);
+    rel.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/")
 }
 
 fn homonyms_in(

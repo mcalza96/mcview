@@ -319,6 +319,14 @@ fn step(
         if target == sid || !vistos_destino.insert(target.clone()) {
             continue; // the same function called thrice is ONE narrative step
         }
+        // Belonging to the same type or `impl` is not calling. With a target
+        // the path may go that way; from a type, its methods are its content.
+        if inside.is_none()
+            && idx.get(sid).is_some_and(|s| s.kind != "type")
+            && crate::orient::only_a_link(graph, idx, sid, &target)
+        {
+            continue;
+        }
         // A type never runs: it is not a step (`types_left_out` counts them).
         if inside.is_none() && idx.get(&target).is_some_and(|t| t.kind == "type") {
             continue;
@@ -726,7 +734,7 @@ pub struct ReachSymbol {
     pub line: String,
     pub visits: f64,
     pub unambiguous: bool,
-    /// Reached only by going on past a type (`ReachResult::through_types`).
+    /// Reached only because a type holds it (`ReachResult::through_types`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub through_type: bool,
 }
@@ -809,12 +817,11 @@ pub struct ReachResult {
     /// `None` when the weak edges were followed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weak_only: Option<usize>,
-    /// Of `reachable`, how many are reached only by going on past a type
-    /// (what a struct, interface or trait names or implements), with no path
-    /// of uses that avoids it; types themselves are not counted. In Rust
-    /// a constant has the kind of a type and counts as one here. Naming a type does not run what hangs from it,
-    /// so this part is far less certain than the rest. Firm reach only, and
-    /// `None` when there is none.
+    /// Of `reachable`, how many are reached only because a type or trait
+    /// holds them (its methods, the other methods of one `impl`), with no
+    /// path of written uses; types themselves are not counted. Naming a type
+    /// does not run its methods, so this part is far less certain than the
+    /// rest. Firm reach only, and `None` when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub through_types: Option<usize>,
     /// Those ids, sorted. Never serialized: the text of `--full` marks each
@@ -893,21 +900,21 @@ fn reach_all_core(
     let ids = ids.clone();
     let sym_idx = graph.index();
 
-    let closure = |edges: &BTreeMap<String, Vec<String>>, past_types: bool| -> BTreeSet<String> {
+    let closure = |edges: &BTreeMap<String, Vec<String>>, links: bool| -> BTreeSet<String> {
         let mut seen: BTreeSet<String> = ids.clone();
         let mut frontier: BTreeSet<String> = ids.clone();
         while !frontier.is_empty() {
             let mut next: BTreeSet<String> = BTreeSet::new();
             for sid in &frontier {
-                if !past_types
-                    && !ids.contains(sid)
-                    && sym_idx.get(sid).is_some_and(|s| s.kind == "type")
-                {
-                    continue;
-                }
+                // What the type asked about holds is its content.
+                let links = links
+                    || ids.contains(sid) && sym_idx.get(sid).is_some_and(|s| s.kind == "type");
                 if let Some(ds) = edges.get(sid) {
                     for d in ds {
-                        if !seen.contains(d) && sym_idx.get(d).is_some() {
+                        if !seen.contains(d)
+                            && sym_idx.get(d).is_some()
+                            && (links || !crate::orient::only_a_link(graph, &sym_idx, sid, d))
+                        {
                             seen.insert(d.clone());
                             next.insert(d.clone());
                         }
@@ -929,9 +936,9 @@ fn reach_all_core(
         (closure(&graph.edges, true), None)
     };
     let through_types: BTreeSet<String> = if firm_only {
-        let direct = closure(&graph.strong_edges, false);
+        let written = closure(&graph.strong_edges, false);
         reachable
-            .difference(&direct)
+            .difference(&written)
             .filter(|sid| sym_idx.get(sid).is_some_and(|s| s.kind != "type"))
             .cloned()
             .collect()
@@ -1368,7 +1375,7 @@ pub fn report_reach(outcome: &ReachOutcome) -> String {
     ];
     if let Some(n) = r.through_types {
         f.push(format!(
-            "  {n} only past a type or constant (`~type`)\n"
+            "  {n} only because a type or trait holds them, not by a call (`~type`)\n"
         ));
     }
     if let Some(narrated) = r.narrated {

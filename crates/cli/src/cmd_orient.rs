@@ -116,6 +116,12 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
                     );
                 }
             }
+            if !st.linked.is_empty() {
+                println!(
+                    "    kept alive by its type or trait: {} link(s), not uses (in --json)",
+                    st.linked.len()
+                );
+            }
         }
         println!("\n  (the rest of this brief describes the file, not only this symbol)");
     }

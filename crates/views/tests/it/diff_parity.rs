@@ -469,6 +469,7 @@ fn bare_snapshot(symbols: Vec<SnapshotSymbol>) -> Snapshot {
             total: 0,
         },
         grams: Vec::new(),
+        small: Vec::new(),
         jaccard_threshold: 0.80,
         edges: Vec::new(),
         product_uses: Vec::new(),

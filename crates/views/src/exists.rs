@@ -11,6 +11,9 @@
 //! per name) and by shape (exact fingerprint, else the best bottom-k
 //! MinHash estimate at or over the threshold), never comparing a file
 //! against itself (`file == rel` skipped, string equality, as Python).
+//! A function under that minimum has no shape to estimate: it matches only a
+//! function with the same whole skeleton and the same names, and
+//! `too_small` lists the ones left without that match.
 //! Index order is the caller's walk order and decides ties, exactly as
 //! the insertion order of Python's dict decides them there.
 
@@ -118,6 +121,11 @@ pub struct ExistsResult {
     pub new: usize,
     pub by_name: Vec<NameMatch>,
     pub by_shape: Vec<ShapeMatch>,
+    /// Functions of the candidate under the minimum statements: compared by
+    /// name and references, never by shape. Without them «nothing similar»
+    /// would read as «checked and not found».
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub too_small: Vec<String>,
 }
 
 /// `_h`: the 8-byte BLAKE2b of a gram as a big-endian integer.
@@ -514,6 +522,7 @@ pub fn query(
     let mut olds: Vec<Old> = Vec::new();
     let mut by_name: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     let mut by_fingerprint: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut by_small: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut n_corpus = 0usize;
     let mut df: HashMap<&str, usize> = HashMap::new();
     for (file, entries) in index {
@@ -542,7 +551,13 @@ pub fn query(
                         None => Cow::Owned(signature_of(skel, SIGNATURE_K)),
                     })
                 }
-                _ => None,
+                _ => {
+                    // No skeleton but a fingerprint: under the floor.
+                    if let Some(h) = &e.fingerprint {
+                        by_small.entry(h.as_str()).or_default().push(idx);
+                    }
+                    None
+                }
             };
             olds.push(Old {
                 entry: e,
@@ -579,6 +594,7 @@ pub fn query(
     // The heaviest weight a name can have in this corpus: df = 1.
     let max_w = idf(n_corpus, 1);
 
+    let mut too_small: Vec<String> = Vec::new();
     let mut name_match: Vec<NameMatch> = Vec::new();
     let mut shape_match: Vec<ShapeMatch> = Vec::new();
     // Scratch for the inverted-index pass, reused across the candidate's
@@ -596,17 +612,45 @@ pub fn query(
             }
         }
         let skel = s.skeleton.as_deref().filter(|k| !k.is_empty());
+        if skel.is_none() && s.kind == "function" {
+            let twin = s
+                .fingerprint
+                .as_deref()
+                .and_then(|h| by_small.get(h))
+                .and_then(|idxs| idxs.iter().find(|&&i| olds[i].entry.refs == s.refs));
+            if let Some(&idx) = twin {
+                shape_match.push(ShapeMatch {
+                    name: s.name.clone(),
+                    jaccard: 1.0,
+                    kind: "identical".to_owned(),
+                    already_in: olds[idx].entry.loc(),
+                    signal: "both".to_owned(),
+                    overlap: 1.0,
+                });
+                continue;
+            }
+            too_small.push(s.name.clone());
+        }
         if let Some(skel) = skel {
             let h = match &s.fingerprint {
                 Some(h) => h.clone(),
                 None => crate::duplicates::blake2b_hex(skel.as_bytes(), 8),
             };
             if let Some(exact) = by_fingerprint.get(&h) {
+                // Common shapes have many exact twins: name the one that also
+                // uses the same names, the first in index order on a tie.
+                let mut best = (exact[0], -1.0);
+                for &i in exact {
+                    let j = refs_jaccard(&olds[i].entry.refs, &s.refs);
+                    if j > best.1 {
+                        best = (i, j);
+                    }
+                }
                 shape_match.push(ShapeMatch {
                     name: s.name.clone(),
                     jaccard: 1.0,
                     kind: "identical".to_owned(),
-                    already_in: olds[exact[0]].entry.loc(),
+                    already_in: olds[best.0].entry.loc(),
                     signal: "shape".to_owned(),
                     overlap: 0.0,
                 });
@@ -765,6 +809,7 @@ pub fn query(
     }
     ExistsResult {
         new: new.len(),
+        too_small,
         by_name: name_match,
         by_shape: shape_match,
     }

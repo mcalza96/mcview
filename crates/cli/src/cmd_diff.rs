@@ -66,6 +66,10 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
     if v.signals.is_empty() {
         println!("    no signals");
     }
+    let small: Vec<String> = d.too_small.iter().map(|k| k.name.clone()).collect();
+    if let Some(note) = mcview_views::duplicates::too_small_note(&small) {
+        println!("    ({note})");
+    }
     if let Some(section) = mcview_views::diff::new_edges_section(&d.new_edges) {
         println!("\n{section}");
     }
@@ -422,6 +426,12 @@ pub(crate) fn to_json(
         "duplicacion_introducida".to_owned(),
         serde_json::to_value(&d.duplicacion_introducida).unwrap(),
     );
+    if !d.too_small.is_empty() {
+        out.insert(
+            "too_small".to_owned(),
+            serde_json::to_value(&d.too_small).unwrap(),
+        );
+    }
     out.insert(
         "huerfanos_nuevos".to_owned(),
         serde_json::to_value(&d.huerfanos_nuevos).unwrap(),

@@ -1067,6 +1067,16 @@ fn index_entries(facts: &FileFacts, rel: &str, src: &str) -> Vec<mcview_views::e
         // T-OPT-07: huella y firma una sola vez, aquí; la consulta las lee
         // del memo en vez de recalcularlas por cada símbolo del repo.
         e.prepare();
+        // Under the floor the shape alone says nothing, so only the whole
+        // skeleton is kept: `query` asks for it together with the same refs.
+        if e.kind == "function" && e.skeleton.is_none() {
+            e.fingerprint = facts
+                .skeletons
+                .iter()
+                .find(|k| k.line == sym.line && k.name == sym.name)
+                .and_then(|k| k.skeleton.as_deref())
+                .and_then(|k| mcview_views::duplicates::small_fingerprint(k, e.refs.len()));
+        }
         out.push(e);
     }
     out
@@ -1074,7 +1084,7 @@ fn index_entries(facts: &FileFacts, rel: &str, src: &str) -> Vec<mcview_views::e
 
 /// Versión del memo de `--exists`: súbela cuando cambie su formato o el
 /// significado de lo guardado.
-const EXISTS_MEMO_VERSION: &str = "exists2";
+const EXISTS_MEMO_VERSION: &str = "exists3";
 /// Magia de un archivo del memo de `--exists`.
 const EXISTS_MEMO_MAGIC: &[u8; 8] = b"MCVEXM2\0";
 
@@ -1880,6 +1890,12 @@ pub(crate) struct DiffFileFacts {
     pub(crate) decorators: Vec<mcview_facts::DecoratorEntry>,
     #[serde(default)]
     pub(crate) method_owners: Vec<mcview_facts::MethodOwner>,
+    /// Line and name of every ref site, for the functions under the
+    /// minimum statements: they are only twins when all their names match.
+    #[serde(skip)]
+    pub(crate) names: Vec<(u32, String)>,
+    #[serde(default)]
+    pub(crate) locales: Vec<mcview_facts::LocaleScope>,
 }
 
 /// A ref site without its `path`: the snapshot only reads line, name,
@@ -1898,7 +1914,7 @@ pub(crate) struct DiffSubset;
 impl crate::FactsSubset for DiffSubset {
     type Out = DiffFileFacts;
     const FIELDS: &'static [&'static str] =
-        &["ref_sites", "skeletons", "decorators", "method_owners"];
+        &["ref_sites", "skeletons", "decorators", "method_owners", "locales"];
 
     fn from_facts(f: &FileFacts) -> Self::Out {
         let mut out = DiffFileFacts {
@@ -1915,7 +1931,10 @@ impl crate::FactsSubset for DiffSubset {
             skeletons: f.skeletons.clone(),
             decorators: f.decorators.clone(),
             method_owners: f.method_owners.clone(),
+            names: Vec::new(),
+            locales: f.locales.clone(),
         };
+        out.names = out.ref_sites.iter().map(|r| (r.line, r.name.clone())).collect();
         // The snapshot only reads attribute reads: keep them and release
         // the rest (most of the sites are plain lexical calls). The same
         // filter as the stored-JSON path, so both routes agree.
@@ -1925,6 +1944,7 @@ impl crate::FactsSubset for DiffSubset {
 
     fn from_json(text: &str) -> Option<Self::Out> {
         let mut out: DiffFileFacts = serde_json::from_str(text).ok()?;
+        out.names = out.ref_sites.iter().map(|r| (r.line, r.name.clone())).collect();
         out.ref_sites.retain(|r| !r.lexico && r.fuerza < 1.0);
         Some(out)
     }
@@ -1940,7 +1960,7 @@ pub(crate) fn snapshot_from(
     rank: &BTreeMap<String, f64>,
 ) -> mcview_views::diff::Snapshot {
     use mcview_views::diff::{
-        GramEntry, Snapshot, SnapshotEdge, SnapshotSymbol, SymKey,
+        GramEntry, SmallEntry, Snapshot, SnapshotEdge, SnapshotSymbol, SymKey,
     };
     let mut symbols: Vec<SnapshotSymbol> = Vec::new();
     let mut pos: BTreeMap<(String, String), usize> = BTreeMap::new();
@@ -2057,6 +2077,8 @@ pub(crate) fn snapshot_from(
                 .insert(st.name.clone());
         }
     }
+    use mcview_views::duplicates::{small_fingerprint, MIN_STATEMENTS_FN};
+    let mut small: Vec<SmallEntry> = Vec::new();
     let mut grams: Vec<GramEntry> = Vec::new();
     let mut epos: BTreeMap<(String, String), usize> = BTreeMap::new();
     for s in &views.symbols {
@@ -2071,10 +2093,33 @@ pub(crate) fn snapshot_from(
                     .find(|e| e.line as u32 == s.line && e.name == s.name)
                     .and_then(|e| e.skeleton.clone())
             });
-        let Some(esq) = fingerprinted(raw, min_fn, python_row) else {
+        let key = (s.file.clone(), s.name.clone());
+        let test = cfg.area_of(&s.file) == "test" || test_scope.contains(&key);
+        let Some(esq) = fingerprinted(raw.clone(), min_fn, python_row) else {
+            let whole = raw.unwrap_or_default();
+            let mut refs: BTreeSet<&str> = BTreeSet::new();
+            if let Some(ff) = facts.get(&s.file) {
+                let own = |line: u32| s.line <= line && line <= s.end;
+                refs.extend(ff.names.iter().filter(|(l, _)| own(*l)).map(|(_, n)| n.as_str()));
+                // A local or a parameter is not a name shared with anyone.
+                for l in ff.locales.iter().filter(|l| l.line == s.line && l.name == s.name) {
+                    for bound in &l.names {
+                        refs.remove(bound.as_str());
+                    }
+                }
+            }
+            small.push(SmallEntry {
+                file: key.0,
+                name: key.1,
+                // A project that raised the minimum asked not to hear of them.
+                fingerprint: small_fingerprint(&whole, refs.len())
+                    .filter(|_| min_fn <= MIN_STATEMENTS_FN),
+                statements: statement_count(&whole),
+                refs: refs.into_iter().map(str::to_owned).collect(),
+                test,
+            });
             continue;
         };
-        let key = (s.file.clone(), s.name.clone());
         let gr: Vec<String> = mcview_views::duplicates::ngrams(&esq)
             .into_iter()
             .collect();
@@ -2087,7 +2132,6 @@ pub(crate) fn snapshot_from(
             .get(&key)
             .map(|f| f.iter().filter(|x| !cs.contains(x)).cloned().collect())
             .unwrap_or_default();
-        let test = cfg.area_of(&s.file) == "test" || test_scope.contains(&key);
         match epos.get(&key) {
             Some(&i) => {
                 grams[i].grams = gr;
@@ -2151,6 +2195,7 @@ pub(crate) fn snapshot_from(
         rows,
         conc,
         grams,
+        small,
         jaccard_threshold: cfg.jaccard_threshold,
         edges,
         product_uses: product_uses(views, facts, cfg),
@@ -2181,12 +2226,13 @@ pub(crate) fn exists_query(
         }
     }
     // Bajo el `min_statements` de la config una función no se compara por
-    // forma; sigue comparándose por nombre y por referencias.
+    // forma; sigue comparándose por nombre y por referencias. Quien sube el
+    // mínimo tampoco quiere las copias enteras de funciones más chicas.
     let min = cfg.min_statements.max(0) as usize;
     if min > MIN_STATEMENTS_FN {
         let old = index.iter_mut().flat_map(|(_, entries)| entries);
         for e in old.chain(&mut new_entries) {
-            if e.skeleton.as_deref().is_some_and(|s| statement_count(s) < min) {
+            if e.skeleton.as_deref().is_none_or(|s| statement_count(s) < min) {
                 e.skeleton = None;
                 e.prepare();
             }

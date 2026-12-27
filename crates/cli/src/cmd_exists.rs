@@ -56,6 +56,10 @@ pub(crate) fn run_exists(cfg_path: &str, file_arg: &str, lang: Option<&str>, jso
         println!("  no {lang} functions or classes found in {}: nothing to compare", display(&rel));
         return;
     }
+    // On stderr: the answer on stdout keeps its form for whoever parses it.
+    if let Some(note) = mcview_views::duplicates::too_small_note(&r.too_small) {
+        eprintln!("  {note}");
+    }
     if r.by_shape.is_empty() && r.by_name.is_empty() {
         println!("  nothing similar among the {} symbols analyzed", r.new);
         return;

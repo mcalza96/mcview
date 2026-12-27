@@ -28,6 +28,7 @@
 //!   the export's first-seen order.
 
 use crate::display::display;
+use crate::exists::{is_zero, names_agree};
 use crate::heatmap::{py_sum, Concentration, FileMass};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -69,6 +70,11 @@ pub struct GramEntry {
     /// stays only in `calls`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<String>,
+    /// Every name the body uses except its own locals, sorted and
+    /// deduplicated: what the function is about, where the skeleton only
+    /// says how it is laid out. Empty in a snapshot written before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
     /// True when the symbol lives in test scope at snapshot time: its area
     /// is `test`, or it carries `#[test]`/`#[cfg(test)]`. The diff still
     /// checks callers: a real test is an entry point nothing calls, while a
@@ -118,6 +124,7 @@ impl SmallEntry {
             statements: self.statements,
             calls: self.refs.clone(),
             fields: Vec::new(),
+            names: self.refs.clone(),
             test: self.test,
         }
     }
@@ -384,6 +391,10 @@ pub struct DiffReport {
     /// goldens and old reports readable (T-RUST-19DG).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub movidas: usize,
+    /// Pairs with the same layout that work on other names: not duplicates,
+    /// counted apart.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub other_names: usize,
     /// New functions under the minimum statements with no identical twin:
     /// their shape was not compared, so the report does not vouch for them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -400,10 +411,6 @@ pub struct DiffReport {
     /// trae cuando se pidió. Default keeps the goldens readable.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alcance_perdido: Vec<AlcancePerdido>,
-}
-
-fn is_zero(n: &usize) -> bool {
-    *n == 0
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -637,6 +644,7 @@ pub fn compare_with_fan_in(before: &Snapshot, after: &Snapshot, fan_in: usize) -
     let after_tests = test_symbols(after);
     let mut dup_intro: Vec<DupIntroducida> = Vec::new();
     let mut movidas: usize = 0;
+    let mut other_names: usize = 0;
     for s in after.symbols.iter().filter(|s| nuevos.contains(&key_of(s))) {
         let sid = key_of(s);
         let Some(g_entry) = after
@@ -691,6 +699,11 @@ pub fn compare_with_fan_in(before: &Snapshot, after: &Snapshot, fan_in: usize) -
                 .is_some_and(|now| jaccard_of(&g, now) >= threshold);
             if !still_twin {
                 movidas += 1;
+                continue;
+            }
+            // The same layout over other names is not a copy.
+            if !names_agree(&g_entry.names, &old.names) {
+                other_names += 1;
                 continue;
             }
             let (confidence, components) = twin_confidence(g_entry, old, j, &stats);
@@ -964,6 +977,7 @@ pub fn compare_with_fan_in(before: &Snapshot, after: &Snapshot, fan_in: usize) -
         change_heat_pct: round2(heat),
         files_touched,
         movidas,
+        other_names,
         too_small,
         // El escaneo de invocaciones necesita el repositorio, no las
         // instantáneas: lo llena el CLI y `verdict` lo lee si viene.
@@ -1052,6 +1066,12 @@ pub fn verdict(d: &DiffReport) -> Verdict {
     // verdict into review by itself.
     if d.movidas > 0 {
         signals.push(format!("{} moved twin(s), not counted", d.movidas));
+    }
+    if d.other_names > 0 {
+        signals.push(format!(
+            "{} pair(s) with the same shape but other names, not counted",
+            d.other_names
+        ));
     }
     let nuevos_huerfanos = d.huerfanos_nuevos.iter().filter(|h| h.nuevo).count();
     if nuevos_huerfanos > 0 {

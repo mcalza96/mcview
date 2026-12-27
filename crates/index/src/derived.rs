@@ -2095,19 +2095,20 @@ pub(crate) fn snapshot_from(
             });
         let key = (s.file.clone(), s.name.clone());
         let test = cfg.area_of(&s.file) == "test" || test_scope.contains(&key);
-        let Some(esq) = fingerprinted(raw.clone(), min_fn, python_row) else {
-            let whole = raw.unwrap_or_default();
-            let mut refs: BTreeSet<&str> = BTreeSet::new();
-            if let Some(ff) = facts.get(&s.file) {
-                let own = |line: u32| s.line <= line && line <= s.end;
-                refs.extend(ff.names.iter().filter(|(l, _)| own(*l)).map(|(_, n)| n.as_str()));
-                // A local or a parameter is not a name shared with anyone.
-                for l in ff.locales.iter().filter(|l| l.line == s.line && l.name == s.name) {
-                    for bound in &l.names {
-                        refs.remove(bound.as_str());
-                    }
+        // The names the body uses. A local or a parameter is not one: nobody
+        // else shares it, and renaming it changes nothing.
+        let mut refs: BTreeSet<&str> = BTreeSet::new();
+        if let Some(ff) = facts.get(&s.file) {
+            let own = |line: u32| s.line <= line && line <= s.end;
+            refs.extend(ff.names.iter().filter(|(l, _)| own(*l)).map(|(_, n)| n.as_str()));
+            for l in ff.locales.iter().filter(|l| l.line == s.line && l.name == s.name) {
+                for bound in &l.names {
+                    refs.remove(bound.as_str());
                 }
             }
+        }
+        let Some(esq) = fingerprinted(raw.clone(), min_fn, python_row) else {
+            let whole = raw.unwrap_or_default();
             small.push(SmallEntry {
                 file: key.0,
                 name: key.1,
@@ -2132,8 +2133,10 @@ pub(crate) fn snapshot_from(
             .get(&key)
             .map(|f| f.iter().filter(|x| !cs.contains(x)).cloned().collect())
             .unwrap_or_default();
+        let names: Vec<String> = refs.into_iter().map(str::to_owned).collect();
         match epos.get(&key) {
             Some(&i) => {
+                grams[i].names = names;
                 grams[i].grams = gr;
                 grams[i].statements = statements;
                 grams[i].calls = cs;
@@ -2149,6 +2152,7 @@ pub(crate) fn snapshot_from(
                     statements,
                     calls: cs,
                     fields: fs,
+                    names,
                     test,
                 });
             }

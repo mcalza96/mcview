@@ -60,6 +60,12 @@ pub(crate) fn run_exists(cfg_path: &str, file_arg: &str, lang: Option<&str>, jso
     if let Some(note) = mcview_views::duplicates::too_small_note(&r.too_small) {
         eprintln!("  {note}");
     }
+    if r.other_names > 0 {
+        eprintln!(
+            "  {} function(s) with the shape of an existing one but other names inside, not listed",
+            r.other_names
+        );
+    }
     if r.by_shape.is_empty() && r.by_name.is_empty() {
         println!("  nothing similar among the {} symbols analyzed", r.new);
         return;

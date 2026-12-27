@@ -467,6 +467,9 @@ pub(crate) fn to_json(
     );
     out.insert("files_touched".to_owned(), serde_json::json!(d.files_touched));
     out.insert("movidas".to_owned(), serde_json::json!(d.movidas));
+    if d.other_names > 0 {
+        out.insert("other_names".to_owned(), serde_json::json!(d.other_names));
+    }
     out.insert(
         "invocaciones_perdidas".to_owned(),
         serde_json::to_value(&d.invocaciones_perdidas).unwrap(),

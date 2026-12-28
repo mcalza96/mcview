@@ -26,6 +26,61 @@ const SIN_SEGUIR: &str = "<?>";
 const PROPIO: &str = "<propio>";
 const TOPE_PASOS: usize = 8;
 const TOPE_BASES: u8 = 6;
+/// T-RUST-19GA: tope al linealizar una jerarquía para el orden C3.
+const TOPE_ORDEN: usize = 64;
+/// T-RUST-19GA devolución: marcador de una base que mcview no pudo
+/// resolver (externa o desconocida) dentro del orden C3. Viaja en su
+/// posición para que una búsqueda por `super()` se detenga ahí; las
+/// demás búsquedas lo saltean sin encontrar nada (ningún método ni
+/// campo cuelga de un id así). El \u{1} inicial no puede salir en un id.
+const EXTERNA: &str = "\u{1}externa:";
+
+fn es_externa_marcada(id: &str) -> bool {
+    id.starts_with(EXTERNA)
+}
+
+/// La ruta de una base marcada, sin marcas ni parámetros.
+fn cabeza_de_base(ruta: &str) -> &str {
+    let sin = ruta.trim_start_matches(ELEMENTO);
+    let hasta = sin.find(|c| c == '<' || c == '[').unwrap_or(sin.len());
+    &sin[..hasta]
+}
+
+/// `true` si la ruta de la base es una de las que no aportan métodos
+/// propios del usuario (`object`, `abc.ABC`, `typing.Generic`,
+/// `typing.Protocol`), reconocida por su importación —la ruta ya
+/// traducida al módulo—, no por el nombre suelto.
+fn base_sin_metodos(ruta: &str) -> bool {
+    matches!(
+        cabeza_de_base(ruta),
+        "builtins::object" | "abc::ABC" | "typing::Generic" | "typing::Protocol"
+    )
+}
+
+fn marcador_externa(ruta: &str) -> String {
+    format!("{EXTERNA}{}", cabeza_de_base(ruta))
+}
+
+/// T-RUST-19GA tercera vuelta: ruta de una base que no es un nombre
+/// (`class M(make())`), tal como la escribe el extractor de Python.
+/// En el orden C3 ocupa su posición como una base desconocida más,
+/// con una marca propia por clase y posición.
+const DESCONOCIDA: &str = "<desconocida>";
+
+/// T-RUST-19GA tercera vuelta: el id de una clase que no es de nivel
+/// de módulo, escrita por el extractor como `nombre@línea`. La
+/// identidad es archivo + línea + nombre (el símbolo mismo), nunca
+/// el nombre pelado, que varios ámbitos pueden repetir.
+fn dueno_anidado(g: &Graph, rel: &str, dueno: &str) -> Option<String> {
+    let (nombre, linea) = dueno.rsplit_once('@')?;
+    if nombre.is_empty() || !linea.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let nombre = nombre.rsplit("::").next().unwrap_or(nombre);
+    let sid = format!("{rel}:{linea}:{nombre}");
+    let simbolo = g.symbols.get(&sid)?;
+    (simbolo.kind == "class").then_some(sid)
+}
 
 /// Lo único propio de cada lenguaje.
 pub(crate) trait Nombres {
@@ -75,6 +130,12 @@ pub(crate) trait Nombres {
     fn modulo_de<'b>(&self, _id: &'b str) -> Option<&'b str> {
         None
     }
+
+    /// T-RUST-19GA: los miembros heredados se buscan en el orden C3
+    /// del lenguaje (Python) y no en profundidad por la primera base.
+    fn orden_c3(&self) -> bool {
+        false
+    }
 }
 
 /// Lo que un archivo cuenta de sus tipos: en los hechos de siempre, o en los
@@ -104,7 +165,7 @@ fn hechos_de(f: &FileFacts) -> Hechos<'_> {
 }
 
 /// Un tipo tal como se escribió, y dónde.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Escrito {
     rel: String,
     ruta: String,
@@ -123,6 +184,10 @@ struct Tipo {
     /// nombre escrito, y un método o `impl` propio del alias gana a
     /// lo que hay detrás de él.
     escrito: Option<Box<Tipo>>,
+    /// T-RUST-19GA: «después de esta clase» de un `super()`: el método
+    /// no se busca en `id` mismo, sino tras ese dueño en el orden de
+    /// la clase que corre (o en el de sus herederas, si es mezcla).
+    tras_super: Option<String>,
 }
 
 impl Tipo {
@@ -134,6 +199,12 @@ impl Tipo {
     /// ¿Es algo de fuera, sin contenedor?
     fn ajeno(&self) -> bool {
         self.id.is_none() && self.marcas == 0
+    }
+
+    /// Un tipo de fuera sin contenedor: lo que sale de un `super()`
+    /// que esta vía no resuelve, para que ningún otro pase lo afirme.
+    fn de_fuera() -> Tipo {
+        Tipo { id: None, marcas: 0, escrito: None, tras_super: None }
     }
 
     /// El archivo, si es un módulo usado como objeto.
@@ -280,6 +351,12 @@ pub(crate) struct Declarado {
     valores: HashMap<String, Escrito>,
     /// Los tipos que heredan directamente de cada uno.
     hijos: HashMap<String, Vec<String>>,
+    /// T-RUST-19GA: orden C3 de cada clase, calculado una vez al
+    /// juntar. `None`: el orden no existe (jerarquía inválida o ciclo).
+    orden: HashMap<String, Option<Vec<String>>>,
+    /// T-RUST-19GA: distancia mínima en bases de cada clase a los
+    /// ancestros de su orden, con el mismo tope de la subida de hoy.
+    distancia: HashMap<String, HashMap<String, u8>>,
     /// Los tipos que tienen todos los métodos de cada interfaz.
     cumplen: HashMap<String, Vec<String>>,
     /// T-RUST-19FZ devolución 2 (costo): alias de tipo sin parámetros
@@ -303,6 +380,159 @@ pub(crate) struct Destino {
 /// Destinos de un archivo por `(línea, método)`.
 pub(crate) type Destinos = HashMap<(i64, String), Vec<Destino>>;
 
+/// T-RUST-19GA devolución: qué pasa al recorrer un orden tras un
+/// `super()`: hay un acierto, una base externa o desconocida se cruza
+/// antes del acierto (duda: no se afirma nada), o no hay nada.
+enum Escaneo<T> {
+    Hallado(T),
+    Bloqueado,
+    Nada,
+}
+
+/// T-RUST-19GA: resultado de linealizar una clase.
+enum Lin {
+    Bien(Vec<String>),
+    /// El orden no existe: jerarquía inválida o ciclo.
+    Mala,
+    /// Se superó el tope de profundidad (no se memoriza el corte).
+    Tope,
+}
+
+/// T-RUST-19GA: fusión C3 de `seqs` (sin la clase misma).
+fn fusionar(mut seqs: Vec<Vec<String>>) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    loop {
+        let mut cand: Option<String> = None;
+        'busca: for seq in seqs.iter() {
+            let Some(cabeza) = seq.first() else { continue };
+            // Buena cabeza: no está en el tail de ninguna secuencia.
+            let bloqueado =
+                seqs.iter().any(|s| s.iter().skip(1).any(|x| x == cabeza));
+            if !bloqueado {
+                cand = Some(cabeza.clone());
+                break 'busca;
+            }
+        }
+        let Some(c) = cand else {
+            return seqs.iter().all(|s| s.is_empty()).then_some(out);
+        };
+        for seq in seqs.iter_mut() {
+            if seq.first() == Some(&c) {
+                seq.remove(0);
+            }
+        }
+        out.push(c);
+    }
+}
+
+/// T-RUST-19GA: orden C3 de `id` sobre las bases ya resueltas.
+fn linealizar(
+    id: &str,
+    bases_id: &HashMap<String, Vec<String>>,
+    memo: &mut HashMap<String, Option<Vec<String>>>,
+    pila: &mut Vec<String>,
+) -> Lin {
+    if let Some(o) = memo.get(id) {
+        return match o {
+            Some(v) => Lin::Bien(v.clone()),
+            None => Lin::Mala,
+        };
+    }
+    if pila.iter().any(|p| p == id) {
+        return Lin::Mala;
+    }
+    if pila.len() >= TOPE_ORDEN {
+        return Lin::Tope;
+    }
+    pila.push(id.to_owned());
+    let bases = bases_id.get(id).cloned().unwrap_or_default();
+    let mut seqs = Vec::new();
+    let mut falla: Option<Lin> = None;
+    for b in &bases {
+        match linealizar(b, bases_id, memo, pila) {
+            Lin::Bien(m) => seqs.push(m),
+            f => {
+                falla = Some(f);
+                break;
+            }
+        }
+    }
+    pila.pop();
+    if let Some(f) = falla {
+        if matches!(f, Lin::Mala) {
+            memo.insert(id.to_owned(), None);
+        }
+        return f;
+    }
+    seqs.push(bases);
+    match fusionar(seqs) {
+        Some(resto) => {
+            let mut full = vec![id.to_owned()];
+            full.extend(resto);
+            memo.insert(id.to_owned(), Some(full.clone()));
+            Lin::Bien(full)
+        }
+        None => {
+            memo.insert(id.to_owned(), None);
+            Lin::Mala
+        }
+    }
+}
+
+/// T-RUST-19GA: el orden de cada clase se calcula una vez, al juntar.
+fn calcular_ordenes(
+    bases_id: &HashMap<String, Vec<String>>,
+) -> HashMap<String, Option<Vec<String>>> {
+    let mut ids: Vec<&String> = bases_id.keys().collect();
+    for v in bases_id.values() {
+        ids.extend(v.iter());
+    }
+    ids.sort();
+    ids.dedup();
+    let mut memo: HashMap<String, Option<Vec<String>>> = HashMap::new();
+    for id in &ids {
+        if memo.contains_key(id.as_str()) {
+            continue;
+        }
+        let mut pila = Vec::new();
+        if let Lin::Tope = linealizar(id, bases_id, &mut memo, &mut pila) {
+            memo.insert((*id).clone(), None);
+        }
+        memo.entry((*id).clone()).or_insert(None);
+    }
+    memo
+}
+
+/// T-RUST-19GA: distancia mínima en bases dentro del tope de la
+/// subida de hoy, por clase y solo para los ancestros de su orden.
+fn calcular_distancias(
+    bases_id: &HashMap<String, Vec<String>>,
+    orden: &HashMap<String, Option<Vec<String>>>,
+) -> HashMap<String, HashMap<String, u8>> {
+    let mut out: HashMap<String, HashMap<String, u8>> = HashMap::new();
+    for (id, o) in orden.iter().filter_map(|(k, v)| v.as_ref().map(|x| (k, x))) {
+        let mut dist: HashMap<String, u8> = HashMap::from([(id.clone(), 0)]);
+        let mut frontera = vec![id.clone()];
+        for nivel in 1..=TOPE_BASES {
+            let mut siguiente = Vec::new();
+            for actual in &frontera {
+                for b in bases_id.get(actual).into_iter().flatten() {
+                    if dist.insert(b.clone(), nivel).is_none() {
+                        siguiente.push(b.clone());
+                    }
+                }
+            }
+            if siguiente.is_empty() {
+                break;
+            }
+            frontera = siguiente;
+        }
+        dist.retain(|k, _| o.contains(k));
+        out.insert(id.clone(), dist);
+    }
+    out
+}
+
 impl Declarado {
     pub(crate) fn juntar(
         g: &Graph,
@@ -319,6 +549,16 @@ impl Declarado {
                 // de su cabeza, como en main: partir por el último
                 // `::` dejaba el nombre en el argumento.
                 let dueno = dueno.split('<').next().unwrap_or(dueno);
+                // T-RUST-19GA tercera vuelta: una clase definida
+                // dentro de una función u otro ámbito sin símbolo de
+                // nivel de módulo llega como `nombre@línea`: es ese
+                // símbolo del archivo, y participa como cualquier
+                // otra clase al calcular órdenes e hijos.
+                if nombres.orden_c3() {
+                    if let Some(id) = dueno_anidado(g, rel, dueno) {
+                        return Some(id);
+                    }
+                }
                 let (modulo, nombre) = dueno.rsplit_once("::").unwrap_or(("", dueno));
                 nombres.buscar(g, rel, modulo, nombre)
             };
@@ -394,12 +634,47 @@ impl Declarado {
         }
         out.alias_concreto = alias_concreto;
         let mut hijos: HashMap<String, Vec<String>> = HashMap::new();
+        let mut bases_id: HashMap<String, Vec<String>> = HashMap::new();
         for (hijo, bases) in &out.bases {
-            for base in bases.iter().filter_map(|b| out.encontrar(g, nombres, b)?.id) {
-                hijos.entry(base).or_default().push(hijo.clone());
+            let mut ids: Vec<String> = Vec::new();
+            for (pos, base) in bases.iter().enumerate() {
+                let encontrada = out.encontrar(g, nombres, base).and_then(|t| t.id);
+                if let Some(id) = &encontrada {
+                    hijos.entry(id.clone()).or_default().push(hijo.clone());
+                }
+                if nombres.orden_c3() {
+                    // Una base no resuelta entra marcada en su posición
+                    // del orden (salvo las excepciones sin métodos): la
+                    // marca no se pierde al heredarla por una base
+                    // local, y solo la lee la búsqueda por `super()`.
+                    // Una base que no era un nombre entra con marca
+                    // propia de esta clase y esta posición: dos bases
+                    // calculadas distintas no se funden en una después
+                    // de linealizar.
+                    let entrada = match encontrada {
+                        Some(id) => Some(id),
+                        None if base.ruta == DESCONOCIDA => {
+                            Some(format!("{EXTERNA}{hijo}#{pos}"))
+                        }
+                        None => (!base_sin_metodos(&base.ruta))
+                            .then(|| marcador_externa(&base.ruta)),
+                    };
+                    if let Some(e) = entrada {
+                        if !(es_externa_marcada(&e) && ids.contains(&e)) {
+                            ids.push(e);
+                        }
+                    }
+                }
+            }
+            if nombres.orden_c3() {
+                bases_id.insert(hijo.clone(), ids);
             }
         }
         out.hijos = hijos;
+        if nombres.orden_c3() {
+            out.orden = calcular_ordenes(&bases_id);
+            out.distancia = calcular_distancias(&bases_id, &out.orden);
+        }
         if nombres.cumple_por_forma() {
             out.cumplen = out.quienes_cumplen(g, nombres);
         }
@@ -488,16 +763,16 @@ impl Declarado {
         let Some(id) = nombres.buscar(g, rel, modulo, nombre) else {
             // Una función de fuera devuelve algo de fuera.
             return (!modulo.is_empty() && nombres.es_externo(g, rel, modulo, nombre))
-                .then_some(Tipo { id: None, marcas: 0, escrito: None });
+                .then_some(Tipo { id: None, marcas: 0, escrito: None, tras_super: None });
         };
         match self.valores.get(&id) {
             Some(escrito) => self.encontrar_hasta(g, nombres, escrito, tope),
             None if nombres.modulo_de(&id).is_some() => {
-                Some(Tipo { id: Some(id), marcas: 0, escrito: None })
+                Some(Tipo { id: Some(id), marcas: 0, escrito: None, tras_super: None })
             }
             // `Caja(…)` construye, `Caja.guardar` nombra el tipo.
             None => (g.symbols.get(&id)?.kind != "function")
-                .then_some(Tipo { id: Some(id), marcas: 0, escrito: None }),
+                .then_some(Tipo { id: Some(id), marcas: 0, escrito: None, tras_super: None }),
         }
     }
 
@@ -534,7 +809,7 @@ impl Declarado {
                 return self
                     .metodos
                     .contains_key(id)
-                    .then(|| Tipo { id: Some(id.clone()), marcas, escrito: None });
+                    .then(|| Tipo { id: Some(id.clone()), marcas, escrito: None, tras_super: None });
             };
             // `Alias = Caja`: el nombre es una variable y vale ese tipo.
             let mut tipo = self.encontrar_hasta(g, nombres, valor, tope.checked_sub(1)?)?;
@@ -561,6 +836,7 @@ impl Declarado {
                             id: Some(id_alias.clone()),
                             marcas,
                             escrito: previo,
+                            tras_super: None,
                         }));
                         return Some(fuera);
                     }
@@ -635,6 +911,7 @@ impl Declarado {
                             id: Some(id_alias.clone()),
                             marcas,
                             escrito: previo,
+                            tras_super: None,
                         }));
                         return Some(uno);
                     }
@@ -644,7 +921,7 @@ impl Declarado {
             }
         }
         (id.is_some() || nombres.es_externo(g, &t.rel, modulo, nombre))
-            .then_some(Tipo { id, marcas, escrito: None })
+            .then_some(Tipo { id, marcas, escrito: None, tras_super: None })
     }
 
     /// El tipo de un miembro de `de`: el escrito, o `de` mismo si el miembro
@@ -658,6 +935,7 @@ impl Declarado {
             id: de.id.clone(),
             marcas: (t.ruta.len() - ruta.len()) / ELEMENTO.len(),
             escrito: de.escrito.clone(),
+            tras_super: None,
         })
     }
 
@@ -676,10 +954,111 @@ impl Declarado {
         if tope == 0 {
             return None;
         }
+        // T-RUST-19GA: en Python manda el orden C3 de la clase, con
+        // el mismo tope de distancia que tenía la subida anterior.
+        // Sin orden (inválida o ciclo) no se afirma nada por esta vía.
+        if nombres.orden_c3() {
+            let orden = self.orden.get(id)?.as_ref()?;
+            for entrada in orden.iter().skip(1) {
+                if let Some(dist) = self.distancia.get(id) {
+                    match dist.get(entrada) {
+                        Some(d) if *d <= tope => {}
+                        _ => continue,
+                    }
+                }
+                if let Some(hit) = ver(entrada) {
+                    return Some(hit);
+                }
+            }
+            return None;
+        }
         self.bases.get(id)?.iter().find_map(|b| {
             let base = self.encontrar(g, nombres, b)?;
             self.subiendo(g, nombres, base.id.as_deref()?, ver, tope - 1)
         })
+    }
+
+    /// T-RUST-19GA devolución: recorre `entradas` (ya después del
+    /// dueño) como lo haría un `super()`. Una base externa o
+    /// desconocida marcada antes del acierto bloquea: Python podría
+    /// llamar a la de esa base, que mcview no ve.
+    fn escanear_super<T: Clone>(
+        &self,
+        origen: &str,
+        entradas: &[String],
+        ver: &dyn Fn(&str) -> Option<T>,
+    ) -> Escaneo<T> {
+        for entrada in entradas {
+            if es_externa_marcada(entrada) {
+                return Escaneo::Bloqueado;
+            }
+            if let Some(dist) = self.distancia.get(origen) {
+                match dist.get(entrada) {
+                    Some(d) if *d <= TOPE_BASES => {}
+                    _ => continue,
+                }
+            }
+            if let Some(hit) = ver(entrada) {
+                return Escaneo::Hallado(hit);
+            }
+        }
+        Escaneo::Nada
+    }
+
+    /// T-RUST-19GA: lo primero que `ver` encuentra después de `dueno`
+    /// en el orden de `dueno`; si no hay nada, el primero después de
+    /// `dueno` en el orden de cada clase que hereda de él (directa o
+    /// indirectamente). Solo se afirma si todas las que llegan a
+    /// algo llegan al mismo valor; ante la duda, nada.
+    /// Devolución: una base no resuelta antes del acierto es duda en
+    /// el orden del dueño y en el de cada heredera (anula el acuerdo).
+    fn super_buscar<T: PartialEq + Clone>(
+        &self,
+        nombres: &dyn Nombres,
+        dueno: &str,
+        ver: &dyn Fn(&str) -> Option<T>,
+    ) -> Option<T> {
+        if !nombres.orden_c3() {
+            return None;
+        }
+        if let Some(orden) = self.orden.get(dueno).and_then(|o| o.as_ref()) {
+            match self.escanear_super(dueno, &orden[1..], ver) {
+                Escaneo::Hallado(hit) => return Some(hit),
+                Escaneo::Bloqueado => return None,
+                Escaneo::Nada => {}
+            }
+        }
+        let mut vistos = BTreeSet::from([dueno]);
+        let mut pila = vec![dueno.to_owned()];
+        let mut descendientes: Vec<String> = Vec::new();
+        while let Some(actual) = pila.pop() {
+            for hijo in self.hijos.get(actual.as_str()).into_iter().flatten() {
+                if vistos.insert(hijo.as_str()) {
+                    descendientes.push(hijo.clone());
+                    pila.push(hijo.clone());
+                }
+            }
+        }
+        descendientes.sort();
+        let mut acuerdo: Option<T> = None;
+        for d in &descendientes {
+            let orden_d = self.orden.get(d).and_then(|o| o.as_ref())?;
+            let pos = orden_d.iter().position(|x| x == dueno)?;
+            let hallado = match self.escanear_super(d, &orden_d[pos + 1..], ver) {
+                Escaneo::Hallado(v) => Some(v),
+                // Una heredera con la duda anula el acuerdo entero.
+                Escaneo::Bloqueado => return None,
+                Escaneo::Nada => None,
+            };
+            if let Some(v) = hallado {
+                match &acuerdo {
+                    None => acuerdo = Some(v),
+                    Some(a) if *a == v => {}
+                    Some(_) => return None,
+                }
+            }
+        }
+        acuerdo
     }
 
     fn metodo(&self, g: &Graph, nombres: &dyn Nombres, id: &str, m: &str) -> Option<Vec<String>> {
@@ -732,6 +1111,25 @@ impl Declarado {
                 nombres,
                 &Escrito { rel: rel.to_owned(), ruta: path.clone() },
             ),
+            // T-RUST-19GA: `super()` de la clase que contiene la
+            // llamada; el método se busca tras ella (ver `super_buscar`).
+            Paso::Super { owner_path, .. } => {
+                // Sin dueño encontrado, el `super()` queda de fuera:
+                // no resuelto, nunca afirmado por nombre en otro pase.
+                let mut tipo = match self.encontrar(
+                    g,
+                    nombres,
+                    &Escrito { rel: rel.to_owned(), ruta: owner_path.clone() },
+                ) {
+                    Some(t) => t,
+                    None if nombres.orden_c3() => return Some(Tipo::de_fuera()),
+                    None => return None,
+                };
+                if nombres.orden_c3() {
+                    tipo.tras_super = tipo.id.clone();
+                }
+                Some(tipo)
+            }
             Paso::Field { field, .. } if field == ELEMENTO => {
                 let mut t = actual?;
                 t.marcas = t.marcas.checked_sub(1)?;
@@ -760,6 +1158,32 @@ impl Declarado {
             Paso::Field { .. } if actual.as_ref().is_some_and(Tipo::ajeno) => actual,
             Paso::Field { field, .. } => {
                 let t = actual?;
+                // T-RUST-19GA: tras un `super()`, el campo se busca
+                // después del dueño, no en el dueño mismo.
+                if nombres.orden_c3() {
+                    if let Some(dueno) = t.tras_super.clone() {
+                        let ver = |id: &str| {
+                            self.campos
+                                .get(id)?
+                                .get(field)
+                                .map(|e| (id.to_owned(), e.clone()))
+                        };
+                        // Sin campo tras el dueño: de fuera, no del
+                        // dueño (el método que contiene este paso
+                        // podría llamarse igual que el campo).
+                        let Some((clase, escrito)) = self.super_buscar(nombres, &dueno, &ver)
+                        else {
+                            return Some(Tipo::de_fuera());
+                        };
+                        let de = Tipo {
+                            id: Some(clase),
+                            marcas: 0,
+                            escrito: None,
+                            tras_super: None,
+                        };
+                        return self.miembro(g, nombres, &de, &escrito);
+                    }
+                }
                 let ver = |id: &str| self.campos.get(id)?.get(field).cloned();
                 // Lo propio del alias escrito antes que lo seguido:
                 // si el campo no está detrás de él, vale lo de main.
@@ -791,6 +1215,32 @@ impl Declarado {
             }
             Paso::MethodReturn { method, .. } => {
                 let t = actual?;
+                // T-RUST-19GA: `super().m().…`: el retorno es el del
+                // método que está después del dueño.
+                if nombres.orden_c3() {
+                    if let Some(dueno) = t.tras_super.clone() {
+                        let ver = |id: &str| {
+                            self.metodos
+                                .get(id)?
+                                .get(method)
+                                .map(|ms| (id.to_owned(), ms.clone()))
+                        };
+                        // Sin método tras el dueño: su retorno es de
+                        // fuera, no el del método que contiene el paso.
+                        let Some((clase, metodos)) = self.super_buscar(nombres, &dueno, &ver)
+                        else {
+                            return Some(Tipo::de_fuera());
+                        };
+                        let sid = metodos.first()?;
+                        let de = Tipo {
+                            id: Some(clase),
+                            marcas: 0,
+                            escrito: None,
+                            tras_super: None,
+                        };
+                        return self.miembro(g, nombres, &de, self.valores.get(sid)?);
+                    }
+                }
                 let abre = |t: Tipo| {
                     let n = nombres.de_biblioteca(method, t.marcas)?;
                     Some(Tipo { marcas: t.marcas.checked_sub(n)?, ..t })
@@ -930,6 +1380,19 @@ impl Declarado {
             let Some(tipo) = tipo else { continue };
             // Los métodos de un tipo candidato; `None`: sin respuesta.
             let metodos_de = |tipo: &Tipo| -> Option<Vec<String>> {
+                // T-RUST-19GA: tras un `super()`, el método es el
+                // primero después del dueño (ver `super_buscar`).
+                if nombres.orden_c3() {
+                    if let Some(dueno) = tipo.tras_super.as_deref() {
+                        let ver = |id: &str| self.metodos.get(id)?.get(&d.method).cloned();
+                        // Sin acierto tras el dueño: vacío (el tipo se
+                        // conoce y no es del proyecto), no `None`. Con
+                        // `None` el sitio caía al reparto por nombre y
+                        // el único homónimo —a menudo el método que
+                        // contiene la llamada— salía firme.
+                        return Some(self.super_buscar(nombres, dueno, &ver).unwrap_or_default());
+                    }
+                }
                 match tipo.id.as_deref() {
                     None => Some(Vec::new()),
                     Some(id) if nombres.modulo_de(id).is_some() => {
@@ -952,14 +1415,20 @@ impl Declarado {
                                 |id: &str| self.campos.get(id)?.get(&d.method).map(|_| ());
                             let es_campo =
                                 self.subiendo(g, nombres, id, &campo, TOPE_BASES).is_some();
-                            let abajo = if es_campo {
+                            // T-RUST-19GA: con el orden inválido o en
+                            // ciclo no se afirma nada por esta vía.
+                            let sin_orden = nombres.orden_c3()
+                                && matches!(self.orden.get(id), Some(None));
+                            let abajo = if es_campo || sin_orden {
                                 BTreeSet::new()
                             } else {
                                 self.bajando(id, &d.method)
                             };
                             match abajo.len() {
                                 1 => Some(abajo.into_iter().map(str::to_owned).collect()),
-                                0 if self.cerrado(g, nombres, id, TOPE_BASES) => {
+                                0 if sin_orden
+                                    || self.cerrado(g, nombres, id, TOPE_BASES) =>
+                                {
                                     Some(Vec::new())
                                 }
                                 _ => None,
@@ -1747,5 +2216,9 @@ impl Nombres for NombresPy<'_> {
 
     fn modulo_de<'b>(&self, id: &'b str) -> Option<&'b str> {
         id.strip_prefix(MODULO)
+    }
+
+    fn orden_c3(&self) -> bool {
+        true
     }
 }

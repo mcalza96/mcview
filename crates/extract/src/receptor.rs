@@ -22,6 +22,10 @@ pub(crate) const ELEMENTO: &str = "[]";
 pub(crate) const BASE: &str = "<base>";
 /// `DeclField::variant` de un tipo cuyos métodos pone otro: una interfaz.
 pub(crate) const ABIERTO: &str = "<abierto>";
+/// Ruta de una base que no es un nombre (`class M(make())`): viaja como
+/// `<base>` con esta ruta para ocupar su posición; el grafo la marca
+/// como desconocida ahí, igual que una base externa.
+pub(crate) const DESCONOCIDA: &str = "<desconocida>";
 /// `DeclField::variant` de un trait: se conoce entero, pero llamar a uno de
 /// sus métodos despacha a quien lo implemente.
 pub(crate) const RASGO: &str = "<rasgo>";
@@ -262,6 +266,14 @@ pub(crate) fn raiz(tipo: &str) -> Cadena {
     vec![ReceiverStep::Root {
         name: nombre_de(tipo).to_owned(),
         path: tipo.to_owned(),
+    }]
+}
+
+/// La cadena de `super()` en un método de la clase `tipo`.
+pub(crate) fn tras_super(tipo: &str) -> Cadena {
+    vec![ReceiverStep::Super {
+        owner: nombre_de(tipo).to_owned(),
+        owner_path: tipo.to_owned(),
     }]
 }
 

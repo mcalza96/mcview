@@ -4523,6 +4523,9 @@ fn evaluar_cadena(
             Step::FreeReturn { name, module, unwrapped } => {
                 retorno_libre(g, idx, ctx, rets, name, module, *unwrapped, Some(rel))?
             }
+            // T-RUST-19GA: solo Python emite este paso, y esta
+            // cadena es la de Rust.
+            Step::Super { .. } => return None,
         });
     }
     cur
@@ -4562,7 +4565,7 @@ fn tipo_de_receptor_diferido(
                 };
                 tipos.insert(tipo);
                 resoluciones.insert(match d.steps.first() {
-                    Some(Step::Root { .. }) => "annotation",
+                    Some(Step::Root { .. } | Step::Super { .. }) => "annotation",
                     Some(Step::Field { .. }) => "field",
                     Some(Step::FreeReturn { .. } | Step::MethodReturn { .. }) => "return",
                     Some(Step::AssocReturn {

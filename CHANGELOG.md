@@ -7,17 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.7] - 2026-12-28
+
+`--impact` and `--orient` miss fewer users in Rust and claim fewer false ones
+in Python. An agent that reads code from the terminal now gets the same
+orientation as one that uses its read tool.
+
+On six projects per language that had not been used to tune mcview, compared
+with rust-analyzer and pyright, `--impact` went from .884 precision and .851
+coverage to .887 and .888 in Rust, and from .850 and .892 to .860 and .894 in
+Python. No agents were measured for this version.
+
 ### Added
 
-- `mcview hook`: a terminal command that reads a code file (`cat`, `grep`, `sed -n`, ...) now gets the same first-read orientation as the `Read` tool, once per file per session; `MCVIEW_HOOK_READS=0` turns it off and a write in the same command still wins.
+- `mcview hook`: a terminal command that reads a code file (`cat`, `grep`,
+  `sed -n` and others) gets the same orientation as the `Read` tool, once per
+  file and session. `MCVIEW_HOOK_READS=0` turns it off.
 
 ### Fixed
 
-- Python: a constructor called at module level (or in a class body) now counts as a firm use of its `__init__` (its own or inherited), attributed to the file and line of the site.
-- Python: `x.m()` no longer firmly resolves by unique name to a function nested inside another function, nor to a project class method when `x` certainly comes from outside the project; both stay visible as `by-name-only` doubts.
-- Python: an author-written annotation now keeps its type when a later assignment has no known type, and nested containers (`dict[str, dict[str, T]]`, `list[dict[...]]`) are followed through subscripts, `.get()`, `.values()`, `.items()` and iteration.
-- Rust: a builder chain starting at `Type::new()` now stays firm when the type comes from the root package's library as seen from `examples/`, `tests/` or a binary, or from another workspace crate, including generic types written with a turbofish.
-- Rust: a generic function passed as a value (`path::f::<T>` or `f::<T>`) now counts as a use, like the same path without `::<T>`.
+- Python: calling a class at module level counts as a use of its `__init__`,
+  its own or inherited.
+- Python: `x.m()` no longer links firmly to a project method just because it is
+  the only one with that name, when `x` comes from another package. It never
+  links firmly to a function nested inside another one. Both are still listed
+  as links by name only.
+- Python: a written annotation keeps its type when a later assignment has no
+  known type, and nested containers (`dict[str, dict[str, T]]`) are followed.
+- Rust: a builder chain that starts at `Type::new()` keeps its type when `Type`
+  comes from another crate of the workspace, or from the package's library as
+  seen from `examples/`, `tests/` or a binary.
+- Rust: a generic function passed as a value (`path::f::<T>`) counts as a use.
 
 ## [0.7.6] - 2026-12-28
 

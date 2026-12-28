@@ -80,6 +80,12 @@ pub fn f4_gen() { let (a, _b) = gen_par19gg(Uno19gg::nuevo19gg()); a.comun19gg()
 pub fn par_num19gg() -> (u32, Uno19gg) { (1, Uno19gg::nuevo19gg()) }\n\
 pub fn trio19gg() -> (Uno19gg, Uno19gg, Dos19gg) { (Uno19gg::nuevo19gg(), Uno19gg::nuevo19gg(), Dos19gg) }\n\
 pub fn f4_primitivo() { let (_n, b) = par_num19gg(); b.comun19gg(); }\n\
+pub fn f4_guion() { let (_, b) = par19gg(); b.comun19gg(); }\n\
+pub fn f4_guion_lit() { let (_, b) = (Uno19gg::nuevo19gg(), Dos19gg::nuevo19gg()); b.comun19gg(); }\n\
+pub struct Pareja19gg(pub Uno19gg, pub Dos19gg);\n\
+pub fn f4_guion_struct(p: Pareja19gg) { let Pareja19gg(_, b) = p; b.comun19gg(); }\n\
+pub fn f4_guion_mapa(m: std::collections::HashMap<u8, Dos19gg>) { for (_, v) in m { v.comun19gg(); } }\n\
+pub fn f4_guion_mapa_tupla(m: std::collections::HashMap<u8, Pareja19gg>) { for (_, v) in m { v.comun19gg(); } }\n\
 pub fn f4_resto() { let (.., z) = trio19gg(); z.comun19gg(); }\n\
 pub fn f4_clausura() { let f = || par19gg(); let (a, _b) = f(); a.comun19gg(); }\n";
 
@@ -231,6 +237,12 @@ fn forma4_tupla_desarmada() {
     // Un elemento primitivo no anula al otro; tras `..` no se sabe el lugar.
     firme_uno_lib(&p.0, "src/lib.rs:f4_primitivo");
     dudoso(&p.0, "src/lib.rs:f4_resto");
+    // `_` ocupa su lugar aunque no ligue nada.
+    for s in ["f4_guion", "f4_guion_lit", "f4_guion_struct", "f4_guion_mapa"] {
+        firme_dos_lib(&p.0, &format!("src/lib.rs:{s}"));
+    }
+    // `v` es la pareja, no uno de sus campos.
+    dudoso(&p.0, "src/lib.rs:f4_guion_mapa_tupla");
     // Elemento genérico y llamada por clausura sin firma: no se afirma.
     dudoso(&p.0, "src/lib.rs:f4_gen");
     dudoso(&p.0, "src/lib.rs:f4_clausura");

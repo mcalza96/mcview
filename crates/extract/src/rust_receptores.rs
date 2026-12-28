@@ -262,6 +262,23 @@ fn cotas_de(n: Node) -> Vec<(Node, Node)> {
         .collect()
 }
 
+/// Las partes de un patrón de tupla, cada una con su lugar. Se cuentan las
+/// comas porque `_` no es un nodo con nombre: en `(_, b)`, `b` es la segunda.
+/// Tras un `..` el lugar no se sabe.
+fn con_lugar(n: Node<'_>) -> Vec<(Option<usize>, Node<'_>)> {
+    let mut lugar = Some(0);
+    let mut out = Vec::new();
+    for c in crate::children_of(n) {
+        match c.kind() {
+            "," => lugar = lugar.map(|l| l + 1),
+            "remaining_field_pattern" => lugar = None,
+            _ if c.is_named() && !c.is_extra() => out.push((lugar, c)),
+            _ => {}
+        }
+    }
+    out
+}
+
 fn es_tipo(nombre: &str) -> bool {
     nombre.starts_with(|c: char| c.is_ascii_uppercase())
 }
@@ -1013,16 +1030,16 @@ impl<'a> Pase<'a> {
             "tuple_struct_pattern" => {
                 let tipo = n.child_by_field_name("type");
                 let segs = tipo.and_then(|t| self.segmentos(t)).unwrap_or_default();
-                let resto = nombrados(n).into_iter().filter(|c| Some(*c) != tipo);
+                let resto = con_lugar(n).into_iter().filter(|(_, c)| Some(*c) != tipo);
                 match segs.last().map(String::as_str) {
                     Some("Some" | "Ok") => {
                         let uno = valor.and_then(receptor::elemento);
-                        resto.for_each(|c| self.patron(c, uno.clone(), out));
+                        resto.for_each(|(_, c)| self.patron(c, uno.clone(), out));
                     }
                     _ => {
                         let dueno = self.tipo_y_variante(&segs);
-                        for (i, c) in resto.enumerate() {
-                            let campo = dueno.as_ref().and_then(|(t, variante)| {
+                        for (i, c) in resto {
+                            let campo = dueno.as_ref().zip(i).and_then(|((t, variante), i)| {
                                 let campo = format!("{variante}{i}");
                                 receptor::campo_de_patron(receptor::raiz(t), &campo, i)
                             });
@@ -1048,13 +1065,10 @@ impl<'a> Pase<'a> {
             "tuple_pattern" => {
                 // T-RUST-19GG: cada parte toma el elemento de su lugar.
                 // Tras un `..` ya no se sabe el lugar.
-                let partes = nombrados(n);
-                let resto = partes.iter().position(|c| c.kind() == "remaining_field_pattern");
-                for (i, c) in partes.into_iter().enumerate() {
-                    let campo = valor
-                        .clone()
-                        .filter(|_| resto.is_none_or(|r| i < r))
-                        .and_then(|v| receptor::campo_de_patron(v, &i.to_string(), i));
+                for (i, c) in con_lugar(n) {
+                    let campo = valor.clone().zip(i).and_then(|(v, i)| {
+                        receptor::campo_de_patron(v, &i.to_string(), i)
+                    });
                     self.patron(c, campo, out);
                 }
             }
@@ -1064,12 +1078,12 @@ impl<'a> Pase<'a> {
 
     /// `(i, x)` sobre un mapa o un `enumerate`: el segundo es el elemento.
     fn patron_de_par(&self, n: Node<'a>, uno: Option<Cadena>, out: &mut Ligaduras<'a>) {
-        match (n.kind(), nombrados(n).as_slice()) {
-            ("tuple_pattern", [clave, valor]) => {
-                self.patron(*clave, None, out);
-                self.patron(*valor, uno, out);
-            }
-            _ => self.patron(n, uno, out),
+        let comas = crate::children_of(n).iter().filter(|c| c.kind() == ",").count();
+        if n.kind() != "tuple_pattern" || comas != 1 {
+            return self.patron(n, uno, out);
+        }
+        for (i, c) in con_lugar(n) {
+            self.patron(c, uno.clone().filter(|_| i == Some(1)), out);
         }
     }
 
@@ -1087,8 +1101,10 @@ impl<'a> Pase<'a> {
         let mut out = Vec::new();
         if let (Some(v), None) = (valor, n.child_by_field_name("type")) {
             if (patron.kind(), v.kind()) == ("tuple_pattern", "tuple_expression") {
-                for (p, v) in nombrados(patron).into_iter().zip(nombrados(v)) {
-                    let cadena_v = self.expresion(v, HONDO);
+                let valores = nombrados(v);
+                for (i, p) in con_lugar(patron) {
+                    let v = i.and_then(|i| valores.get(i));
+                    let cadena_v = v.and_then(|v| self.expresion(*v, HONDO));
                     self.patron(p, cadena_v, &mut out);
                 }
                 return self.ligar_todas(out);

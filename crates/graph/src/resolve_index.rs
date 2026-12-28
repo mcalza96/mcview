@@ -568,6 +568,29 @@ impl ResolveIndex {
         self.dueno.contains_key(&id)
     }
 
+    /// T-RUST-19GE (B1): función definida dentro de otra función (su
+    /// contenedor inmediato en Python es una función, no una clase).
+    /// Un nombre así nunca se alcanza con un punto (`x.m()`), aunque
+    /// sea el único candidato: solo vale pelado desde su propio cuerpo.
+    pub(crate) fn es_anidada_en_funcion(&self, id: SymId) -> bool {
+        self.props[id as usize].es_funcion
+            && self
+                .dentro_de
+                .get(&id)
+                .is_some_and(|&p| self.props[p as usize].es_funcion)
+    }
+
+    /// T-RUST-19GE (B2): método de una clase Python (su contenedor
+    /// inmediato es una clase). Los dueños de Python no llegan a
+    /// `Graph::dueno`, así que el método se reconoce por contención.
+    pub(crate) fn es_metodo_de_clase(&self, id: SymId) -> bool {
+        self.props[id as usize].es_funcion
+            && self
+                .dentro_de
+                .get(&id)
+                .is_some_and(|&p| self.props[p as usize].es_clase)
+    }
+
     pub(crate) fn sym_key(&self, id: SymId) -> &str {
         self.intern.resolve(id)
     }

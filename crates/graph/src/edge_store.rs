@@ -40,6 +40,13 @@ pub(crate) struct EdgeStore {
     /// (referencias, nivel de módulo bajo la clave del archivo), en
     /// el mismo orden de aparición; van a un campo aparte del grafo.
     pub marked_sites: HashMap<SymId, Vec<CallSiteRow>>,
+    /// T-RUST-19GE (A): llamadas reales sin dueño (nivel de módulo),
+    /// bajo la clave de archivo internada. Las filas marcadas de módulo
+    /// no distinguen una llamada de una referencia, y solo una llamada
+    /// a una clase construye su `__init__`; esta lista temporal, que se
+    /// materializa para `enlazar_init_py` y no llega al grafo público,
+    /// guarda solo las invocaciones reales enlazadas en firme.
+    pub module_call_sites: HashMap<SymId, Vec<CallSiteRow>>,
     // El archivo también es un id internado: la clave String se arma una
     // sola vez al materializar, no en cada sitio.
     pub module_refs: HashMap<SymId, HashSet<SymId>>,
@@ -70,6 +77,7 @@ pub(crate) fn materialize_edges(
     out_smod: &mut BTreeMap<String, BTreeSet<String>>,
     out_sites: &mut BTreeMap<String, Vec<crate::CallSite>>,
     out_marked: &mut BTreeMap<String, Vec<crate::CallSite>>,
+    out_module_calls: &mut BTreeMap<String, Vec<crate::CallSite>>,
 ) {
     let s = |id: SymId| intern.resolve(id).to_owned();
     volcar(es.edges, intern, out_edges);
@@ -105,6 +113,25 @@ pub(crate) fn materialize_edges(
     }
     for (o, rows) in es.marked_sites {
         out_marked.insert(
+            s(o),
+            rows.into_iter()
+                .map(|r| crate::CallSite {
+                    line: r.line,
+                    name: r.name,
+                    resolution: r.resolution,
+                    receiver_type: r.receiver_type,
+                    proof: r.proof,
+                    strong: r.strong,
+                    not_call: r.not_call,
+                    targets: r.chosen.iter().map(|&d| s(d)).collect(),
+                    weak_targets: r.extra.iter().map(|&d| s(d)).collect(),
+                })
+                .collect(),
+        );
+    }
+    // T-RUST-19GE (A): las llamadas reales de nivel de módulo, igual.
+    for (o, rows) in es.module_call_sites {
+        out_module_calls.insert(
             s(o),
             rows.into_iter()
                 .map(|r| crate::CallSite {

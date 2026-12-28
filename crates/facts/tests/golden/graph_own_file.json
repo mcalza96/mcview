@@ -4978,7 +4978,6 @@
       "extraction/core.py:685:_alive_fixpoint"
     ],
     "extraction/core.py:724:_fingerprint": [
-      "extraction/core.py:101:visit",
       "extraction/core.py:239:_Anonymizer"
     ],
     "extraction/core.py:737:_def_of": [
@@ -12627,10 +12626,6 @@
       ]
     ],
     "extraction/core.py:724:_fingerprint": [
-      [
-        735,
-        "extraction/core.py:101:visit"
-      ],
       [
         735,
         "extraction/core.py:239:_Anonymizer"

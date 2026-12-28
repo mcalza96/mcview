@@ -244,6 +244,11 @@ struct Tipo {
     /// no se busca en `id` mismo, sino tras ese dueño en el orden de
     /// la clase que corre (o en el de sus herederas, si es mezcla).
     tras_super: Option<String>,
+    /// T-RUST-19GG: los elementos escritos de una tupla (`(A, B)` de una
+    /// firma o de un campo), cada uno con el archivo que lo escribió.
+    /// `Some` solo en ese tipo sin `id`: el paso de campo numérico elige
+    /// el elemento, como el campo `i` de un tipo tupla.
+    elementos: Option<Vec<Escrito>>,
 }
 
 impl Tipo {
@@ -260,7 +265,14 @@ impl Tipo {
     /// Un tipo de fuera sin contenedor: lo que sale de un `super()`
     /// que esta vía no resuelve, para que ningún otro pase lo afirme.
     fn de_fuera() -> Tipo {
-        Tipo { id: None, marcas: 0, contenedores: Vec::new(), escrito: None, tras_super: None }
+        Tipo {
+            id: None,
+            marcas: 0,
+            contenedores: Vec::new(),
+            escrito: None,
+            tras_super: None,
+            elementos: None,
+        }
     }
 
     /// El archivo, si es un módulo usado como objeto.
@@ -314,6 +326,36 @@ fn partir_generico<'a>(ruta: &'a str) -> (&'a str, Vec<&'a str>) {
         args.push(&dentro[desde..]);
     }
     (&ruta[..inicio], args)
+}
+
+/// T-RUST-19GG: parte una tupla escrita (`(elem1,elem2)`, como la
+/// codifica el extractor en `tipo`) en sus elementos tal como se
+/// escribieron. Las comas dentro de `()`, `[]` o `<>` no separan.
+/// `None` si no es una tupla con al menos un elemento.
+fn partir_tupla(ruta: &str) -> Option<Vec<&str>> {
+    let dentro = ruta.strip_prefix('(')?.strip_suffix(')')?;
+    if dentro.trim().is_empty() {
+        return None;
+    }
+    let mut elems = Vec::new();
+    let mut profundidad = 0i32;
+    let mut desde = 0usize;
+    for (i, c) in dentro.char_indices() {
+        match c {
+            '(' | '[' | '<' => profundidad += 1,
+            ')' | ']' | '>' => profundidad -= 1,
+            ',' if profundidad == 0 => {
+                elems.push(dentro[desde..i].trim());
+                desde = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if profundidad != 0 {
+        return None;
+    }
+    elems.push(dentro[desde..].trim());
+    elems.iter().all(|e| !e.is_empty()).then_some(elems)
 }
 
 /// Solo la cabeza de un tipo con argumentos, sin partir nada más:
@@ -840,6 +882,7 @@ impl Declarado {
                     contenedores: Vec::new(),
                     escrito: None,
                     tras_super: None,
+                    elementos: None,
                 });
         };
         match self.valores.get(&id) {
@@ -850,6 +893,7 @@ impl Declarado {
                 contenedores: Vec::new(),
                 escrito: None,
                 tras_super: None,
+                elementos: None,
             }),
             // `Caja(…)` construye, `Caja.guardar` nombra el tipo.
             None => (g.symbols.get(&id)?.kind != "function").then_some(Tipo {
@@ -858,6 +902,7 @@ impl Declarado {
                 contenedores: Vec::new(),
                 escrito: None,
                 tras_super: None,
+                elementos: None,
             }),
         }
     }
@@ -876,6 +921,25 @@ impl Declarado {
         let contenedores = contenedores_de(&t.ruta);
         let ruta = &t.ruta[contenedores.len() * ELEMENTO.len()..];
         let marcas = contenedores.len();
+        // T-RUST-19GG: una tupla escrita es un tipo sin símbolo cuyos
+        // elementos quedan guardados con el archivo que los escribió;
+        // el paso de campo numérico los recoge en `paso`. Las marcas de
+        // contenedor de fuera quedan puestas, como en cualquier tipo.
+        if let Some(elems) = partir_tupla(ruta) {
+            return Some(Tipo {
+                id: None,
+                marcas,
+                contenedores: contenedores.clone(),
+                escrito: None,
+                tras_super: None,
+                elementos: Some(
+                    elems
+                        .into_iter()
+                        .map(|e| Escrito { rel: t.rel.clone(), ruta: e.to_owned() })
+                        .collect(),
+                ),
+            });
+        }
         // T-RUST-19FZ: los argumentos de un alias ajeno viajan entre
         // `<…>`; la cabeza es lo que se busca, los argumentos se
         // sustituyen en la definicion mas abajo (solo si lo
@@ -899,6 +963,7 @@ impl Declarado {
                     contenedores: contenedores.clone(),
                     escrito: None,
                     tras_super: None,
+                    elementos: None,
                 });
             };
             // `Alias = Caja`: el nombre es una variable y vale ese tipo.
@@ -928,6 +993,7 @@ impl Declarado {
                             contenedores: contenedores.clone(),
                             escrito: previo,
                             tras_super: None,
+                            elementos: None,
                         }));
                         return Some(fuera);
                     }
@@ -1004,6 +1070,7 @@ impl Declarado {
                             contenedores: contenedores.clone(),
                             escrito: previo,
                             tras_super: None,
+                            elementos: None,
                         }));
                         return Some(uno);
                     }
@@ -1018,6 +1085,7 @@ impl Declarado {
             contenedores,
             escrito: None,
             tras_super: None,
+            elementos: None,
         })
     }
 
@@ -1035,6 +1103,7 @@ impl Declarado {
             contenedores,
             escrito: de.escrito.clone(),
             tras_super: None,
+            elementos: None,
         })
     }
 
@@ -1246,6 +1315,27 @@ impl Declarado {
                 }
                 Some(t)
             }
+            // T-RUST-19GG: el elemento `i` de una tupla escrita. Solo
+            // sin contenedores pendientes (el `?`/`[]` ya abrió el suyo)
+            // y solo si el índice escrito y el campo numérico coinciden;
+            // fuera de rango no hay respuesta, nunca un nombre suelto.
+            Paso::Field { field, index }
+                if actual.as_ref().is_some_and(|t| t.elementos.is_some()) =>
+            {
+                let t = actual?;
+                if t.marcas != 0 {
+                    return None;
+                }
+                let por_campo: Option<usize> = field.parse().ok();
+                let i = match (index, por_campo) {
+                    (Some(i), Some(j)) if *i as usize == j => j,
+                    (Some(i), None) => *i as usize,
+                    (None, Some(j)) => j,
+                    _ => return None,
+                };
+                let elem = t.elementos.as_ref()?.get(i).filter(|e| e.ruta != "_")?;
+                self.encontrar(g, nombres, elem)
+            }
             Paso::Field { field: miembro, .. } | Paso::MethodReturn { method: miembro, .. }
                 if actual.as_ref().is_some_and(|t| t.en_modulo(nombres).is_some()) =>
             {
@@ -1286,6 +1376,7 @@ impl Declarado {
                             contenedores: Vec::new(),
                             escrito: None,
                             tras_super: None,
+                            elementos: None,
                         };
                         return self.miembro(g, nombres, &de, &escrito);
                     }
@@ -1344,6 +1435,7 @@ impl Declarado {
                             contenedores: Vec::new(),
                             escrito: None,
                             tras_super: None,
+                            elementos: None,
                         };
                         return self.miembro(g, nombres, &de, self.valores.get(sid)?);
                     }
@@ -1509,6 +1601,9 @@ impl Declarado {
                     }
                 }
                 match tipo.id.as_deref() {
+                    // Una tupla en el lugar de un receptor es un patrón que
+                    // no se desarmó: no se sabe, y no «es de fuera».
+                    None if tipo.elementos.is_some() => None,
                     None => Some(Vec::new()),
                     Some(id) if nombres.modulo_de(id).is_some() => {
                         // `modulo.f`: lo que declara ese archivo.

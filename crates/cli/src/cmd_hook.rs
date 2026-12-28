@@ -102,6 +102,12 @@ const SHELL_TOOLS: &[&str] = &[
     "run_terminal_cmd",
 ];
 
+/// Shell commands that read files as operands (T-RUST-19GD): `sed` counts
+/// only without `-i`, which is a write and stays with the write path.
+const SHELL_READ_COMMANDS: &[&str] = &[
+    "cat", "head", "tail", "sed", "awk", "nl", "less", "grep", "egrep", "fgrep", "rg",
+];
+
 /// Input keys that name the file, across the same harnesses.
 const PATH_KEYS: &[&str] = &[
     "file_path",
@@ -123,7 +129,10 @@ hooks: a file oriented on read is not repeated on edit) or on an edit
 (orientation of the file, once per session; for a new
 Python file, what already exists with that shape). PreToolUse on a shell
 command: the first file the command will write that this session has not
-seen yet, if the command names one (`sed -i`, `>`, heredocs, python).
+seen yet, if the command names one (`sed -i`, `>`, heredocs, python); when
+there is no such write to orient, the first code file the command will
+read (`cat`, `head`, `sed -n`, `grep`, `rg`, ...), once per session and
+shared with the read and edit hooks (MCVIEW_HOOK_READS=0 turns it off).
 PreCompact/PostCompact
 (reset: PreCompact cannot add context to the model, so the reminder rides on
 the next SessionStart; Claude Code also resets on SessionStart after a
@@ -135,7 +144,8 @@ the hook reads the main checkout's index and says when your copy differs,
 dropping the symbols your copy already deleted.
 MCVIEW_HOOK_VERBOSE=1 restores the full format: the liveness line always and
 the caveat on every orientation.
-MCVIEW_HOOK_READS=0 turns the read hook off (edits still orient).
+MCVIEW_HOOK_READS=0 turns the read hooks off (the Read tool and terminal
+reads; edits and shell writes still orient).
 Fail-open: any error or a view slower than MCVIEW_HOOK_TIMEOUT_MS
 (default 3000) prints nothing and lets the agent go on.
 Speed: orientations are stored in .mcview/hooks/orient/ next to the index and
@@ -532,8 +542,11 @@ fn before_read(
 }
 
 /// Before a shell command: parse the paths it will write and orient the
-/// first existing file this session has not seen yet. Uses the same once-
-/// per-file keys and worktree roots as [`after_shell`].
+/// first existing file this session has not seen yet. When there is no
+/// write to orient, the first code file it will read gets the same
+/// orientation instead (T-RUST-19GD), one per command and with the same
+/// once-per-file keys as [`before_read`]. Uses the same worktree roots
+/// as [`after_shell`].
 fn before_shell(
     input: &Value,
     cwd: &Path,
@@ -546,6 +559,10 @@ fn before_shell(
         return None;
     }
     let command = input["tool_input"]["command"].as_str().filter(|c| !c.is_empty())?;
+    // One budget for the whole command, write attempt included: each view
+    // gets only what is left, and an exhausted budget stays silent.
+    let started = std::time::Instant::now();
+    let total = budget();
     let repos = shell_repos(command, cwd, cfg_path, root);
     // Every target is walked even after the one to orient is found: the
     // files the command creates must be on record before `after_shell` runs.
@@ -565,10 +582,54 @@ fn before_shell(
             first = Some((cfg, repo, rel, abs, key));
         }
     }
-    let (cfg, repo, rel, abs, key) = first?;
-    let index = Index::locate(cfg, repo)?;
-    state.mark(&key);
-    orient_file(&index, &rel, &abs, None, budget(), state)
+    if let Some((cfg, repo, rel, abs, key)) = first {
+        if let Some(index) = Index::locate(cfg, repo) {
+            let Some(left) = remaining_budget(started, total) else {
+                return None;
+            };
+            // Marked before the view runs, like an edit.
+            state.mark(&key);
+            if let Some(text) = orient_file(&index, &rel, &abs, None, left, state) {
+                return Some(text);
+            }
+        }
+    }
+    // No write to orient (none named, every one already seen or created
+    // here, or the first write would not orient): orient the first code
+    // file the command will read that this session has not seen, under
+    // the same rules as `before_read`.
+    if !reads_enabled() {
+        return None;
+    }
+    for (eff_cwd, target) in shell_targets(command, cwd, reads_in_segment) {
+        let abs = absolute_under(&eff_cwd, &target);
+        if !abs.is_file() || mcview_extract::language_for_path(&abs).is_none() {
+            continue;
+        }
+        let Some((cfg, repo, rel)) = repos
+            .iter()
+            .find_map(|(cfg, r)| Some((cfg, r, relative_to(r, &abs)?)))
+        else {
+            continue;
+        };
+        let key = seen_key(repo, &rel);
+        if state.seen(&key) || state.created(&key) {
+            continue;
+        }
+        let Some(index) = Index::locate(cfg, repo) else {
+            continue;
+        };
+        // Not attempted when the budget is spent, so it is not marked seen.
+        let Some(left) = remaining_budget(started, total) else {
+            return None;
+        };
+        state.mark(&key);
+        if let Some(text) = orient_file(&index, &rel, &abs, None, left, state) {
+            return Some(text);
+        }
+        // A file that would not orient gives way to the next operand.
+    }
+    None
 }
 
 /// Repositories a shell command may write into: the hook's `cwd` plus every
@@ -597,6 +658,17 @@ fn shell_repos(
 /// `(effective cwd, relative path)` of each file a shell command may write,
 /// in the order they appear. Read-only commands return an empty list.
 pub(crate) fn shell_write_targets(command: &str, cwd: &Path) -> Vec<(PathBuf, String)> {
+    shell_targets(command, cwd, writes_in_segment)
+}
+
+/// The one walk over a command's segments: `cd` moves the effective cwd,
+/// assigned variables are settled, and `extract` pulls each segment's
+/// paths (writes, or read operands) in the order they appear.
+fn shell_targets(
+    command: &str,
+    cwd: &Path,
+    extract: fn(&str) -> Vec<String>,
+) -> Vec<(PathBuf, String)> {
     let home = home_dir();
     let mut vars: HashMap<String, String> = HashMap::new();
     let mut out = Vec::new();
@@ -612,7 +684,7 @@ pub(crate) fn shell_write_targets(command: &str, cwd: &Path) -> Vec<(PathBuf, St
             here = next;
             continue;
         }
-        for path in writes_in_segment(&expanded) {
+        for path in extract(&expanded) {
             out.push((here.clone(), path));
         }
     }
@@ -1078,6 +1150,74 @@ fn writes_in_segment(segment: &str) -> Vec<String> {
     out.extend(redirect_write_paths(segment));
     out.extend(tee_write_paths(segment));
     out.extend(sed_write_paths(segment));
+    out
+}
+
+/// Words a single shell segment may read as files: the operands of each
+/// reading command in its pipeline. Only the head of a heredoc counts (its
+/// body is stdin). Words that name no file are left in: the caller keeps
+/// only existing files in a known language, so option values and
+/// wildcards need no parsing here.
+fn reads_in_segment(segment: &str) -> Vec<String> {
+    let chars: Vec<char> = segment.chars().collect();
+    let head_end = heredoc_body_start(&chars).unwrap_or(chars.len());
+    let words = shell_words(&chars[..head_end].iter().collect::<String>());
+    words
+        .split(|w| w == "|" || w == "||")
+        .flat_map(read_operands)
+        .collect()
+}
+
+/// Operands of one pipeline stage, past leading `VAR=x` assignments and a
+/// `timeout N` prefix. The first plain word of `grep`, `sed` and `awk` is
+/// the pattern, never a file, unless `-e`/`-f` already gave it. `sed -i`
+/// writes, so it belongs to [`writes_in_segment`].
+fn read_operands(stage: &[String]) -> Vec<String> {
+    let mut words = stage.iter().skip_while(|w| {
+        *w == "timeout" || w.starts_with(|c: char| c == '-' || c.is_ascii_digit()) || w.contains('=')
+    });
+    let cmd = words.next().map_or("", |w| w.rsplit('/').next().unwrap_or(w));
+    if !SHELL_READ_COMMANDS.contains(&cmd) {
+        return Vec::new();
+    }
+    let mut pattern_pending = matches!(cmd, "grep" | "egrep" | "fgrep" | "rg" | "sed" | "awk");
+    let mut out = Vec::new();
+    while let Some(word) = words.next() {
+        // `> f`, `>f`, `2>> f`, `2>&1`: a written file, not an operand.
+        let redirect = word.trim_start_matches(|c: char| c == '&' || c.is_ascii_digit());
+        if redirect.starts_with('>') {
+            if matches!(redirect, ">" | ">>" | ">|") {
+                words.next();
+            }
+            continue;
+        }
+        let Some(option) = word.strip_prefix('-') else {
+            if !std::mem::take(&mut pattern_pending) {
+                out.push(word.clone());
+            }
+            continue;
+        };
+        if cmd == "sed" && (option.starts_with('i') || option.starts_with("-in-place")) {
+            return Vec::new();
+        }
+        // `-e X`, `-eX`, `-ne X`, `--regexp X`, `--regexp=X`.
+        let (gives, separate) = match option.strip_prefix('-') {
+            Some(long) => {
+                let name = long.split('=').next().unwrap_or(long);
+                (matches!(name, "regexp" | "expression" | "file"), name == long)
+            }
+            None => {
+                let at = option.find(['e', 'f']);
+                (at.is_some(), at == Some(option.len() - 1))
+            }
+        };
+        if gives {
+            pattern_pending = false;
+            if separate {
+                words.next();
+            }
+        }
+    }
     out
 }
 
@@ -2033,7 +2173,15 @@ fn budget() -> Duration {
     Duration::from_millis(ms)
 }
 
-/// The read hook runs unless `MCVIEW_HOOK_READS=0`; edits are unaffected.
+/// What is left of one command's total budget, or `None` when it is spent.
+fn remaining_budget(started: std::time::Instant, total: Duration) -> Option<Duration> {
+    total
+        .checked_sub(started.elapsed())
+        .filter(|left| !left.is_zero())
+}
+
+/// The read hooks (Read tool and terminal reads) run unless
+/// `MCVIEW_HOOK_READS=0`; edits and shell writes are unaffected.
 fn reads_enabled() -> bool {
     std::env::var("MCVIEW_HOOK_READS").map_or(true, |v| v.trim() != "0")
 }

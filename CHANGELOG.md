@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `mcview hook`: a terminal command that reads a code file (`cat`, `grep`, `sed -n`, ...) now gets the same first-read orientation as the `Read` tool, once per file per session; `MCVIEW_HOOK_READS=0` turns it off and a write in the same command still wins.
+
 ## [0.7.6] - 2026-12-28
 
 `--orient` says why each use counts, and `--exists` and `--diff` find more

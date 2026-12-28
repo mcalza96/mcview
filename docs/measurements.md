@@ -268,6 +268,42 @@ application as the first task. The question: for five functions, list the files 
   though the difference could be chance (p = 0.12). Its answer missed uses and rejected some ways of
   writing a target. The build in the table has both fixed.
 
+#### Who uses a function, in two Go projects
+
+Measured on 2026-12-28 with an opencode agent running Hy4 flash, on
+[spqr](https://github.com/pg-sharding/spqr) at `ffead89` and
+[rulego](https://github.com/rulego/rulego) at `b9327a6`, with the code released as 0.7.6. For five
+functions per project, drawn at random, list the product `.go` files that use each one directly. The
+answer key came from Go's own type checker; the doubtful files were read by hand before the runs. Each
+run had its own container without internet access, 6 GB of memory and a 45-minute limit; the two sides
+ran at the same time. The rule was written before the runs: both projects together, with equal weight,
+at least 20% lower, p below 0.05, and a score no more than 0.05 worse in either one.
+
+| median of 6 runs, without → with mcview | spqr | rulego |
+|---|---|---|
+| tokens read, cache included | 0.345 M → 0.188 M | 1.368 M → 1.009 M |
+| tokens read, not cached | 32 k → 25 k | 60 k → 69 k |
+| tokens written, reasoning included | 6.8 k → 3.4 k | 14.5 k → 7.5 k |
+| seconds | 93 → 47 | 214 → 112 |
+| F1 against the key (average) | 1.000 → 1.000 | 0.999 → 0.998 |
+
+- Together, 34% fewer tokens read (geometric mean; exact permutation test within each project,
+  p = 0.011). No run was discarded or repeated.
+- **One of the two does not show it alone.** spqr: 46% fewer, p = 0.017. rulego: 20% fewer, p = 0.30;
+  two of its six runs with mcview read more than most runs without it.
+- **The uncached part shows no saving**: 8% more, which could be chance (p = 0.61). Tokens written are
+  49% fewer.
+- **Time fell in both projects**: 45% less together (p < 0.001), 51% in spqr (p = 0.002) and 39% in
+  rulego (p = 0.024). It is a secondary measure: the rule was about tokens.
+- The projects were drawn at random, and a project was kept only if mcview passed 0.95 in precision and
+  coverage on a sample of its functions. The result holds for projects where mcview is accurate.
+- Agents without mcview were already right: here it saves reading, it does not improve the answers.
+- **Two earlier measurements did not show a saving**, on 2026-12-27 with an earlier build and 8 runs
+  per side. In a Go project, [karpenter](https://github.com/kubernetes-sigs/karpenter): 48% fewer,
+  p = 0.057. In a Python project, [FastGen](https://github.com/NVlabs/FastGen): 11% more, p = 0.98,
+  and a lower score (0.994 → 0.965), because mcview resolved multiple inheritance wrongly and the
+  agents copied it. 0.7.6 fixes that error, but the Python question has not been measured again.
+
 ### Tokens to change a function and what depends on it
 
 Measured on 2026-12-25 with the same agent and model, on Mantine, 7 runs per side: 4.45 M tokens read

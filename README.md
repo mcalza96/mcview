@@ -150,25 +150,33 @@ agent (opencode with Hy4 flash), with and without mcview, and compared the media
 | What is affected if I change this function (TypeScript) | 5.86 M | 2.18 M | **63% fewer** | 0.998 → 1.000 | 8 |
 | The same question, in a Go project | 2.22 M | 1.23 M | **44% fewer** | 1.000 → 1.000 | 8 |
 | What this function calls, and which files it reaches | 3.77 M | 1.66 M | **56% fewer** | 0.942 → 0.999 | 8 |
-| Who uses this function | 0.63 M | 0.36 M | **43% fewer** | 1.000 → 1.000 | 8 |
+| Who uses this function (TypeScript) | 0.63 M | 0.36 M | **43% fewer** | 1.000 → 1.000 | 8 |
+| The same question, in two Go projects | 0.35 M and 1.37 M | 0.19 M and 1.01 M | **34% fewer** on average | 1.000 → 1.000 and 0.999 → 0.998 | 12 |
 | Change functions and everything that depends on them | 4.45 M | 4.97 M | no saving shown | 5 → 6 of 7 runs accepted | 7 |
 
 Every task but the last asks about five functions per run. Tokens read include the ones served from
 the provider's cache, which usually cost less. Counting only the uncached ones, "who uses this
-function" (63%) and the Go project (32%) keep their saving; in the other two the drop could be
-chance. In order, the mcview versions are 0.7.0, 0.7.4, 0.7.2, a build just before 0.7.0, and 0.7.1.
+function" in TypeScript (63%) and "what is affected" in Go (32%) keep their saving; "who uses this
+function" in Go shows none, and in the other two the drop could be chance. In order, the mcview
+versions are 0.7.0, 0.7.4, 0.7.2, a build just before 0.7.0, 0.7.6, and 0.7.1.
 
 What this does and does not say:
 
-- It is one model, and TypeScript except for the Go row. The first row and "who uses this function"
-  ran on the same private application, and there the two sides did not run at the same time. The
-  others ran on public projects: [grype](https://github.com/anchore/grype) (Go),
+- It is one model, and TypeScript except for the two Go rows. The first row and "who uses this
+  function" in TypeScript ran on the same private application, and there the two sides did not run at
+  the same time. The others ran on public projects: [grype](https://github.com/anchore/grype),
+  [spqr](https://github.com/pg-sharding/spqr) and [rulego](https://github.com/rulego/rulego) (Go),
   [Dokploy](https://github.com/Dokploy/dokploy) and
   [Mantine](https://github.com/mantinedev/mantine) (the last row).
-- The Go result is close to the limit: p = 0.035 against the 0.05 we had set. One run without mcview
-  hit the memory limit; leaving it out gives p = 0.055.
-- Grype and Dokploy were chosen because mcview is accurate there. In another Go project we measured,
-  it misses about a quarter of the affected files.
+- "What is affected" in Go is close to the limit: p = 0.035 against the 0.05 we had set. One run
+  without mcview hit the memory limit; leaving it out gives p = 0.055.
+- "Who uses this function" in Go holds for the two projects together (p = 0.011). Alone, spqr shows it
+  (46% fewer) and rulego does not (20% fewer, p = 0.30). Both finished sooner with mcview: 93 → 47
+  and 214 → 112 seconds, though time was not the measure we had set beforehand. Before that, with an
+  earlier build, one Go project gave 48% fewer (p = 0.057, not enough) and one Python project gave no
+  saving and slightly worse answers.
+- Grype, Dokploy, spqr and rulego were kept because mcview is accurate there. In another Go project we
+  measured, it misses about a quarter of the affected files.
 - The question about what a function calls was also measured on another repository, with an earlier
   build: 22% fewer, which could be chance.
 - Earlier runs on ordinary coding tickets showed no demonstrated advantage either.

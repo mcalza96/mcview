@@ -7,9 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- `--orient` on a symbol now shows why each use is of that symbol (`why`, from the resolution the graph recorded for the site) and quotes the use line (`text`), in JSON, in text (why only) and one row per line over MCP; uses with no recorded motive or no real line omit the field instead of guessing. A use matched only by name says when the receiver type is unknown, and a module-level use now gives its real line.
-- Python: inherited methods and fields now follow C3 order, and `super()` in mixins and multiple-inheritance classes resolves to the method Python would pick.
-- Rust: paths written with a renamed dependency (`base = { package = "mi-base" }`, inherited from `[workspace.dependencies]` included) or with a member package's `[lib] name`, and type aliases that end in a known container (`type Res<T> = Result<T, Error>`), now resolve to the project code they name instead of being lost or treated as external.
+## [0.7.6] - 2026-12-28
+
+`--orient` says why each use counts, and `--exists` and `--diff` find more
+copies with fewer false alerts. In two Go projects, an agent asked who uses a
+function read 34% fewer tokens with this version
+([details and limits](docs/measurements.md#who-uses-a-function-in-two-go-projects)).
+
+### Added
+
+- `--orient` on a symbol shows why each use is of that symbol (`why`), and
+  quotes the line that uses it (`text`, in JSON and MCP). A use matched only by
+  name says that the receiver type is unknown. With no recorded reason, the
+  field is left out.
+- `--exists` and `--diff` find exact copies of small functions. The small ones
+  left without a match are listed (`too_small` in JSON).
+
+### Changed
+
+- `--exists` and `--diff` no longer call two functions duplicates only because
+  they have the same shape: they must also share names. What is left out is
+  counted in `other_names`.
+- Rust: `--orient` and `--sequence` no longer show as uses the links between a
+  trait and its methods, or between the methods of one `impl`. They go in a
+  separate `linked` list. `--status` does not change.
+- `--sequence --all` marks more symbols with `~type`.
+
+### Fixed
+
+- `--exists` no longer reports a file as a copy of itself, and `--diff` no
+  longer reports moved code as duplicated.
+- Go: a call on an interface reaches the types that have all of its methods,
+  instead of any type that shares one method name. When there are several, they
+  are in doubt.
+- Python: inherited methods and fields follow Python's own order (C3), and
+  `super()` reaches the method Python would pick.
+- Rust: packages used under another name and type aliases with parameters
+  (`type Res<T> = Result<T, Error>`) lead to the code they name. One project
+  with many of these links takes about 10 ms more per warm query.
+- A use at module level gives its real line.
 
 ## [0.7.5] - 2026-12-26
 

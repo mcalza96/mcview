@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `mcview hook`: a terminal command that reads a code file (`cat`, `grep`, `sed -n`, ...) now gets the same first-read orientation as the `Read` tool, once per file per session; `MCVIEW_HOOK_READS=0` turns it off and a write in the same command still wins.
+
 ### Fixed
 
 - Python: an author-written annotation now keeps its type when a later assignment has no known type, and nested containers (`dict[str, dict[str, T]]`, `list[dict[...]]`) are followed through subscripts, `.get()`, `.values()`, `.items()` and iteration.

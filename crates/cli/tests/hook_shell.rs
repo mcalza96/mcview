@@ -184,11 +184,16 @@ fn h_python_heredoc_open_write_orients_before_bash() {
 }
 
 #[test]
-fn i_read_only_shell_commands_stay_silent() {
+fn i_reading_a_code_file_orients_and_other_read_only_commands_stay_silent() {
     let p = project("g-ro");
     hook(&p.0, "SessionStart", None);
-    assert!(pre_bash(&p.0, "cat app/util.py").is_empty());
-    assert!(pre_bash(&p.0, "grep -n normalize app/util.py").is_empty());
+    let out = pre_bash(&p.0, "cat app/util.py");
+    assert!(out.contains("mcview orientation for app/util.py"), "{out}");
+    // Another session, so `grep` meets the file for the first time.
+    let q = project("g-ro-grep");
+    hook(&q.0, "SessionStart", None);
+    let out = pre_bash(&q.0, "grep -n normalize app/util.py");
+    assert!(out.contains("mcview orientation for app/util.py"), "{out}");
     assert!(pre_bash(&p.0, "ls app").is_empty());
 }
 

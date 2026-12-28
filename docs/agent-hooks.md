@@ -51,6 +51,7 @@ about to change a file.
 | first read of each file in a session | the same orientation an edit gets: who uses the file, what it depends on, same-name copies in other files; once per file, shared with the edit hook (a file oriented on read is not repeated on edit) |
 | first edit of each file in a session | who uses the file, what it depends on, same-name copies in other files, liveness only when something is dead or weak, the caveat on the first orientation of the session |
 | before a shell command that will write a file (`sed -i`, `>`, heredocs, python) | the same orientation for the first file the command names that the session has not seen yet |
+| before a terminal command that reads a code file (`cat`, `head`, `sed -n`, `grep`, `rg`, ...), when it writes nothing to orient | the same orientation for the first code file it will read that the session has not seen yet, once per file and shared with the read and edit hooks; a write in the same command still wins |
 | writing a new Python file | what already exists with that name or shape (`--exists`) |
 | after a compaction | one line naming the files already oriented (at most 10, the latest), then they are shown again on their next edit, since the earlier context is gone |
 | after a shell command that changed a file (`sed -i`, a heredoc, a script) | the orientation of the most recent file it changed, found with git (shell edits skip the edit tools, so the pre-edit hook never sees them) |
@@ -66,7 +67,8 @@ The rules that keep it out of the way:
 - **Once per file per session**, at most 1500 characters. The caveat rides on the first
   orientation of the session only (the session guide already carries it);
   `MCVIEW_HOOK_VERBOSE=1` brings back the full format: the liveness line always and the caveat
-  on every orientation; `MCVIEW_HOOK_READS=0` turns the read hook off (edits still orient). What
+  on every orientation; `MCVIEW_HOOK_READS=0` turns the read hooks off (the `Read` tool and
+  terminal reads; edits and shell writes still orient). What
   a session was already shown lives in `.mcview/hooks/`.
 - **Fast after the first time.** Each orientation is stored in `.mcview/hooks/orient/` next to
   the index and served without opening it (about 20 ms instead of 0.5 s or more) while the index

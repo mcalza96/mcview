@@ -14,10 +14,20 @@ pub(crate) struct SiteCtx {
     pub name: String,
     pub resolution: String,
     pub receiver_type: Option<String>,
+    /// T-RUST-19GB enmienda 1: prueba del enlace que el punto de
+    /// decisión ya vio (ver `CallSite::proof`); no decide nada.
+    pub proof: Option<String>,
     /// T-RUST-19BE (rework ronda 1): only actual invocation sites are
     /// recorded as call rows; type/field/import reads still emit their
     /// graph edges but leave no row here.
     pub record: bool,
+    /// T-RUST-19GB enmienda 2: the site is the import statement itself
+    /// (not a use of the name): it leaves no marked row, so a module
+    /// row never cites the import line as a real use.
+    pub import_site: bool,
+    /// Enmienda 2, punto 4: site from inside a Rust macro body
+    /// (weak lexical channel): no marked row, hence no `why`.
+    pub macro_site: bool,
 }
 
 /// Foto del sitio al entrar a resolverlo: si al salir no hay fila nueva
@@ -73,9 +83,20 @@ pub(crate) struct BuildOut<'a> {
     /// type symbol (`Tipo(x)`) is not listed as a call (19BE rework);
     /// in Python/TS `Clase()` does count as a call.
     pub es_rust: bool,
+    /// Archivo TypeScript de este `resolve` (enmienda 2): en TS el
+    /// sitio del import y el de un uso que no es llamada llegan con
+    /// los mismos campos, así que a nivel de módulo solo se anota la
+    /// llamada real; el resto conserva su línea de tabla, sin motivo.
+    pub es_ts: bool,
     /// The current site's row was emitted but suppressed as a Rust
     /// tuple constructor; `finish_site` must not re-add it unresolved.
     pub site_suppressed: bool,
+    /// T-RUST-19GB enmienda 2: the site being decided is an import
+    /// statement (set by `resolve` per site, cleared by `finish_site`);
+    /// `begin_site` captures it into the context.
+    pub site_es_import: bool,
+    /// Enmienda 2: the current site comes from inside a Rust macro.
+    pub site_en_macro: bool,
 }
 
 impl BuildOut<'_> {
@@ -116,6 +137,8 @@ impl BuildOut<'_> {
         receiver_type: Option<String>,
     ) {
         self.site = None;
+        self.site_es_import = false;
+        self.site_en_macro = false;
         if !snap.call {
             return;
         }
@@ -150,7 +173,9 @@ impl BuildOut<'_> {
                     name: snap.name,
                     resolution: resolution.to_owned(),
                     receiver_type,
+                    proof: None,
                     strong: false,
+                    not_call: false,
                     chosen: Vec::new(),
                     extra: Vec::new(),
                 });
@@ -170,13 +195,17 @@ impl BuildOut<'_> {
         name: &str,
         resolution: &str,
         receiver_type: Option<String>,
+        proof: Option<String>,
     ) {
         self.site_suppressed = false;
         self.site = Some(SiteCtx {
             name: name.to_owned(),
             resolution: resolution.to_owned(),
             receiver_type,
+            proof,
             record: self.site_call,
+            import_site: self.site_es_import,
+            macro_site: self.site_en_macro,
         });
     }
 
@@ -255,22 +284,40 @@ impl BuildOut<'_> {
                     if ctx.record && es_ctor_tupla {
                         self.site_suppressed = true;
                     }
-                    if ctx.record && !es_ctor_tupla {
-                        self.es
-                            .call_sites
-                            .entry(src)
-                            .or_default()
-                            .push(CallSiteRow {
+                    // T-RUST-19GB enmienda 2: una referencia que no es
+                    // llamada y enlazó en firme deja fila marcada
+                    // (`not_call`), con la misma prueba que dejaría una
+                    // llamada; `--calls` no la lista. Solo firmes sin
+                    // destino nativo: son las que `--orient` lista con
+                    // línea real.
+                    let marcada = !ctx.record
+                        && !ctx.import_site
+                        && !ctx.macro_site
+                        && unambiguous
+                        && !metodo_nativo
+                        && !chosen.is_empty();
+                    if (ctx.record && !es_ctor_tupla) || marcada {
+                        // La fila marcada viaja aparte en el grafo
+                        // (`marked_sites`): `Graph::call_sites` sigue
+                        // conteniendo solo llamadas reales.
+                        let filas = if marcada {
+                            &mut self.es.marked_sites
+                        } else {
+                            &mut self.es.call_sites
+                        };
+                        filas.entry(src).or_default().push(CallSiteRow {
                                 line,
                                 name: ctx.name.clone(),
                                 resolution: ctx.resolution.clone(),
                                 receiver_type: ctx.receiver_type.clone(),
+                                proof: ctx.proof.clone(),
                                 // Invariant (19BE rework): a `by-name-only`
                                 // row is a weak/distributed resolution, never
                                 // a strong one.
                                 strong: unambiguous
                                     && !metodo_nativo
                                     && ctx.resolution != "by-name-only",
+                                not_call: marcada,
                                 chosen: chosen.to_vec(),
                                 extra: extra.to_vec(),
                             });
@@ -278,7 +325,7 @@ impl BuildOut<'_> {
                 }
             }
             None => {
-                self.site = None;
+                let ctx = self.site.take();
                 let rel_id = self.idx.file_sym(rel);
                 self.es
                     .module_refs
@@ -304,6 +351,41 @@ impl BuildOut<'_> {
                         .entry(rel_id)
                         .or_default()
                         .extend(chosen.iter().copied());
+                }
+                // T-RUST-19GB enmienda 2: un sitio sin dueño (nivel de
+                // módulo) enlazado en firme deja su fila marcada bajo
+                // la clave del archivo, con la línea real del sitio;
+                // `--calls` busca por símbolo dueño y nunca la lista.
+                // En Rust un sitio sin dueño es el propio `use` (los
+                // usos reales de nivel superior viven en `static`/
+                // `const`, con dueño): ahí no se anota nada y la fila
+                // de módulo conserva su línea 0 como hoy. El sitio de
+                // la propia sentencia de import (Python) tampoco se
+                // anota: la primera línea de uso real no es la del
+                // import. En TS, además, solo la llamada real: su
+                // sitio de import no se distingue en los hechos de un
+                // uso que no es llamada (mismos campos), y citar la
+                // línea del import como uso sería falso.
+                if let Some(ctx) = ctx {
+                    if !self.es_rust
+                        && !ctx.import_site
+                        && line > 0
+                        && unambiguous
+                        && !chosen.is_empty()
+                        && (ctx.record || !self.es_ts)
+                    {
+                        self.es.marked_sites.entry(rel_id).or_default().push(CallSiteRow {
+                            line,
+                            name: ctx.name.clone(),
+                            resolution: ctx.resolution.clone(),
+                            receiver_type: ctx.receiver_type.clone(),
+                            proof: ctx.proof.clone(),
+                            strong: unambiguous && ctx.resolution != "by-name-only",
+                            not_call: true,
+                            chosen: chosen.to_vec(),
+                            extra: extra.to_vec(),
+                        });
+                    }
                 }
             }
         }

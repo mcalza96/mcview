@@ -358,6 +358,24 @@ fn select_qualified<'g>(
     }
 }
 
+impl ResolvedTarget {
+    /// The symbols a symbol target stands for: the resolved ids, or
+    /// every definition of the name when only a bare name was typed.
+    /// `None` for a file, a module or a seam. One place, so what the
+    /// brief lists and what the index loads for it never differ.
+    pub fn symbols(&self, graph: &Graph) -> Option<BTreeSet<String>> {
+        (self.kind == "symbol").then(|| match &self.symbol_ids {
+            Some(ids) => ids.iter().cloned().collect(),
+            None => graph
+                .symbols
+                .iter()
+                .filter(|s| s.name == self.name)
+                .map(|s| s.id.clone())
+                .collect(),
+        })
+    }
+}
+
 /// Los ids de las definiciones que `choices` describe: el mismo par
 /// (archivo, nombre) sobre el grafo. Un solo criterio para
 /// `--sequence` y el paso de surfaces de `orient`.
@@ -1708,6 +1726,22 @@ pub struct SymbolUse {
     /// change liveness, mass or any edge.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub via: String,
+    /// T-RUST-19GB: the text of the real use line (cut to
+    /// [`MAX_USES_TEXT`] like `uses_text` in `--impact`), when the row's
+    /// `line` is a real site inside the caller and the line could be
+    /// read. Empty (omitted) otherwise: a fallback definition line is
+    /// never quoted as if it were the use.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// T-RUST-19GB: why this use is of this symbol, in one
+    /// short English phrase read from the resolution the graph recorded
+    /// for that site (`Graph::call_sites`, including the marked
+    /// non-call and module-level rows of amendment 2), or
+    /// `through <constant>` for a `via` use. Empty (omitted) when the
+    /// graph recorded no motive for that site: it is never deduced
+    /// from the line text or the name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub why: String,
 }
 
 /// The brief of ONE symbol target (T-RUST-19EV): the symbol itself, its
@@ -1831,6 +1865,283 @@ fn recortar_texto_de_linea(texto: &str) -> String {
     let mut corte: String = texto.chars().take(MAX_USES_TEXT - 1).collect();
     corte.push('…');
     corte
+}
+
+/// T-RUST-19GB: the recorded call site of one use, searched by caller,
+/// destination AND line (a caller may call the same name to different
+/// destinations on different lines). `None` when the graph recorded no
+/// call there (a value passed as an argument leaves no row): the use
+/// then carries no `why`, never a deduced one.
+fn sitio_de_uso<'a>(
+    graph: &'a Graph,
+    origin: &str,
+    dest: &str,
+    line: u32,
+) -> Option<&'a crate::graph::CallSite> {
+    graph
+        .call_sites
+        .get(origin)?
+        .iter()
+        .find(|s| {
+            s.line == line
+                && (s.targets.iter().any(|t| t == dest)
+                    || s.weak_targets.iter().any(|t| t == dest))
+        })
+}
+
+/// T-RUST-19GB enmienda 2: la primera línea real de un uso a nivel de
+/// módulo de `dest` en `file`, de las filas marcadas que el grafo
+/// guardó bajo la clave del archivo. `None` si solo hay import (sin
+/// fila) o también si el grafo no las guardó (Rust: los sitios sin
+/// dueño no se anotan).
+fn primera_linea_de_modulo(graph: &Graph, file: &str, dest: &str) -> Option<u32> {
+    graph
+        .call_sites
+        .get(file)?
+        .iter()
+        .filter(|s| {
+            s.line > 0
+                && (s.targets.iter().any(|t| t == dest)
+                    || s.weak_targets.iter().any(|t| t == dest))
+        })
+        .map(|s| s.line)
+        .min()
+}
+
+/// T-RUST-19GB: the phrase the label alone supports, or empty when it
+/// cannot support a true sentence. `receiver_type` is the type tied to
+/// the receiver expression (the chosen type after the receiver chain),
+/// not the owner of the method found up the hierarchy; `trait` is the
+/// exception, whose type is the trait dispatched through. `return`/
+/// `field`/`constructor` only arise from a chain ending in a value of
+/// that type, so there the receiver object does exist. (An associated
+/// Rust call `Tipo::m` carries no receiver object, but it also carries
+/// a `path|` proof, which is read before this fallback is reached.)
+fn frase_base(resolution: &str, rt: Option<&str>) -> String {
+    match resolution {
+        "self" => rt.map(|t| format!("self is {t}")).unwrap_or_default(),
+        "trait" => rt.map(|t| format!("through trait {t}")).unwrap_or_default(),
+        "annotation" => rt.map(|t| format!("receiver is {t}")).unwrap_or_default(),
+        "return" => rt
+            .map(|t| format!("receiver is {t} (return)"))
+            .unwrap_or_default(),
+        "field" => rt
+            .map(|t| format!("receiver is {t} (field)"))
+            .unwrap_or_default(),
+        "constructor" => rt
+            .map(|t| format!("receiver is {t} (constructor)"))
+            .unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+/// The spec as written in the caller's file: a TS/JS relative spec
+/// keeps its quotes, a dotted Python module or a Go path does not.
+fn spec_escrito(spec: &str) -> String {
+    if spec.starts_with("./") || spec.starts_with("../") {
+        format!("\"{spec}\"")
+    } else {
+        spec.to_owned()
+    }
+}
+
+/// T-RUST-19GB enmienda 1: the phrase a recorded `proof` supports
+/// (format in `mcview_graph::CallSite::proof`), or `None` when the
+/// proof is malformed or names nothing usable -- the caller then
+/// falls back to the label, never to a guess.
+fn frase_de_prueba(
+    proof: &str,
+    site: &crate::graph::CallSite,
+    rt: Option<&str>,
+) -> Option<String> {
+    let mut partes = proof.split('|');
+    let dueno_de = |owner: &str| -> String {
+        match (rt, owner) {
+            (Some(t), o) if !o.is_empty() && o != t => format!(", defined in {o}"),
+            _ => String::new(),
+        }
+    };
+    match partes.next()? {
+        "imp" => {
+            let spec = partes.next().filter(|s| !s.is_empty())?;
+            let importado = partes.next().unwrap_or("");
+            let local = partes.next().unwrap_or("");
+            let desde = spec_escrito(spec);
+            if importado.is_empty() || importado == "*" || importado == local {
+                Some(format!("imported from {desde}"))
+            } else {
+                Some(format!("imported from {desde} ({importado} as {local})"))
+            }
+        }
+        "mod" => {
+            let spec = partes.next().filter(|s| !s.is_empty())?;
+            let receptor = partes.next().unwrap_or("");
+            let miembro = partes.next().unwrap_or("");
+            if receptor.is_empty() || miembro.is_empty() {
+                Some(format!("imported from {}", spec_escrito(spec)))
+            } else {
+                Some(format!(
+                    "{receptor}.{miembro}, {receptor} imported from {}",
+                    spec_escrito(spec)
+                ))
+            }
+        }
+        "pkg" => {
+            let spec = partes.next().filter(|s| !s.is_empty())?;
+            Some(format!("package {spec}"))
+        }
+        "samepkg" => Some("same package".to_owned()),
+        "path" => {
+            let ruta = partes.next().filter(|s| !s.is_empty())?;
+            Some(format!("path {ruta}"))
+        }
+        "own" => {
+            let owner = partes.next().unwrap_or("");
+            let base = frase_base(&site.resolution, rt);
+            (!base.is_empty() && !owner.is_empty())
+                .then(|| format!("{base}, defined in {owner}"))
+        }
+        "sup" => {
+            let owner = partes.next().unwrap_or("");
+            rt.map(|t| format!("super() in {t}{}", dueno_de(owner)))
+        }
+        "cls" => {
+            let owner = partes.next().unwrap_or("");
+            rt.map(|t| format!("via class {t}{}", dueno_de(owner)))
+        }
+        "var" => {
+            let owner = partes.next().unwrap_or("");
+            rt.map(|t| format!("receiver is {t}{}", dueno_de(owner)))
+        }
+        // T-RUST-19GB enmienda 2: `ctor|Clase[|prueba]` es el enlace
+        // sintético de construcción (`Clase(...)` -> `__init__`): la
+        // clase va escrita en la prueba y la importación, si el sitio
+        // a la clase la guardó, se cita detrás.
+        "ctor" => {
+            let clase = partes.next().filter(|s| !s.is_empty())?;
+            let base = format!("constructs {clase}");
+            let resto: Vec<&str> = partes.collect();
+            if resto.is_empty() {
+                return Some(base);
+            }
+            let interna = resto.join("|");
+            match frase_de_prueba(&interna, site, rt) {
+                Some(frase) => Some(format!("{base}, {frase}")),
+                None => Some(base),
+            }
+        }
+        _ => None,
+    }
+}
+
+/// T-RUST-19GB: one short English phrase per recorded resolution, or
+/// empty when neither the recorded proof nor the label can support a
+/// true sentence (enmienda 1, point 4: a qualified path with no proof
+/// of the link says nothing, instead of repeating the target's file).
+/// - With `proof`, the phrase is the proof's (module/package/path as
+///   written in the caller, defining owner, `super()`, via class).
+/// - `unique-name` is a single firm candidate after the graph's scope
+///   filters; only when the graph holds one definition of the name in
+///   all is it "only definition with this name" (the weaker evidence
+///   the label carries is not dressed up).
+fn frase_del_sitio(
+    site: &crate::graph::CallSite,
+    same_file: bool,
+    _target_file: &str,
+    target_name: &str,
+    nombres: &BTreeMap<String, usize>,
+) -> String {
+    let rt = site
+        .receiver_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty());
+    if let Some(prueba) = site
+        .proof
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        if let Some(frase) = frase_de_prueba(prueba, site, rt) {
+            return frase;
+        }
+    }
+    match site.resolution.as_str() {
+        "self" | "trait" | "annotation" | "return" | "field" | "constructor" => {
+            frase_base(&site.resolution, rt)
+        }
+        "qualified-path" | "same-file" => {
+            if same_file {
+                "defined in this file".to_owned()
+            } else {
+                String::new()
+            }
+        }
+        "unique-name" => {
+            let unico = nombres.get(target_name) == Some(&1);
+            let sin_receptor = site.proof.as_deref() == Some("sinrecv");
+            match (unico, sin_receptor) {
+                (true, false) => "only definition with this name",
+                (true, true) => "only definition with this name; receiver type unknown",
+                (false, false) => "only candidate in scope",
+                (false, true) => "matched by name; receiver type unknown",
+            }
+            .to_owned()
+        }
+        "by-name-only" => "by name only".to_owned(),
+        _ => String::new(),
+    }
+}
+
+/// T-RUST-19GB: proof for the uses `symbol_targets` lists -- the disk
+/// reader `--impact` already uses (one read per file, cut by
+/// [`recortar_texto_de_linea`]) plus how many definitions each name has
+/// in the graph, for the `unique-name` phrase. `--impact` passes `None`
+/// and keeps its exact output.
+struct PruebaDeUso<'a> {
+    leer: &'a dyn Fn(&str, u32) -> String,
+    nombres: &'a BTreeMap<String, usize>,
+}
+
+impl PruebaDeUso<'_> {
+    /// The row's `text`: only a real use line is ever quoted.
+    fn texto(&self, file: &str, line: u32, real: bool) -> String {
+        if real && line > 0 {
+            recortar_texto_de_linea(&(self.leer)(file, line))
+        } else {
+            String::new()
+        }
+    }
+
+    /// The row's `why`: a `via` use says its constant; a direct use
+    /// says what the site recorded at (caller, destination, line).
+    /// Anything else stays empty.
+    #[allow(clippy::too_many_arguments)]
+    fn motivo(
+        &self,
+        graph: &Graph,
+        origin: Option<&str>,
+        dest: &str,
+        line: u32,
+        real: bool,
+        same_file: bool,
+        target_file: &str,
+        target_name: &str,
+        via: &str,
+    ) -> String {
+        if !real || line == 0 {
+            return String::new();
+        }
+        if !via.is_empty() {
+            return format!("through {via}");
+        }
+        let Some(origin) = origin else {
+            return String::new();
+        };
+        sitio_de_uso(graph, origin, dest, line)
+            .map(|s| frase_del_sitio(s, same_file, target_file, target_name, self.nombres))
+            .unwrap_or_default()
+    }
 }
 
 /// A file NOT listed as reached that holds ambiguous uses of
@@ -2097,6 +2408,7 @@ fn reverse_firm_uses<F>(
     cfg: &ProjectConfig,
     test_sym: &F,
     wanted: Option<&BTreeSet<String>>,
+    prueba: Option<&PruebaDeUso<'_>>,
 ) -> BTreeMap<String, Vec<FirmUse>>
 where
     F: Fn(&str, u32, &str) -> bool,
@@ -2153,15 +2465,35 @@ where
                 continue;
             };
             let sitio = call_site_with(graph, &idx, origin, dest);
+            let linea = sitio.unwrap_or(o.line);
+            let (texto, motivo) = match prueba {
+                Some(p) => (
+                    p.texto(&o.file, linea, sitio.is_some()),
+                    p.motivo(
+                        graph,
+                        Some(origin.as_str()),
+                        dest.as_str(),
+                        linea,
+                        sitio.is_some(),
+                        o.file == s.file,
+                        &s.file,
+                        &s.name,
+                        "",
+                    ),
+                ),
+                None => (String::new(), String::new()),
+            };
             out.entry(dest.clone()).or_default().push(FirmUse {
                 u: SymbolUse {
                     symbol: o.name.clone(),
                     file: o.file.clone(),
-                    line: sitio.unwrap_or(o.line),
+                    line: linea,
                     product: es_producto(cfg, o, test_sym),
                     same_file: o.file == s.file,
                     module_ref: false,
                     via: String::new(),
+                    text: texto,
+                    why: motivo,
                 },
                 origin: Some(origin.clone()),
                 real_site: sitio.is_some(),
@@ -2193,18 +2525,52 @@ where
                 .and_then(|m| m.get(dest))
                 .copied()
                 .unwrap_or(0);
+            // T-RUST-19GB enmienda 2: con prueba (solo `--orient`; sin
+            // ella, `--impact` conserva su salida exacta) la línea es
+            // la primera de uso real: la de la tabla que nombra al
+            // destino o la del sitio de módulo guardado, la menor de
+            // las dos que haya. Si solo hay import, no hay ninguna y
+            // la fila queda en 0 como hoy. La cita lleva el motivo de
+            // ese mismo sitio.
+            let (linea, texto, motivo) = match prueba {
+                Some(p) => {
+                    let linea_real = [linea_tabla, primera_linea_de_modulo(graph, origin, dest).unwrap_or(0)]
+                        .into_iter()
+                        .filter(|l| *l > 0)
+                        .min()
+                        .unwrap_or(0);
+                    (
+                        linea_real,
+                        p.texto(origin, linea_real, linea_real > 0),
+                        p.motivo(
+                            graph,
+                            Some(origin.as_str()),
+                            dest.as_str(),
+                            linea_real,
+                            linea_real > 0,
+                            *origin == s.file,
+                            &s.file,
+                            &s.name,
+                            "",
+                        ),
+                    )
+                }
+                None => (linea_tabla, String::new(), String::new()),
+            };
             out.entry(dest.clone()).or_default().push(FirmUse {
                 u: SymbolUse {
                     symbol: String::new(),
                     file: origin.clone(),
-                    line: linea_tabla,
+                    line: linea,
                     product: module_product(origin, dest),
                     same_file: *origin == s.file,
                     module_ref: true,
                     via: String::new(),
+                    text: texto,
+                    why: motivo,
                 },
                 origin: None,
-                real_site: linea_tabla > 0,
+                real_site: linea > 0,
                 link: false,
             });
         }
@@ -2254,6 +2620,23 @@ where
             } else {
                 cfg.is_product(&vu.file)
             };
+            let (texto, motivo) = match prueba {
+                Some(p) => (
+                    p.texto(&vu.file, vu.line, vu.line > 0),
+                    p.motivo(
+                        graph,
+                        (!vu.origin.is_empty()).then_some(vu.origin.as_str()),
+                        dest.as_str(),
+                        vu.line,
+                        vu.line > 0,
+                        vu.file == s.file,
+                        &s.file,
+                        &s.name,
+                        &vu.via,
+                    ),
+                ),
+                None => (String::new(), String::new()),
+            };
             uses.push(FirmUse {
                 u: SymbolUse {
                     symbol: vu.symbol.clone(),
@@ -2263,6 +2646,8 @@ where
                     same_file: vu.file == s.file,
                     module_ref: vu.origin.is_empty(),
                     via: vu.via.clone(),
+                    text: texto,
+                    why: motivo,
                 },
                 origin: if vu.origin.is_empty() {
                     None
@@ -2296,6 +2681,7 @@ fn reverse_ambiguous_uses<F>(
     cfg: &ProjectConfig,
     test_sym: &F,
     wanted: Option<&BTreeSet<String>>,
+    prueba: Option<&PruebaDeUso<'_>>,
 ) -> BTreeMap<String, Vec<SymbolUse>>
 where
     F: Fn(&str, u32, &str) -> bool,
@@ -2324,14 +2710,35 @@ where
             {
                 continue;
             }
+            let sitio = call_site_with(graph, &idx, origin, dest);
+            let linea = sitio.unwrap_or(o.line);
+            let (texto, motivo) = match prueba {
+                Some(p) => (
+                    p.texto(&o.file, linea, sitio.is_some()),
+                    p.motivo(
+                        graph,
+                        Some(origin.as_str()),
+                        dest.as_str(),
+                        linea,
+                        sitio.is_some(),
+                        o.file == s.file,
+                        &s.file,
+                        &s.name,
+                        "",
+                    ),
+                ),
+                None => (String::new(), String::new()),
+            };
             out.entry(dest.clone()).or_default().push(SymbolUse {
                 symbol: o.name.clone(),
                 file: o.file.clone(),
-                line: call_site_with(graph, &idx, origin, dest).unwrap_or(o.line),
+                line: linea,
                 product: es_producto(cfg, o, test_sym),
                 same_file: o.file == s.file,
                 module_ref: false,
                 via: String::new(),
+                text: texto,
+                why: motivo,
             });
         }
     }
@@ -2354,19 +2761,50 @@ where
             {
                 continue;
             }
+            let linea_tabla = graph
+                .const_member_lines
+                .get(origin)
+                .and_then(|m| m.get(dest))
+                .copied()
+                .unwrap_or(0);
+            // Enmienda 2, igual que en las firmes (solo con prueba):
+            // primera línea real entre la de tabla y la del sitio de
+            // módulo guardado, con su motivo.
+            let (linea, texto, motivo) = match prueba {
+                Some(p) => {
+                    let linea_real = [linea_tabla, primera_linea_de_modulo(graph, origin, dest).unwrap_or(0)]
+                        .into_iter()
+                        .filter(|l| *l > 0)
+                        .min()
+                        .unwrap_or(0);
+                    (
+                        linea_real,
+                        p.texto(origin, linea_real, linea_real > 0),
+                        p.motivo(
+                            graph,
+                            Some(origin.as_str()),
+                            dest.as_str(),
+                            linea_real,
+                            linea_real > 0,
+                            *origin == s.file,
+                            &s.file,
+                            &s.name,
+                            "",
+                        ),
+                    )
+                }
+                None => (linea_tabla, String::new(), String::new()),
+            };
             out.entry(dest.clone()).or_default().push(SymbolUse {
                 symbol: String::new(),
                 file: origin.clone(),
-                line: graph
-                    .const_member_lines
-                    .get(origin)
-                    .and_then(|m| m.get(dest))
-                    .copied()
-                    .unwrap_or(0),
+                line: linea,
                 product: cfg.is_product(origin),
                 same_file: *origin == s.file,
                 module_ref: true,
                 via: String::new(),
+                text: texto,
+                why: motivo,
             });
         }
     }
@@ -2394,13 +2832,29 @@ fn symbol_targets<F>(
     levels: &BTreeMap<String, Vec<String>>,
     test_sym: &F,
     ids: &BTreeSet<String>,
+    leer_linea: Option<&dyn Fn(&str, u32) -> String>,
 ) -> Vec<SymbolTarget>
 where
     F: Fn(&str, u32, &str) -> bool,
 {
     let idx = graph.index();
-    let firm = reverse_firm_uses(graph, cfg, test_sym, Some(ids));
-    let ambiguous = reverse_ambiguous_uses(graph, cfg, test_sym, Some(ids));
+    // T-RUST-19GB: cuántas definiciones tiene cada nombre en el grafo,
+    // para no afirmar "only definition" de un nombre con homónimos.
+    // Solo los nombres pedidos, y solo si alguien va a citarlos.
+    let mut nombres: BTreeMap<String, usize> = match leer_linea {
+        Some(_) => ids.iter().filter_map(|id| Some((idx.get(id)?.name.clone(), 0))).collect(),
+        None => BTreeMap::new(),
+    };
+    if !nombres.is_empty() {
+        for s in &graph.symbols {
+            if let Some(n) = nombres.get_mut(&s.name) {
+                *n += 1;
+            }
+        }
+    }
+    let prueba = leer_linea.map(|leer| PruebaDeUso { leer, nombres: &nombres });
+    let firm = reverse_firm_uses(graph, cfg, test_sym, Some(ids), prueba.as_ref());
+    let ambiguous = reverse_ambiguous_uses(graph, cfg, test_sym, Some(ids), prueba.as_ref());
     ids.iter()
         .filter_map(|id| {
             let s = idx.get(id)?;
@@ -2882,8 +3336,11 @@ where
         });
     }
     let idx = graph.index();
-    let firm = reverse_firm_uses(graph, cfg, test_sym, None);
-    let ambiguous = reverse_ambiguous_uses(graph, cfg, test_sym, None);
+    // T-RUST-19GB: --impact keeps its exact output; its rows carry
+    // their own proof (`uses_text`), so the reverse index builds no
+    // `text`/`why` for it.
+    let firm = reverse_firm_uses(graph, cfg, test_sym, None, None);
+    let ambiguous = reverse_ambiguous_uses(graph, cfg, test_sym, None, None);
     let importers = importadores_de_archivo(graph, &idx);
     let mut out: Vec<SymbolImpact> = Vec::new();
     for tid in &ids {
@@ -3153,6 +3610,35 @@ where
     )
 }
 
+/// [`orient`] with a proof-line reader (T-RUST-19GB): like
+/// [`impact_with_lines`], `line_text(file, line)` returns the raw text
+/// of that line; each use of a symbol target whose line is a real site
+/// then carries it as `text` (and its recorded motive as `why`). The
+/// caller owns the disk and reads each file once.
+#[allow(clippy::too_many_arguments)]
+pub fn orient_with_lines<F, G>(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    rank: &BTreeMap<String, f64>,
+    levels: &BTreeMap<String, Vec<String>>,
+    dups: Option<&Duplicates>,
+    generated: &BTreeSet<String>,
+    test_sym: &F,
+    target: &str,
+    top: usize,
+    line_text: &G,
+) -> Result<OrientBrief, OrientError>
+where
+    F: Fn(&str, u32, &str) -> bool,
+    G: Fn(&str, u32) -> String,
+{
+    orient_with_seams_lines(
+        graph, cfg, rank, levels, dups, generated, test_sym, target, top,
+        &SeamCatalog::new(),
+        line_text,
+    )
+}
+
 /// [`orient`], where the target may also be a literal of `seams`.
 #[allow(clippy::too_many_arguments)]
 pub fn orient_with_seams<F>(
@@ -3169,6 +3655,32 @@ pub fn orient_with_seams<F>(
 ) -> Result<OrientBrief, OrientError>
 where
     F: Fn(&str, u32, &str) -> bool,
+{
+    orient_with_seams_lines(
+        graph, cfg, rank, levels, dups, generated, test_sym, target, top, seams,
+        &|_, _| String::new(),
+    )
+}
+
+/// [`orient_with_seams`] with a proof-line reader (T-RUST-19GB); see
+/// [`orient_with_lines`].
+#[allow(clippy::too_many_arguments)]
+pub fn orient_with_seams_lines<F, G>(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    rank: &BTreeMap<String, f64>,
+    levels: &BTreeMap<String, Vec<String>>,
+    dups: Option<&Duplicates>,
+    generated: &BTreeSet<String>,
+    test_sym: &F,
+    target: &str,
+    top: usize,
+    seams: &SeamCatalog,
+    line_text: &G,
+) -> Result<OrientBrief, OrientError>
+where
+    F: Fn(&str, u32, &str) -> bool,
+    G: Fn(&str, u32) -> String,
 {
     // T-RUST-19FD: only this path explains an outside/excluded file.
     let target_node = match resolve_inner(graph, cfg, target, seams, true, true) {
@@ -3255,20 +3767,7 @@ where
 
     // Un objetivo símbolo (por nombre o `archivo:símbolo`) cuenta referencias
     // a ESE símbolo; un archivo o módulo sigue contando archivos de afuera.
-    let target_symbols: Option<BTreeSet<String>> = (target_node.kind == "symbol").then(|| {
-        target_node
-            .symbol_ids
-            .as_ref()
-            .map(|ids| ids.iter().cloned().collect())
-            .unwrap_or_else(|| {
-                graph
-                    .symbols
-                    .iter()
-                    .filter(|s| s.name == target_node.name)
-                    .map(|s| s.id.clone())
-                    .collect()
-            })
-    });
+    let target_symbols = target_node.symbols(graph);
     let v = neighbors(graph, &inside, &files, &file_mass);
     let (firm_users, firm_users_production) = match &target_symbols {
         Some(ids) => firm_users_of_symbols(graph, ids, cfg, test_sym),
@@ -3317,7 +3816,14 @@ where
         // T-RUST-19EV: la ficha de un símbolo empieza por el símbolo; un
         // archivo o módulo no lleva esta sección (vacía y omitida).
         symbol_targets: match &target_symbols {
-            Some(ids) => symbol_targets(graph, cfg, levels, test_sym, ids),
+            Some(ids) => symbol_targets(
+                graph,
+                cfg,
+                levels,
+                test_sym,
+                ids,
+                Some(line_text as &dyn Fn(&str, u32) -> String),
+            ),
             None => Vec::new(),
         },
     })

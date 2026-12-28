@@ -343,6 +343,14 @@ pub(crate) struct Declarado {
     campos: HashMap<String, HashMap<String, Escrito>>,
     bases: HashMap<String, Vec<Escrito>>,
     metodos: HashMap<String, HashMap<String, Vec<String>>>,
+    /// T-RUST-19GB enmienda 1: índice inverso de `metodos`
+    /// (método → dueño) solo para nombrar al dueño en la prueba
+    /// del enlace. No lo lee ninguna decisión: en Python los
+    /// dueños viajan en `types.method_owners` y no llegan a
+    /// `Graph::dueno`, así que sin este índice la herencia
+    /// Python no se podría afirmar (y poblar `dueno` sí podría
+    /// mover reglas que miran ese mapa).
+    dueno_de_metodo: HashMap<String, String>,
     /// Tipos cuyos métodos pone otro (una interfaz): que no tengan uno no
     /// dice nada.
     abiertos: BTreeSet<String>,
@@ -375,6 +383,10 @@ pub(crate) struct Destino {
     pub metodos: Vec<String>,
     pub tipo: String,
     pub origen: &'static str,
+    /// T-RUST-19GB enmienda 1: prueba del enlace que la decisión ya vio
+    /// (formato en `CallSite::proof`); `None` si la etiqueta y el tipo
+    /// bastan o no hay nada mejor que afirmar sin inventar.
+    pub prueba: Option<String>,
 }
 
 /// Destinos de un archivo por `(línea, método)`.
@@ -581,6 +593,7 @@ impl Declarado {
                 let Some(id) = dueno_de(m.owner.as_str()) else { continue };
                 let sid = format!("{rel}:{}:{}", m.line, m.name);
                 if g.symbols.contains_key(&sid) {
+                    out.dueno_de_metodo.insert(sid.clone(), id.clone());
                     out.metodos
                         .entry(id)
                         .or_default()
@@ -1485,14 +1498,34 @@ impl Declarado {
             }
             let unicos: BTreeSet<String> = metodos.into_iter().collect();
             let rasgo = tipo.id.as_ref().is_some_and(|id| self.rasgos.contains(id));
-            let nombre = tipo.id.and_then(|id| g.symbols.get(&id)).map(|s| s.name.clone());
+            let nombre = tipo
+                .id
+                .as_deref()
+                .and_then(|id| g.symbols.get(id))
+                .map(|s| s.name.clone());
+            let metodos: Vec<String> = unicos.into_iter().collect();
+            // T-RUST-19GB enmienda 1: la prueba nace acá, con la cadena
+            // de pasos y los métodos ya elegidos a la vista.
+            let prueba = prueba_del_destino(
+                g,
+                nombres,
+                rel,
+                &d.steps,
+                &tipo,
+                &metodos,
+                &self.dueno_de_metodo,
+                &d.receiver,
+                &d.method,
+                nombre.as_deref(),
+            );
             out.entry((d.line as i64, d.method.clone()))
                 .or_default()
                 .push(Destino {
                     receptor: d.receiver.clone(),
-                    metodos: unicos.into_iter().collect(),
+                    metodos,
                     origen: if rasgo { "trait" } else { origen(&d.steps, nombre.as_deref()) },
                     tipo: nombre.unwrap_or_default(),
+                    prueba,
                 });
         }
         for clave in mudos {
@@ -1533,6 +1566,187 @@ pub(crate) fn de_todos<'a>(
         .into_par_iter()
         .map(|(rel, f)| (rel.as_str(), declarado.destinos(g, nombres, rel, f)))
         .collect()
+}
+
+/// T-RUST-19GB enmienda 1: el dueño único según el índice inverso de
+/// `Declarado::metodos` (cubre también a Python, cuyos dueños no
+/// llegan a `Graph::dueno`); `None` si falta alguno o difieren.
+fn dueno_unico_declarado(
+    g: &Graph,
+    duenos: &HashMap<String, String>,
+    metodos: &[String],
+) -> Option<String> {
+    let mut dueno: Option<String> = None;
+    for m in metodos {
+        let oid = duenos.get(m)?;
+        let o = g.symbols.get(oid)?.name.trim().to_owned();
+        if o.is_empty() || o.contains('|') {
+            return None;
+        }
+        match &dueno {
+            None => dueno = Some(o),
+            Some(d) if d == &o => {}
+            Some(_) => return None,
+        }
+    }
+    dueno
+}
+
+/// T-RUST-19GB enmienda 1: el dueño de los métodos elegidos si todos
+/// comparten uno solo (nombre pelado del tipo definidor). Sin dueño
+/// registrado en alguno, o con dueños distintos (una interfaz y sus
+/// implementadores), no se afirma ninguno.
+fn dueno_unico(g: &Graph, metodos: &[String]) -> Option<String> {
+    let mut dueno: Option<String> = None;
+    for m in metodos {
+        let Some(o) = g.dueno.get(m) else { return None };
+        let o = o
+            .trim()
+            .trim_start_matches('*')
+            .rsplit("::")
+            .next()
+            .unwrap_or(o)
+            .trim();
+        if o.is_empty() || o.contains('|') {
+            return None;
+        }
+        match &dueno {
+            None => dueno = Some(o.to_owned()),
+            Some(d) if d == o => {}
+            Some(_) => return None,
+        }
+    }
+    dueno
+}
+
+/// Un campo de la prueba no puede llevar el separador del formato.
+fn campo_prueba(v: &str) -> bool {
+    !v.is_empty() && !v.contains('|')
+}
+
+/// T-RUST-19GB enmienda 1: la prueba de un acceso por módulo usado
+/// como receptor. El módulo sale de los pasos tal como el extractor
+/// lo ligó (en Python, paquete y subpaquetes escritos; en TS/Go, el
+/// especificador crudo del import); con el texto del receptor a la
+/// vista (Python) lleva también receptor y miembro escritos.
+fn prueba_modulo(rel: &str, pasos: &[Paso], receptor: &str, metodo: &str) -> Option<String> {
+    let es_go = rel.ends_with(".go");
+    let es_ts = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"]
+        .iter()
+        .any(|e| rel.ends_with(e));
+    let mut spec = String::new();
+    for (i, paso) in pasos.iter().enumerate() {
+        match paso {
+            Paso::FreeReturn { name, module, .. } if i == 0 => {
+                spec = if es_go || es_ts {
+                    module.clone()
+                } else if name.is_empty() {
+                    module.clone()
+                } else if module.is_empty() {
+                    name.clone()
+                } else if module.ends_with('.') {
+                    // `from . import x`: el punto ya separa.
+                    format!("{module}{name}")
+                } else {
+                    format!("{module}.{name}")
+                };
+            }
+            Paso::Field { field, .. } if i > 0 && !es_go && !es_ts => {
+                if !spec.is_empty() && field != ELEMENTO {
+                    spec.push('.');
+                    spec.push_str(field);
+                }
+            }
+            _ => break,
+        }
+    }
+    if !campo_prueba(&spec) {
+        return None;
+    }
+    if es_go {
+        return Some(format!("pkg|{spec}"));
+    }
+    if rel.ends_with(".py") && campo_prueba(receptor) && campo_prueba(metodo) {
+        Some(format!("mod|{spec}|{receptor}|{metodo}"))
+    } else {
+        Some(format!("imp|{spec}||"))
+    }
+}
+
+/// T-RUST-19GB enmienda 1: la prueba de este destino, anotada en el
+/// punto que ya decidió (`destinos`). La etiqueta `origen` no alcanza
+/// para tres casos que este punto sí distingue: un nombre suelto
+/// (`FreeReturn`) que es la clase misma y no el retorno de una
+/// llamada (`Wan.m()` sale `return` en `--calls` y no lo es), un
+/// `super()` (paso propio), y un módulo como receptor. El resto solo
+/// suma el dueño cuando difiere del tipo del receptor.
+#[allow(clippy::too_many_arguments)]
+fn prueba_del_destino(
+    g: &Graph,
+    nombres: &dyn Nombres,
+    rel: &str,
+    pasos: &[Paso],
+    tipo: &Tipo,
+    metodos: &[String],
+    duenos: &HashMap<String, String>,
+    receptor: &str,
+    metodo: &str,
+    nombre_tipo: Option<&str>,
+) -> Option<String> {
+    let dueno = dueno_unico_declarado(g, duenos, metodos).or_else(|| dueno_unico(g, metodos));
+    let propia = |dueno: &Option<String>| -> Option<String> {
+        match (dueno, nombre_tipo) {
+            (Some(o), Some(t)) if o != t && campo_prueba(o) => Some(format!("own|{o}")),
+            _ => None,
+        }
+    };
+    let con_dueno = |kind: &str, dueno: &Option<String>| -> String {
+        format!("{kind}|{}", dueno.as_deref().filter(|o| campo_prueba(o)).unwrap_or(""))
+    };
+    if tipo.en_modulo(nombres).is_some() {
+        return prueba_modulo(rel, pasos, receptor, metodo);
+    }
+    // T-RUST-19GB enmienda 1 (Rust): una llamada asociada escrita
+    // (`Tipo::m()`, `Self::m()`) llega diferida como `[Root]` con el
+    // tipo escrito como texto del receptor; no hay objeto receptor,
+    // así que la prueba es la ruta escrita, no "receiver is". Un
+    // parámetro tipado (`s.m()`) trae su nombre de variable, que no
+    // es el tipo.
+    if rel.ends_with(".rs") {
+        if let [Paso::Root { .. }] = pasos {
+            let ultimo = receptor.rsplit("::").next().unwrap_or(receptor);
+            let tipo_ok = nombre_tipo == Some(ultimo) || receptor == "Self";
+            if tipo_ok
+                && ultimo.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+                && campo_prueba(receptor)
+                && campo_prueba(metodo)
+            {
+                return Some(format!("path|{receptor}::{metodo}"));
+            }
+        }
+    }
+    match pasos {
+        [Paso::Super { .. }] => Some(con_dueno("sup", &dueno)),
+        [Paso::FreeReturn { name, module, .. }] => {
+            let id = nombres.buscar(g, rel, module, name);
+            match id {
+                Some(id) if g.symbols.get(&id).is_some_and(|s| s.kind == "function") => {
+                    propia(&dueno)
+                }
+                // `W.m()` nombra la clase; `w = W(); w.m()` llega con los
+                // mismos pasos, y ahí el receptor es un objeto.
+                Some(id)
+                    if tipo.id.as_deref() == Some(id.as_str())
+                        && (receptor.is_empty()
+                            || receptor.rsplit('.').next() == Some(name.as_str())) =>
+                {
+                    Some(con_dueno("cls", &dueno))
+                }
+                _ => Some(con_dueno("var", &dueno)),
+            }
+        }
+        _ => propia(&dueno),
+    }
 }
 
 fn origen(pasos: &[Paso], tipo: Option<&str>) -> &'static str {

@@ -47,10 +47,17 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
             } else {
                 format!(" (via {})", display(&u.via))
             };
-            if u.line > 0 {
-                format!("← {quien}  {}:{} {marca}{via}", display(&u.file), u.line)
+            // T-RUST-19GB: el motivo al final, entre paréntesis; el
+            // código (`text`) no se muestra en texto.
+            let por_que = if u.why.is_empty() {
+                String::new()
             } else {
-                format!("← {quien}  {} {marca}{via}", display(&u.file))
+                format!(" ({})", display(&u.why))
+            };
+            if u.line > 0 {
+                format!("← {quien}  {}:{} {marca}{via}{por_que}", display(&u.file), u.line)
+            } else {
+                format!("← {quien}  {} {marca}{via}{por_que}", display(&u.file))
             }
         }
         for st in &r.symbol_targets {

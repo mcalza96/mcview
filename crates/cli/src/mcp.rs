@@ -1291,12 +1291,13 @@ fn compact_json(v: &Value) -> String {
     serde_json::to_string(v).unwrap_or_default()
 }
 
-/// One compact `product` impact row for the MCP text (T-RUST-19FB,
-/// T-RUST-19FC): braces inside string values — a proof line from
-/// the source carries them — are `\uXXXX`-escaped, so the row line
-/// keeps exactly one structural `{` and a line reader can always
-/// tell where a row starts. The parsed JSON value is unchanged.
-fn compact_impact_row(v: &Value) -> String {
+/// One compact row for the MCP text (T-RUST-19FB, T-RUST-19FC;
+/// T-RUST-19GB reuses it for the `uses` rows of `mcview_orient`):
+/// braces inside string values — a proof line from the source
+/// carries them — are `\uXXXX`-escaped, so the row line keeps
+/// exactly one structural `{` and a line reader can always tell
+/// where a row starts. The parsed JSON value is unchanged.
+fn compact_row_line(v: &Value) -> String {
     let raw = compact_json(v);
     let mut out = String::with_capacity(raw.len());
     let mut in_string = false;
@@ -1382,7 +1383,7 @@ fn impact_symbol_text(imp: &Value) -> String {
     } else {
         let rows: Vec<String> = product
             .iter()
-            .map(|r| format!("        {}", compact_impact_row(r)))
+            .map(|r| format!("        {}", compact_row_line(r)))
             .collect();
         entries.push(format!("\"product\": [\n{}\n      ]", rows.join(",\n")));
     }
@@ -1409,9 +1410,10 @@ fn impact_symbol_text(imp: &Value) -> String {
 /// first, so repo names and paths get the same visible escaping
 /// as everywhere else — but each `product` row on its own line
 /// with no indent inside it, instead of the pretty printer's
-/// field-per-line. Only this answer changes; every other tool
-/// keeps `to_string_pretty`. Recognized by the `scope` block
-/// `tool_orient` adds to a successful impact answer.
+/// field-per-line. Recognized by the `scope` block `tool_orient`
+/// adds to a successful impact answer. (The plain symbol brief
+/// gets the same one-row-per-line treatment for its `uses` lists
+/// in `orient_text` below, T-RUST-19GB; other tools keep pretty.)
 fn impact_text(payload: &Value) -> Option<String> {
     let displayed = json_for_display(payload.clone());
     let obj = displayed.as_object()?;
@@ -1440,6 +1442,96 @@ fn impact_text(payload: &Value) -> Option<String> {
     Some(format!("{{\n  {}\n}}", entries.join(",\n  ")))
 }
 
+/// A `uses` row like [`compact_row_line`], with one space after each
+/// structural colon (T-RUST-19GB): the size cost is one char per field
+/// and the pretty printer's `"file": "..."` shape survives in the row,
+/// which name-safety checks on the wire look for. Colons inside
+/// string values (a proof line carries plenty) are untouched.
+fn compact_uses_row(v: &Value) -> String {
+    let raw = compact_row_line(v);
+    let mut out = String::with_capacity(raw.len() + 8);
+    let mut in_string = false;
+    let mut escaped = false;
+    for c in raw.chars() {
+        out.push(c);
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+        } else if c == '"' {
+            in_string = true;
+        } else if c == ':' {
+            out.push(' ');
+        }
+    }
+    out
+}
+
+/// One `symbol_targets` entry rendered for the MCP text (T-RUST-19GB):
+/// header fields compact, then one compact row per line for `uses`,
+/// `ambiguous_uses` and `linked` (the same row rendering as
+/// `impact_symbol_text`), so a symbol with many uses costs one line
+/// per use instead of the pretty printer's seven now that each row
+/// also carries `text`/`why`.
+fn orient_symbol_text(st: &Value) -> String {
+    let Some(o) = st.as_object() else {
+        return compact_row_line(st);
+    };
+    let mut entries: Vec<String> = Vec::new();
+    for (k, v) in o {
+        match (k.as_str(), v.as_array()) {
+            ("uses" | "ambiguous_uses" | "linked", Some(rows)) => {
+                if rows.is_empty() {
+                    entries.push(format!("\"{k}\": []"));
+                } else {
+                    let lines: Vec<String> =
+                        rows.iter().map(|r| format!("        {}", compact_uses_row(r))).collect();
+                    entries.push(format!("\"{k}\": [\n{}\n      ]", lines.join(",\n")));
+                }
+            }
+            _ => entries.push(format!(
+                "{}: {}",
+                compact_json(&Value::String(k.clone())),
+                compact_json(v)
+            )),
+        }
+    }
+    format!("    {{\n      {}\n    }}", entries.join(",\n      "))
+}
+
+/// The MCP symbol `--orient` answer as text (T-RUST-19GB): still ONE
+/// valid JSON document (`json_for_display` first, as in
+/// `impact_text`), with every `uses`/`ambiguous_uses`/`linked` row on
+/// its own line and the same fields. Recognized by a non-empty
+/// `symbol_targets` block; file and module briefs keep the pretty
+/// printer untouched.
+fn orient_text(payload: &Value) -> Option<String> {
+    let displayed = json_for_display(payload.clone());
+    let obj = displayed.as_object()?;
+    let targets = obj.get("symbol_targets")?.as_array()?;
+    if targets.is_empty() {
+        return None;
+    }
+    let mut entries: Vec<String> = Vec::new();
+    for (k, v) in obj {
+        if k == "symbol_targets" {
+            let syms: Vec<String> = targets.iter().map(orient_symbol_text).collect();
+            entries.push(format!("\"symbol_targets\": [\n{}\n  ]", syms.join(",\n")));
+        } else {
+            entries.push(format!(
+                "{}: {}",
+                compact_json(&Value::String(k.clone())),
+                compact_json(v)
+            ));
+        }
+    }
+    Some(format!("{{\n  {}\n}}", entries.join(",\n  ")))
+}
+
 fn text_result(payload: &Value) -> Value {
     obj(vec![(
         "content",
@@ -1450,9 +1542,10 @@ fn text_result(payload: &Value) -> Value {
                 // T-SEG-01: lo que lee el agente por MCP lleva la misma
                 // regla que el `--json` de la CLI (ver `json_for_display`).
                 // T-RUST-19FB: the impact answer is the one exception
-                // to the pretty printer (see `impact_text`).
+                // to the pretty printer (see `impact_text`); a symbol
+                // orient brief follows it for its uses rows (19GB).
                 Value::String(
-                    impact_text(payload).or_else(|| crate::mcp_brief::reach_text(payload)).unwrap_or_else(|| {
+                    impact_text(payload).or_else(|| orient_text(payload)).or_else(|| crate::mcp_brief::reach_text(payload)).unwrap_or_else(|| {
                         serde_json::to_string_pretty(&json_for_display(payload.clone()))
                             .unwrap_or_default()
                     }),

@@ -955,8 +955,9 @@ impl Index {
 
     /// The recorded call sites, loaded on first ask from the sibling
     /// disk entry (or rebuilt from the graph when that entry is missing
-    /// or damaged — a miss, never partial rows). Only `--calls` and the
-    /// `mcview_calls` MCP tool call this, and only here is that entry
+    /// or damaged — a miss, never partial rows). Only `--calls`, the
+    /// `mcview_calls` MCP tool and a symbol `--orient` (for each use's
+    /// `why`, T-RUST-19GB) call this, and only here is that entry
     /// written: ordinary commands neither read it nor grow the pack.
     pub fn call_sites(&mut self) -> &BTreeMap<String, Vec<ViewsCallSite>> {
         self.ensure_derived();
@@ -991,6 +992,25 @@ impl Index {
             .expect("derived ensured")
             .views
             .call_sites
+    }
+
+    /// The rows of [`Self::call_sites`] that reach `ids`, for a symbol
+    /// `--orient`: from disk only those are owned, and the entry stays
+    /// marked as not loaded so `--calls` still reads it whole.
+    fn load_call_sites_to(&mut self, ids: &BTreeSet<String>) {
+        self.ensure_derived();
+        let d = self.derived.as_ref().expect("derived ensured");
+        if !d.call_sites_loaded && !cache_disabled() {
+            let filas = self
+                .disk
+                .get_bytes(&self.call_sites_key(&d.hash))
+                .and_then(|b| blob::decode_call_sites_to(&b, ids));
+            if let Some(filas) = filas {
+                self.derived.as_mut().expect("derived ensured").views.call_sites = filas;
+                return;
+            }
+        }
+        let _ = self.call_sites();
     }
 
     /// Personalised PageRank over the views graph (cached like the graph).
@@ -1155,10 +1175,27 @@ impl Index {
         // el grafo lo conserva, la presentación lo aparta.
         let generated = self.generated_files().clone();
         self.ensure_derived();
+        // T-RUST-19GB: a symbol target's uses carry `text`/`why`, which
+        // need the recorded call sites; a file or module target (and a
+        // seam, which this peek does not resolve) never loads them.
+        let ids = {
+            let d = self.derived.as_ref().expect("derived ensured");
+            match mcview_views::orient::resolve(&d.views, &self.pcfg, target) {
+                mcview_views::orient::ResolveOutcome::Target(t) => {
+                    t.symbols(&d.views).unwrap_or_default()
+                }
+                mcview_views::orient::ResolveOutcome::Error(_) => BTreeSet::new(),
+            }
+        };
+        if !ids.is_empty() {
+            self.load_call_sites_to(&ids);
+        }
+        // The same proof-line reader `--impact` uses (one read per file).
+        let line_text = self.line_text_reader();
         let d = self.derived.as_ref().expect("derived ensured");
         let test_scope = self.test_scope();
         let is_test = |file: &str, line, name: &str| test_scope.is_test(file, line, name);
-        let mut brief = mcview_views::orient::orient(
+        let mut brief = mcview_views::orient::orient_with_lines(
             &d.views,
             &self.pcfg,
             &d.rank,
@@ -1168,6 +1205,7 @@ impl Index {
             &is_test,
             target,
             mcview_views::orient::DEFAULT_TOP,
+            &line_text,
         )
         .or_else(|e| {
             // Only a target nothing in the graph answers to costs the scan.
@@ -1175,7 +1213,7 @@ impl Index {
             if seams.is_empty() {
                 return Err(e);
             }
-            mcview_views::orient::orient_with_seams(
+            mcview_views::orient::orient_with_seams_lines(
                 &d.views,
                 &self.pcfg,
                 &d.rank,
@@ -1186,6 +1224,7 @@ impl Index {
                 target,
                 mcview_views::orient::DEFAULT_TOP,
                 &seams,
+                &line_text,
             )
         })?;
         let files: BTreeSet<String> = brief.files.iter().cloned().collect();
@@ -1225,6 +1264,31 @@ impl Index {
         Ok(brief)
     }
 
+    /// The proof-line reader shared by `--impact` and a symbol
+    /// `--orient` (T-RUST-19FC/19GB): the raw text of a line under the
+    /// indexed root, each file read once per answer however many rows
+    /// it carries; a file that vanished or shrank since indexing
+    /// yields no text (never a panic, never a misaligned line).
+    fn line_text_reader(&self) -> impl Fn(&str, u32) -> String {
+        let root = self.cfg.root.clone();
+        let cache: RefCell<BTreeMap<String, Option<Vec<String>>>> =
+            RefCell::new(BTreeMap::new());
+        move |file: &str, line: u32| -> String {
+            let mut cache = cache.borrow_mut();
+            let lines = cache.entry(file.to_owned()).or_insert_with(|| {
+                std::fs::read_to_string(root.join(file))
+                    .ok()
+                    .map(|t| t.lines().map(str::to_owned).collect())
+            });
+            match line.checked_sub(1).and_then(|n| {
+                lines.as_ref().and_then(|v| v.get(n as usize))
+            }) {
+                Some(l) => l.clone(),
+                None => String::new(),
+            }
+        }
+    }
+
     /// Impact chain for one symbol target (T-RUST-19EZ, since 0.7.0):
     /// every file that reaches it directly or indirectly. One entry
     /// per resolved symbol; a file or module target is an error from
@@ -1238,27 +1302,8 @@ impl Index {
         let test_scope = self.test_scope();
         let is_test = |file: &str, line, name: &str| test_scope.is_test(file, line, name);
         // T-RUST-19FC (since 0.7.0): proof lines for the product
-        // rows, read from disk under the indexed root. Each file is
-        // read once per answer however many rows it carries; a file
-        // that vanished or shrank since indexing yields no text
-        // (never a panic, never a misaligned line).
-        let root = self.cfg.root.clone();
-        let cache: RefCell<BTreeMap<String, Option<Vec<String>>>> =
-            RefCell::new(BTreeMap::new());
-        let line_text = |file: &str, line: u32| -> String {
-            let mut cache = cache.borrow_mut();
-            let lines = cache.entry(file.to_owned()).or_insert_with(|| {
-                std::fs::read_to_string(root.join(file))
-                    .ok()
-                    .map(|t| t.lines().map(str::to_owned).collect())
-            });
-            match line.checked_sub(1).and_then(|n| {
-                lines.as_ref().and_then(|v| v.get(n as usize))
-            }) {
-                Some(l) => l.clone(),
-                None => String::new(),
-            }
-        };
+        // rows, through the shared reader above.
+        let line_text = self.line_text_reader();
         mcview_views::orient::impact_with_lines(
             &d.views,
             &self.pcfg,

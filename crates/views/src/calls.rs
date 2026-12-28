@@ -88,6 +88,12 @@ pub fn calls_for(
     let has_inner = owners.len() > 1;
     for (owner, within) in owners {
         for s in graph.call_sites.get(owner).into_iter().flatten() {
+            // T-RUST-19GB enmienda 2: las filas marcadas (referencias
+            // que no son llamada, nivel de módulo, construcción a
+            // `__init__`) son solo prueba para `--orient`.
+            if s.not_call {
+                continue;
+            }
             let mut destinos: Vec<&String> = s.targets.iter().chain(s.weak_targets.iter()).collect();
             destinos.sort_by(|a, b| {
                 let wa = weights.get(&(owner, a.as_str())).copied().unwrap_or(0.0);

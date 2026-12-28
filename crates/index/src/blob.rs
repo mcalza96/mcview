@@ -23,7 +23,7 @@
 
 use mcview_views::duplicates::DuplicatesReport;
 use mcview_views::graph::{CallSite, Graph as ViewsGraph, PageRankEntry, Symbol, Weight};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Version of the blob's meaning. A different one is a miss (the key
 /// carries the index version too, so old blobs are never even looked up).
@@ -34,6 +34,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 /// the real member lines (`const_member_lines`) ride at the end of the
 /// main blob, before the duplicates section.
 pub(crate) const VERSION: u32 = 7;
+
+/// Version of the separate `call_sites` entry alone (T-RUST-19GB
+/// enmienda 1): v8 adds each row's `proof`. The main blob keeps
+/// version 7 above; an entry written at v7 decodes as a miss here
+/// and `Index::call_sites` rebuilds and overwrites it, never an error.
+/// v9 (enmienda 2) adds each row's `not_call` mark.
+pub(crate) const CALL_SITES_VERSION: u32 = 9;
 
 const MAGIC: &[u8; 4] = b"MCIX";
 
@@ -176,19 +183,27 @@ impl<'a> Reader<'a> {
     }
 
     fn list(&mut self) -> Option<Vec<u32>> {
+        let mut out = Vec::new();
+        self.list_into(&mut out)?;
+        Some(out)
+    }
+
+    /// [`Self::list`] into a buffer the caller reuses.
+    fn list_into(&mut self, out: &mut Vec<u32>) -> Option<()> {
+        out.clear();
         let n = usize::try_from(self.uvar()?).ok()?;
         // Each element is at least one byte: a count over the remaining
         // bytes is damage, and this keeps a corrupt blob from allocating.
         if n > self.remaining() {
             return None;
         }
-        let mut out = Vec::with_capacity(n);
+        out.reserve(n);
         let mut prev = 0i64;
         for _ in 0..n {
             prev = prev.checked_add(self.svar()?)?;
             out.push(u32::try_from(prev).ok()?);
         }
-        Some(out)
+        Some(())
     }
 }
 
@@ -231,6 +246,30 @@ fn read_strings(r: &mut Reader) -> Option<Vec<String>> {
         prev = next;
     }
     Some(out)
+}
+
+/// The same table in one buffer plus each string's range: for a reader
+/// that will own only a few of them.
+fn read_strings_flat(r: &mut Reader) -> Option<(String, Vec<(usize, usize)>)> {
+    let n = usize::try_from(r.uvar()?).ok()?;
+    if n > r.remaining() {
+        return None;
+    }
+    let mut buf = String::with_capacity(r.remaining());
+    let mut spans: Vec<(usize, usize)> = Vec::with_capacity(n);
+    for _ in 0..n {
+        let common = usize::try_from(r.uvar()?).ok()?;
+        let (a, b) = spans.last().copied().unwrap_or((0, 0));
+        if common > b - a || !buf.is_char_boundary(a + common) {
+            return None;
+        }
+        let suffix = std::str::from_utf8(r.bytes()?).ok()?;
+        let start = buf.len();
+        buf.extend_from_within(a..a + common);
+        buf.push_str(suffix);
+        spans.push((start, buf.len()));
+    }
+    Some((buf, spans))
 }
 
 /// Cursor over a packed map flattened in order: `(entry, target)`.
@@ -891,9 +930,12 @@ pub(crate) fn decode(
     Some((views, rank, duplicates))
 }
 
-/// The `call_sites` entry (v6): its own little blob with its own string
+/// The `call_sites` entry (v6; own version v8 since T-RUST-19GB
+/// enmienda 1 added `proof`, v9 since enmienda 2 adds `not_call`):
+/// its own little blob with its own string
 /// table, stored under a sibling key next to the main derived blob.
-/// Only `--calls` / `mcview_calls` decode it, on demand; every other
+/// Only `--calls` / `mcview_calls` decode it whole, on demand, and a symbol
+/// `--orient` the rows that reach it (T-RUST-19GB); every other
 /// command leaves these bytes untouched on disk. Row order is the call
 /// order — preserved, like the old in-blob section.
 pub(crate) fn encode_call_sites(sites: &BTreeMap<String, Vec<CallSite>>) -> Vec<u8> {
@@ -905,6 +947,7 @@ pub(crate) fn encode_call_sites(sites: &BTreeMap<String, Vec<CallSite>>) -> Vec<
                 r.name.as_str(),
                 r.resolution.as_str(),
                 r.receiver_type.as_deref().unwrap_or(""),
+                r.proof.as_deref().unwrap_or(""),
             ]);
             seen.extend(r.targets.iter().map(String::as_str));
             seen.extend(r.weak_targets.iter().map(String::as_str));
@@ -913,7 +956,7 @@ pub(crate) fn encode_call_sites(sites: &BTreeMap<String, Vec<CallSite>>) -> Vec<
     let t = Strings::from_set(seen);
     let mut w = Writer::default();
     w.buf.extend_from_slice(MAGIC);
-    w.uvar(VERSION as u64);
+    w.uvar(CALL_SITES_VERSION as u64);
     write_strings(&mut w, &t.list);
     w.uvar(sites.len() as u64);
     for (owner, rows) in sites {
@@ -930,7 +973,15 @@ pub(crate) fn encode_call_sites(sites: &BTreeMap<String, Vec<CallSite>>) -> Vec<
                 }
                 None => w.u8(0),
             }
+            match &r.proof {
+                Some(pr) => {
+                    w.u8(1);
+                    w.uvar(t.ix(pr) as u64);
+                }
+                None => w.u8(0),
+            }
             w.u8(if r.strong { 1 } else { 0 });
+            w.u8(if r.not_call { 1 } else { 0 });
             w.list(&r.targets.iter().map(|s| t.ix(s)).collect::<Vec<_>>());
             w.list(&r.weak_targets.iter().map(|s| t.ix(s)).collect::<Vec<_>>());
         }
@@ -941,63 +992,105 @@ pub(crate) fn encode_call_sites(sites: &BTreeMap<String, Vec<CallSite>>) -> Vec<
 /// Decode a `call_sites` entry. `None` on any damage or foreign version,
 /// same miss contract as [`decode`].
 pub(crate) fn decode_call_sites(bytes: &[u8]) -> Option<BTreeMap<String, Vec<CallSite>>> {
+    decode_sites(bytes, None)
+}
+
+/// [`decode_call_sites`] keeping only the rows that name one of
+/// `destinos` among their targets: what a symbol `--orient` cites
+/// (T-RUST-19GB), without owning the strings of the whole project.
+pub(crate) fn decode_call_sites_to(
+    bytes: &[u8],
+    destinos: &BTreeSet<String>,
+) -> Option<BTreeMap<String, Vec<CallSite>>> {
+    decode_sites(bytes, Some(destinos))
+}
+
+fn decode_sites(
+    bytes: &[u8],
+    destinos: Option<&BTreeSet<String>>,
+) -> Option<BTreeMap<String, Vec<CallSite>>> {
     let mut r = Reader::new(bytes);
     if r.b.get(..MAGIC.len())? != MAGIC {
         return None;
     }
     r.pos = MAGIC.len();
-    if r.uvar()? != VERSION as u64 {
+    if r.uvar()? != CALL_SITES_VERSION as u64 {
         return None;
     }
-    let strings = read_strings(&mut r)?;
-    let own = |i: u32| -> Option<String> { strings.get(i as usize).cloned() };
+    let (buf, spans) = read_strings_flat(&mut r)?;
+    let own = |i: u32| -> Option<String> {
+        spans.get(i as usize).map(|&(a, b)| buf[a..b].to_owned())
+    };
+    let ix = |r: &mut Reader| -> Option<u32> {
+        let i = u32::try_from(r.uvar()?).ok()?;
+        ((i as usize) < spans.len()).then_some(i)
+    };
+    let flag = |r: &mut Reader| -> Option<bool> {
+        match r.u8()? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    };
+    let buscados: Option<Vec<u32>> = destinos.map(|ds| {
+        (0u32..)
+            .zip(&spans)
+            .filter(|(_, (a, b))| ds.contains(&buf[*a..*b]))
+            .map(|(i, _)| i)
+            .collect()
+    });
+    let (mut targets, mut weak): (Vec<u32>, Vec<u32>) = (Vec::new(), Vec::new());
     let n_owners = usize::try_from(r.uvar()?).ok()?;
     if n_owners > r.remaining() {
         return None;
     }
     let mut out = BTreeMap::new();
     for _ in 0..n_owners {
-        let owner = own(u32::try_from(r.uvar()?).ok()?)?;
+        let owner = ix(&mut r)?;
         let n_rows = usize::try_from(r.uvar()?).ok()?;
         if n_rows > r.remaining() {
             return None;
         }
-        let mut rows = Vec::with_capacity(n_rows);
+        let mut rows = Vec::with_capacity(if buscados.is_some() { 0 } else { n_rows });
         for _ in 0..n_rows {
             let line = u32::try_from(r.uvar()?).ok()?;
-            let name = own(u32::try_from(r.uvar()?).ok()?)?;
-            let resolution = own(u32::try_from(r.uvar()?).ok()?)?;
-            let receiver_type = match r.u8()? {
-                0 => None,
-                1 => Some(own(u32::try_from(r.uvar()?).ok()?)?),
-                _ => return None,
-            };
-            let strong = match r.u8()? {
-                0 => false,
-                1 => true,
-                _ => return None,
-            };
-            let targets = r
-                .list()?
-                .iter()
-                .map(|&i| own(i))
-                .collect::<Option<Vec<_>>>()?;
-            let weak_targets = r
-                .list()?
-                .iter()
-                .map(|&i| own(i))
-                .collect::<Option<Vec<_>>>()?;
+            let name = ix(&mut r)?;
+            let resolution = ix(&mut r)?;
+            let receiver_type = if flag(&mut r)? { Some(ix(&mut r)?) } else { None };
+            let proof = if flag(&mut r)? { Some(ix(&mut r)?) } else { None };
+            let strong = flag(&mut r)?;
+            let not_call = flag(&mut r)?;
+            r.list_into(&mut targets)?;
+            r.list_into(&mut weak)?;
+            if buscados
+                .as_ref()
+                .is_some_and(|b| !targets.iter().chain(&weak).any(|t| b.binary_search(t).is_ok()))
+            {
+                continue;
+            }
+            let own_all =
+                |v: &[u32]| v.iter().map(|&i| own(i)).collect::<Option<Vec<String>>>();
             rows.push(CallSite {
                 line,
-                name,
-                resolution,
-                receiver_type,
+                name: own(name)?,
+                resolution: own(resolution)?,
+                receiver_type: match receiver_type {
+                    Some(i) => Some(own(i)?),
+                    None => None,
+                },
+                proof: match proof {
+                    Some(i) => Some(own(i)?),
+                    None => None,
+                },
                 strong,
-                targets,
-                weak_targets,
+                not_call,
+                targets: own_all(&targets)?,
+                weak_targets: own_all(&weak)?,
             });
         }
-        out.insert(owner, rows);
+        if buscados.is_none() || !rows.is_empty() {
+            out.insert(own(owner)?, rows);
+        }
     }
     if r.remaining() != 0 {
         return None;
@@ -1071,7 +1164,9 @@ mod tests {
                         name: "dup".to_owned(),
                         resolution: "annotation".to_owned(),
                         receiver_type: Some("Store".to_owned()),
+                        proof: None,
                         strong: true,
+                        not_call: false,
                         targets: vec![a.clone()],
                         weak_targets: Vec::new(),
                     },
@@ -1080,7 +1175,9 @@ mod tests {
                         name: "dup".to_owned(),
                         resolution: "by-name-only".to_owned(),
                         receiver_type: None,
+                        proof: None,
                         strong: false,
+                        not_call: false,
                         targets: vec![a.clone(), b.clone()],
                         weak_targets: Vec::new(),
                     },
@@ -1201,6 +1298,37 @@ mod tests {
         assert!(decode_call_sites(&sites_bytes[..sites_bytes.len() / 2]).is_none());
         // Determinista: el mismo estado da los mismos bytes.
         assert_eq!(encode(&views, &rank, &dups), bytes);
+    }
+
+    /// T-RUST-19GB: the partial read is exactly the whole one, filtered
+    /// by destination.
+    #[test]
+    fn rows_to_a_target_are_the_whole_read_filtered() {
+        let (views, _, _) = fixture();
+        let bytes = encode_call_sites(&views.call_sites);
+        let todos: BTreeSet<String> = views
+            .call_sites
+            .values()
+            .flatten()
+            .flat_map(|r| r.targets.iter().chain(&r.weak_targets).cloned())
+            .collect();
+        assert!(!todos.is_empty());
+        for t in &todos {
+            let mut esperado = views.call_sites.clone();
+            for filas in esperado.values_mut() {
+                filas.retain(|r| r.targets.contains(t) || r.weak_targets.contains(t));
+            }
+            esperado.retain(|_, filas| !filas.is_empty());
+            assert_eq!(
+                decode_call_sites_to(&bytes, &BTreeSet::from([t.clone()])),
+                Some(esperado)
+            );
+        }
+        assert_eq!(
+            decode_call_sites_to(&bytes, &BTreeSet::from(["no.rs:1:existe".to_owned()])),
+            Some(BTreeMap::new())
+        );
+        assert!(decode_call_sites_to(&bytes[..bytes.len() / 2], &BTreeSet::new()).is_none());
     }
 
     #[test]

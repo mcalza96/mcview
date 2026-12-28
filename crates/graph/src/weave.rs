@@ -297,7 +297,33 @@ pub fn build(projects: &BTreeMap<String, ProjectInput>) -> Weave {
                         name: s.name.clone(),
                         resolution: s.resolution.clone(),
                         receiver_type: s.receiver_type.clone(),
+                        proof: s.proof.clone(),
                         strong: s.strong,
+                        not_call: s.not_call,
+                        targets: s.targets.iter().map(|d| format!("{pre}{d}")).collect(),
+                        weak_targets: s
+                            .weak_targets
+                            .iter()
+                            .map(|d| format!("{pre}{d}"))
+                            .collect(),
+                    })
+                    .collect(),
+            );
+        }
+        // T-RUST-19GB enmienda 2: los sitios marcados viajan prefijados igual.
+        for (o, sitios) in &g.marked_sites {
+            graph.marked_sites.insert(
+                format!("{pre}{o}"),
+                sitios
+                    .iter()
+                    .map(|s| crate::CallSite {
+                        line: s.line,
+                        name: s.name.clone(),
+                        resolution: s.resolution.clone(),
+                        receiver_type: s.receiver_type.clone(),
+                        proof: s.proof.clone(),
+                        strong: s.strong,
+                        not_call: s.not_call,
                         targets: s.targets.iter().map(|d| format!("{pre}{d}")).collect(),
                         weak_targets: s
                             .weak_targets

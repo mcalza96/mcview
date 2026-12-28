@@ -153,12 +153,18 @@ fn three_runs_byte_identical_and_pack_stable_on_ts_tree() {
     three_runs_stable(&dir, &orient, "orient");
     three_runs_stable(&dir, &sequence, "sequence");
 
-    // El pack final trae las claves vivas de archivo + el blob derivado;
-    // nada de otro build, nada huérfano, nada perdido.
+    // El pack final trae las claves vivas de archivo + el blob derivado
+    // + la tabla de llamadas que `--orient` de un símbolo cita
+    // (T-RUST-19GB); nada de otro build, nada huérfano, nada perdido.
     let keys = pack_keys(&dir);
     let n_files = ts_file_count(&dir);
     let derived: Vec<&String> = keys.iter().filter(|k| k.starts_with("index-v")).collect();
-    let files: Vec<&String> = keys.iter().filter(|k| !k.starts_with("index-v")).collect();
+    let calls = keys.iter().filter(|k| k.starts_with("index-calls")).count();
+    assert!(calls <= 1, "a lo más una tabla de llamadas: {keys:?}");
+    let files: Vec<&String> = keys
+        .iter()
+        .filter(|k| !k.starts_with("index-v") && !k.starts_with("index-calls"))
+        .collect();
     assert_eq!(
         files.len(),
         n_files,

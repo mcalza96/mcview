@@ -281,6 +281,31 @@ pub(crate) fn to_views_graph(g: mcview_graph::Graph) -> ViewsGraph {
         .collect();
     symbols.sort_by(|a, b| a.id.cmp(&b.id));
     let set_to_sorted = |set: BTreeSet<String>| -> Vec<String> { set.into_iter().collect() };
+    // T-RUST-19GB enmienda 2: la entrada aparte de la vista fusiona
+    // las llamadas reales con los sitios marcados del grafo (con su
+    // `not_call`); `--calls` los salta y `--orient` los lee.
+    let a_vistas = |c: mcview_graph::CallSite| mcview_views::graph::CallSite {
+        line: c.line as u32,
+        name: c.name,
+        resolution: c.resolution,
+        receiver_type: c.receiver_type,
+        proof: c.proof,
+        strong: c.strong,
+        not_call: c.not_call,
+        targets: c.targets,
+        weak_targets: c.weak_targets,
+    };
+    let mut call_sites: BTreeMap<String, Vec<mcview_views::graph::CallSite>> = g
+        .call_sites
+        .into_iter()
+        .map(|(k, v)| (k, v.into_iter().map(&a_vistas).collect()))
+        .collect();
+    for (k, filas) in g.marked_sites {
+        call_sites
+            .entry(k)
+            .or_default()
+            .extend(filas.into_iter().map(&a_vistas));
+    }
     ViewsGraph {
         symbols,
         edges: g
@@ -312,26 +337,7 @@ pub(crate) fn to_views_graph(g: mcview_graph::Graph) -> ViewsGraph {
             .into_iter()
             .map(|(k, v)| (k, v.into_iter().map(|(l, s)| (l as u32, s)).collect()))
             .collect(),
-        call_sites: g
-            .call_sites
-            .into_iter()
-            .map(|(k, v)| {
-                (
-                    k,
-                    v.into_iter()
-                        .map(|c| mcview_views::graph::CallSite {
-                            line: c.line as u32,
-                            name: c.name,
-                            resolution: c.resolution,
-                            receiver_type: c.receiver_type,
-                            strong: c.strong,
-                            targets: c.targets,
-                            weak_targets: c.weak_targets,
-                        })
-                        .collect(),
-                )
-            })
-            .collect(),
+        call_sites,
         branches: g.branches,
         module_refs: g
             .module_refs

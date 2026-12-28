@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- `--orient` on a symbol now shows why each use is of that symbol (`why`, from the resolution the graph recorded for the site) and quotes the use line (`text`), in JSON, in text (why only) and one row per line over MCP; uses with no recorded motive or no real line omit the field instead of guessing. A use matched only by name says when the receiver type is unknown, and a module-level use now gives its real line.
 - Python: inherited methods and fields now follow C3 order, and `super()` in mixins and multiple-inheritance classes resolves to the method Python would pick.
 - Rust: paths written with a renamed dependency (`base = { package = "mi-base" }`, inherited from `[workspace.dependencies]` included) or with a member package's `[lib] name`, and type aliases that end in a known container (`type Res<T> = Result<T, Error>`), now resolve to the project code they name instead of being lost or treated as external.
 

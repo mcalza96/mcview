@@ -56,11 +56,24 @@ pub struct CallSite {
     pub resolution: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receiver_type: Option<String>,
+    /// T-RUST-19GB enmienda 1: mirror of `mcview_graph::CallSite::proof`
+    /// (the link proof recorded where the graph decided). Only the
+    /// symbol `--orient` reads it, for `why`; `--calls` never shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<String>,
     pub strong: bool,
+    /// T-RUST-19GB enmienda 2: mirror of `mcview_graph::CallSite::not_call`.
+    /// Only `--orient` reads these rows (for `why`); `--calls` skips them.
+    #[serde(default, skip_serializing_if = "es_falso")]
+    pub not_call: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub weak_targets: Vec<String>,
+}
+
+fn es_falso(b: &bool) -> bool {
+    !*b
 }
 
 /// One entry of the exported PageRank ranking (`{"id": …, "mass": …}`),

@@ -283,13 +283,37 @@ fn duenos_de_ruta(
 /// `weak_targets`
 /// la evidencia débil extra del mismo sitio. Las aristas sintéticas de
 /// vivacidad no dejan sitios.
+/// `proof` (T-RUST-19GB enmienda 1): la prueba del enlace tal como el
+/// punto de decisión la vio, en un solo campo opcional con campos
+/// separados por `|` (ningún identificador, módulo, spec ni ruta de
+/// este formato lleva `|`): `imp|spec|importado|local` (import de
+/// Python/TS tal como está escrito en el llamante), `mod|spec|
+/// receptor|miembro` (acceso por módulo con el receptor escrito),
+/// `pkg|spec` y `samepkg` (paquete Go), `path|ruta` (ruta escrita o
+/// de un `use` en Rust), `own|dueño` (método definido en otro tipo
+/// que el receptor), `sup|dueño` (`super()`; dueño vacío si no se
+/// supo), `sinrecv` (`x.m()` decidido por el nombre, tipo de `x`
+/// desconocido), `cls|dueño` (acceso por la clase misma, no por un retorno)
+/// y `var|dueño` (receptor que es una variable de módulo). Vacío:
+/// la etiqueta y el tipo de receptor bastan para la frase, o no hay
+/// prueba mejor que afirmar. No cambia ninguna decisión ni etiqueta,
+/// y `--calls` no lo muestra: viaja solo en la entrada aparte de
+/// `call_sites` del índice.
+/// `not_call` (T-RUST-19GB enmienda 2): la fila no es una llamada
+/// invocada (referencia que no es llamada, sitio de nivel de módulo
+/// bajo la clave del archivo, o enlace sintético de construcción a
+/// `__init__` con prueba `ctor|Clase[|prueba]`); anota el motivo del
+/// enlace firme para `--orient` sin que `--calls` la liste ni la
+/// cuente.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CallSite {
     pub line: i64,
     pub name: String,
     pub resolution: String,
     pub receiver_type: Option<String>,
+    pub proof: Option<String>,
     pub strong: bool,
+    pub not_call: bool,
     pub targets: Vec<String>,
     pub weak_targets: Vec<String>,
 }
@@ -327,6 +351,13 @@ pub struct Graph {
     /// aparición en el archivo. Incluye los sitios sin destino
     /// (`resolution: "unresolved"`, `targets` vacío).
     pub call_sites: BTreeMap<String, Vec<CallSite>>,
+    /// T-RUST-19GB enmienda 2: sitios marcados que no son llamada
+    /// (referencias enlazadas en firme, usos a nivel de módulo bajo
+    /// la clave del archivo y el enlace de construcción a `__init__`),
+    /// en el mismo orden de aparición. Campo aparte a propósito:
+    /// `call_sites` sigue siendo solo llamadas reales; la vista del
+    /// índice los fusiona en su entrada `call_sites` al convertir.
+    pub marked_sites: BTreeMap<String, Vec<CallSite>>,
     pub branches: BTreeMap<String, String>,
     pub roots: BTreeSet<String>,
     pub product_roots: BTreeSet<String>,
@@ -2580,7 +2611,10 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             site: None,
             site_call: false,
             es_rust: archivo_es_de(cfg, rel, "rust"),
+            es_ts: archivo_es_de(cfg, rel, "typescript"),
             site_suppressed: false,
+            site_es_import: false,
+            site_en_macro: false,
         };
         let receptores = tipado.remove(rel.as_str()).unwrap_or_default();
         resolve(
@@ -2625,6 +2659,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         &mut g.module_refs,
         &mut g.strong_module_refs,
         &mut g.call_sites,
+        &mut g.marked_sites,
     );
     // T-RUST-19AM (solo Go): los campos y métodos promovidos por
     // embedding viven mientras el tipo exterior viva (arista del
@@ -2711,6 +2746,15 @@ fn recortar_test(g: &mut Graph, cfg: &Config, multi: bool) {
     }
     // T-RUST-19BE: los sitios siguen a las aristas podadas.
     for (o, sitios) in g.call_sites.iter_mut() {
+        if producto(o) {
+            for s in sitios.iter_mut() {
+                s.targets.retain(|t| !test.contains(t));
+                s.weak_targets.retain(|t| !test.contains(t));
+            }
+        }
+    }
+    // T-RUST-19GB enmienda 2: los sitios marcados siguen la misma poda.
+    for (o, sitios) in g.marked_sites.iter_mut() {
         if producto(o) {
             for s in sitios.iter_mut() {
                 s.targets.retain(|t| !test.contains(t));
@@ -3103,6 +3147,25 @@ fn resolve(
     };
     let mut turnos = receptor::Turnos::default();
     for (line, name, fuerza, lexico, path, es_macro_sitio, origin, es_llamada) in sitios {
+        // T-RUST-19GB enmienda 2: en Python el sitio de la propia
+        // sentencia de import llega pelado (sin la marca de enlace que
+        // llevan los usos del nombre importado): no es un uso real y
+        // no debe dejar fila marcada. En Rust los sitios sin dueño no
+        // se anotan (ver `emit_symbol_edges`); en TS el grafo ya salta
+        // los nombres de declaración del import.
+        out.site_es_import = lang_es("python")
+            && path.is_empty()
+            && *lexico
+            && !es_llamada
+            && py_enlaces.get(rel).is_some_and(|enlaces| {
+                enlaces
+                    .iter()
+                    .any(|i| i.local == name || i.imported == name)
+            });
+        // Enmienda 2, punto 4: el interior de una macro de Rust viaja
+        // en el canal débil léxico (`fuerza` < 1, `lexico`): sin fila
+        // marcada y por tanto sin `why`.
+        out.site_en_macro = lang_es("rust") && *lexico && *fuerza < 1.0;
         // `x.m()` con el tipo de `x` conocido, o `Tipo::m`: su método.
         if lang_es("rust") {
             if let Some(ds) = receptor::en_linea(receptores, *line, name) {
@@ -3410,7 +3473,16 @@ fn resolve(
                     destinos_por_cadena(g, idx, &mut ts_ctx.as_deref_mut(), archivo, name),
                 );
                 if !destinos.is_empty() {
-                    emitir_ts_resuelto(out, rel, *line, *fuerza, name, &destinos, es_llamada);
+                    emitir_ts_resuelto(
+                        out,
+                        rel,
+                        *line,
+                        *fuerza,
+                        name,
+                        &destinos,
+                        es_llamada,
+                        spec_marcado.and_then(|m| prueba_import(m, "", "")),
+                    );
                     continue;
                 }
             }
@@ -3483,6 +3555,7 @@ fn resolve(
                                     name,
                                     &destinos,
                                     es_llamada,
+                                    prueba_import(m, "", ""),
                                 );
                                 continue;
                             }
@@ -3586,12 +3659,31 @@ fn resolve(
                     .collect();
                 let solo_estralla =
                     !ligaduras_sitio.is_empty() && ligaduras_sitio.iter().all(|(_, i)| i == "*");
-                let (destinos, resuelto) = resolver_ligaduras_py(
+                let (destinos, resuelto, aportan) = resolver_ligaduras_py(
                     g, py_enlaces, modulos_py, rel, name, &ligaduras_sitio,
                 );
                 if !destinos.is_empty() {
                     let destinos = sym_ids(idx, destinos);
-                    emitir_ts_resuelto(out, rel, *line, *fuerza, name, &destinos, es_llamada);
+                    // T-RUST-19GB enmienda 1: con un solo enlace que
+                    // aportó, la prueba es ese import tal como está
+                    // escrito; con varios, no se adivina cuál.
+                    let mut unicos: Vec<&(String, String)> = aportan.iter().collect();
+                    unicos.sort();
+                    unicos.dedup();
+                    let prueba = match unicos.as_slice() {
+                        [(spec, importado)] => prueba_import(spec, importado, name),
+                        _ => None,
+                    };
+                    emitir_ts_resuelto(
+                        out,
+                        rel,
+                        *line,
+                        *fuerza,
+                        name,
+                        &destinos,
+                        es_llamada,
+                        prueba,
+                    );
                     continue;
                 }
                 // El módulo resuelve pero no declara ni reexporta el
@@ -3743,6 +3835,8 @@ fn resolve(
     }
     // Python: el extractor no deja sitio para un nombre igual a uno nativo
     // (`open`, `filter`). En `self.open()` con el tipo conocido, es su método.
+    out.site_es_import = false;
+    out.site_en_macro = false;
     if lang_es("python") && !receptores.is_empty() {
         let vistos: std::collections::HashSet<(i64, &str)> =
             facts.ref_sites.iter().map(|s| (s.0, s.1.as_str())).collect();
@@ -3788,7 +3882,7 @@ fn resolve(
             for &d in &destinos {
                 out.add_root("convention".to_owned(), d, true);
             }
-            emitir_ts_resuelto(out, rel, 0, 1.0, orig, &destinos, false);
+            emitir_ts_resuelto(out, rel, 0, 1.0, orig, &destinos, false, None);
         }
     }
     // T-RUST-19N: la API pública de una librería (`export { X } from
@@ -3819,7 +3913,7 @@ fn resolve(
             if destinos.is_empty() {
                 continue;
             }
-            emitir_ts_resuelto(out, rel, 0, 1.0, orig, &destinos, false);
+            emitir_ts_resuelto(out, rel, 0, 1.0, orig, &destinos, false, None);
         }
     }
 }
@@ -3875,20 +3969,64 @@ fn enlazar_metodos_ts(g: &mut Graph, es_ts: &dyn Fn(&str) -> bool) {
 /// `Clase(...)` corre el `__init__` de la clase o el que hereda: quien la
 /// construye depende de él. Usar la clase sin llamarla no cuenta.
 fn enlazar_init_py(g: &mut Graph, inits: &BTreeMap<String, Vec<String>>) {
-    let mut enlaces: Vec<(String, i64, String)> = Vec::new();
+    let mut enlaces: Vec<(String, i64, String, String, Option<String>)> = Vec::new();
     for (quien, sitios) in &g.call_sites {
+        // T-RUST-19GB enmienda 2: solo las llamadas reales a la clase
+        // construyen (las filas marcadas viven en `marked_sites`, y
+        // usar la clase sin llamarla no cuenta, como hasta hoy).
+        if !g.symbols.contains_key(quien) {
+            continue;
+        }
         for s in sitios.iter().filter(|s| s.strong) {
-            for d in s.targets.iter().filter_map(|t| inits.get(t)).flatten() {
-                enlaces.push((quien.clone(), s.line, d.clone()));
+            for t in &s.targets {
+                for d in inits.get(t).into_iter().flatten() {
+                    enlaces.push((
+                        quien.clone(),
+                        s.line,
+                        d.clone(),
+                        t.clone(),
+                        s.proof.clone(),
+                    ));
+                }
             }
         }
     }
-    for (src, linea, dst) in enlaces {
+    for (src, linea, dst, clase_id, prueba_clase) in enlaces {
         let (o, d) = (src, dst);
         g.edges.entry(o.clone()).or_default().insert(d.clone());
         g.strong_edges.entry(o.clone()).or_default().insert(d.clone());
         *g.weights.entry((o.clone(), d.clone())).or_insert(0.0) += 1.0;
-        g.call_order.entry(o).or_default().push((linea, d));
+        g.call_order.entry(o.clone()).or_default().push((linea, d.clone()));
+        // T-RUST-19GB enmienda 2: el motivo de este uso de `__init__`
+        // es la construcción de la clase de ese mismo sitio; la fila
+        // viaja marcada (`ctor|Clase[|prueba del sitio a la clase]`)
+        // y `--calls` no la lista.
+        let clase = g
+            .symbols
+            .get(&clase_id)
+            .map(|s| s.name.clone())
+            .filter(|n| !n.is_empty() && !n.contains('|'));
+        if let Some(clase) = clase {
+            let proof = Some(match prueba_clase {
+                Some(p) if !p.is_empty() => format!("ctor|{clase}|{p}"),
+                _ => format!("ctor|{clase}"),
+            });
+            g.marked_sites.entry(o).or_default().push(CallSite {
+                line: linea,
+                name: clase_id
+                    .rsplit(':')
+                    .next()
+                    .unwrap_or(&clase_id)
+                    .to_owned(),
+                resolution: "constructor".to_owned(),
+                receiver_type: None,
+                proof,
+                strong: true,
+                not_call: true,
+                targets: vec![d],
+                weak_targets: Vec::new(),
+            });
+        }
     }
 }
 
@@ -4825,6 +4963,7 @@ fn refer_rust(
     sintetica: Option<(String, String)>,
     es_llamada: bool,
     alias_tipos: &TypeAliasIndex,
+    ruta_escrita: Option<&str>,
 ) {
     let snap = out.snap_site(idx.owner(rel, line), line, name, lexico, es_llamada);
     refer_rust_inner(
@@ -4845,6 +4984,7 @@ fn refer_rust(
         origin,
         sintetica.as_ref(),
         alias_tipos,
+        ruta_escrita,
     );
     let (res, recv) = if !origin.is_empty() {
         (origin.to_owned(), receptor_de_path(path, name))
@@ -4875,6 +5015,7 @@ fn refer_rust_inner(
     origin: &str,
     sintetica: Option<&(String, String)>,
     alias_tipos: &TypeAliasIndex,
+    ruta_escrita: Option<&str>,
 ) {
     let mut targets = idx.by_name_targets(name, Some("rust"));
     let mut key: &str = name;
@@ -5445,7 +5586,25 @@ fn refer_rust_inner(
             "unique-name".to_owned()
         };
     }
-    out.begin_site(name, &resolution, receiver_type.clone());
+    // T-RUST-19GB enmienda 1: la ruta escrita (o la del `use` que el
+    // extractor guardó) es la prueba cuando la decisión fue por la
+    // ruta calificada o por el despacho asociado `Tipo::m` — este
+    // último sale `annotation` con tipo `Tipo` penúltimo y no tiene
+    // receptor: decir "receiver is" ahí sería falso. La ruta que el
+    // extractor sintetiza para un nombre pelado del mismo archivo
+    // (`pelada_sintetizada`) no está escrita en ningún lado: sin
+    // prueba, y la frase cae a su respaldo.
+    let prueba = if lexico
+        && !pelada_sintetizada
+        && matches!(resolution.as_str(), "qualified-path" | "annotation")
+    {
+        ruta_escrita
+            .filter(|r| r.contains("::") && !r.contains('|'))
+            .map(|r| format!("path|{r}"))
+    } else {
+        prueba_sin_receptor(lexico)
+    };
+    out.begin_site(name, &resolution, receiver_type.clone(), prueba);
     out.emit_symbol_edges(
         source,
         rel,
@@ -5517,7 +5676,7 @@ fn refer_rust_inner(
                     if !exactos.is_empty() {
                         let cuota2 = fuerza / exactos.len() as f64;
                         let uni2 = exactos.len() == 1;
-                        out.begin_site(name, "qualified-path", None);
+                        out.begin_site(name, "qualified-path", None, None);
                         out.emit_symbol_edges(
                             source, rel, line, &exactos, &[], cuota2, cuota2, uni2, false,
                         );
@@ -5539,7 +5698,7 @@ fn refer_rust_inner(
                         .collect();
                     if !mismos.is_empty() {
                         let cuota2 = fuerza / mismos.len() as f64;
-                        out.begin_site(name, "by-name-only", None);
+                        out.begin_site(name, "by-name-only", None, None);
                         out.emit_symbol_edges(
                             source, rel, line, &mismos, &[], cuota2, cuota2, false, false,
                         );
@@ -5556,7 +5715,7 @@ fn refer_rust_inner(
             for llamada in idx.macro_bare_calls(m).to_vec() {
                 refer_rust(
                     g, idx, out, rel, line, &llamada, fuerza, true, "", alias, ctx, uses,
-                    has_glob, false, "", None, true, alias_tipos,
+                    has_glob, false, "", None, true, alias_tipos, None,
                 );
             }
         }
@@ -8150,13 +8309,45 @@ fn refer_ts_estatico(
         idx,
         destinos_por_cadena(g, idx, &mut ts_opt, &archivo, importado),
     );
-    emitir_ts_resuelto(out, rel, line, fuerza, name, &destinos, es_llamada);
+    emitir_ts_resuelto(
+        out,
+        rel,
+        line,
+        fuerza,
+        name,
+        &destinos,
+        es_llamada,
+        prueba_import(spec, importado, name),
+    );
     true
+}
+
+/// T-RUST-19GB enmienda 1: la prueba `imp|...` de un import, con el
+/// módulo tal como está escrito en el llamante, el nombre importado y
+/// el local si difieren. Sin especificador útil no hay prueba.
+fn prueba_import(spec: &str, importado: &str, local: &str) -> Option<String> {
+    if spec.is_empty()
+        || spec.contains('|')
+        || importado.contains('|')
+        || local.contains('|')
+    {
+        None
+    } else {
+        Some(format!("imp|{spec}|{importado}|{local}"))
+    }
+}
+
+/// T-RUST-19GB: el sitio va detrás de un punto (`x.m()`) y se decidió
+/// por el nombre, sin saber qué es `x`. No prueba el enlace: hace que
+/// la frase diga lo que falta comprobar.
+fn prueba_sin_receptor(lexico: bool) -> Option<String> {
+    (!lexico).then(|| "sinrecv".to_owned())
 }
 
 /// Emite la arista hacia símbolos ya resueltos de un módulo (dueño o
 /// `module_refs` a nivel de archivo), con la misma cola que `refer`:
-/// destino único ⇒ firme y orden de llamada.
+/// destino único ⇒ firme y orden de llamada. `prueba` es el import
+/// que esta rama ya resolvió (T-RUST-19GB enmienda 1), si lo hay.
 fn emitir_ts_resuelto(
     out: &mut BuildOut<'_>,
     rel: &str,
@@ -8165,11 +8356,12 @@ fn emitir_ts_resuelto(
     name: &str,
     destinos: &[SymId],
     es_llamada: bool,
+    prueba: Option<String>,
 ) {
     // T-RUST-19BE: el destino salió de resolver el módulo/spec — ruta
     // calificada por el módulo que el import nombra.
     out.set_site_call(es_llamada);
-    out.begin_site(name, "qualified-path", None);
+    out.begin_site(name, "qualified-path", None, prueba);
     out.emit_ts_resuelto(rel, line, fuerza, destinos);
 }
 
@@ -8211,7 +8403,16 @@ fn refer_ts_dinamico(
         return;
     };
     let destinos = sym_ids(idx, destinos_por_cadena(g, idx, ts, &archivo, buscado));
-    emitir_ts_resuelto(out, rel, line, fuerza, name, &destinos, es_llamada);
+    emitir_ts_resuelto(
+        out,
+        rel,
+        line,
+        fuerza,
+        name,
+        &destinos,
+        es_llamada,
+        prueba_import(literal, "", ""),
+    );
 }
 
 /// Filtro por nombre de la fila TypeScript (T-RUST-19C): si el llamante es
@@ -8362,7 +8563,16 @@ fn refer_ts_importado(
         idx,
         destinos_por_cadena(g, idx, &mut ts, &archivo, importado),
     );
-    emitir_ts_resuelto(out, rel, line, fuerza, name, &destinos, es_llamada);
+    emitir_ts_resuelto(
+        out,
+        rel,
+        line,
+        fuerza,
+        name,
+        &destinos,
+        es_llamada,
+        prueba_import(spec, importado, name),
+    );
     true
 }
 
@@ -8486,6 +8696,9 @@ fn buscar_py<T: Ord>(
 /// (`(especificador, importado)`; importado `"*"` busca el propio nombre
 /// del sitio) y si algún módulo resolvió a un archivo del proyecto. Sin
 /// destino con módulo resuelto, el llamante no inventa arista.
+/// Devuelve además los enlaces que aportaron algún destino, para que
+/// la prueba del sitio (T-RUST-19GB) nombre el que de verdad resolvió
+/// y no el primero de la lista.
 fn resolver_ligaduras_py(
     g: &Graph,
     enlaces: &BTreeMap<String, Vec<mcview_facts::PyImport>>,
@@ -8493,9 +8706,10 @@ fn resolver_ligaduras_py(
     desde: &str,
     buscado: &str,
     ligaduras: &[(String, String)],
-) -> (Vec<String>, bool) {
+) -> (Vec<String>, bool, Vec<(String, String)>) {
     let mut destinos: BTreeSet<String> = BTreeSet::new();
     let mut resuelto = false;
+    let mut aportan: Vec<(String, String)> = Vec::new();
     for (spec, importado) in ligaduras {
         let archivos = archivos_modulo_py(spec, desde, sufijo, &|a| g.by_file.contains_key(a));
         if archivos.is_empty() {
@@ -8507,12 +8721,17 @@ fn resolver_ligaduras_py(
         } else {
             importado.as_str()
         };
+        let mut estos: BTreeSet<String> = BTreeSet::new();
         for f in &archivos {
             let mut vistos = BTreeSet::new();
-            destinos.extend(destino_py(g, enlaces, sufijo, f, nombre, &mut vistos));
+            estos.extend(destino_py(g, enlaces, sufijo, f, nombre, &mut vistos));
+        }
+        if !estos.is_empty() {
+            aportan.push((spec.clone(), importado.clone()));
+            destinos.extend(estos);
         }
     }
-    (destinos.into_iter().collect(), resuelto)
+    (destinos.into_iter().collect(), resuelto, aportan)
 }
 
 /// T-RUST-19FJ: un acceso `modulo.miembro` sobre un módulo absoluto
@@ -8553,7 +8772,16 @@ fn resolver_atributo_py(
         }
         if !destinos.is_empty() {
             let destinos = sym_ids(idx, destinos.into_iter().collect());
-            emitir_ts_resuelto(out, rel, line, fuerza, name, &destinos, es_llamada);
+            emitir_ts_resuelto(
+                out,
+                rel,
+                line,
+                fuerza,
+                name,
+                &destinos,
+                es_llamada,
+                prueba_import(route, "", ""),
+            );
         }
         return true;
     }
@@ -8599,7 +8827,16 @@ fn resolver_atributo_py_rel(
         }
         if !destinos.is_empty() {
             let destinos = sym_ids(idx, destinos.into_iter().collect());
-            emitir_ts_resuelto(out, rel, line, fuerza, name, &destinos, es_llamada);
+            emitir_ts_resuelto(
+                out,
+                rel,
+                line,
+                fuerza,
+                name,
+                &destinos,
+                es_llamada,
+                prueba_import(&spec, "", ""),
+            );
         }
         return true;
     }
@@ -8646,6 +8883,7 @@ fn refer_globals_mismo_archivo(
             "by-name-only"
         },
         None,
+        None,
     );
     out.emit_symbol_edges(
         source,
@@ -8685,7 +8923,14 @@ fn refer(
 ) {
     if let Some(ctx) = rs_ctx {
         // T-RUST-19FZ: lo escrito se traduce con el renombrado del
-        // archivo que lo escribe; lo sintetizado no.
+        // archivo que lo escribe; lo sintetizado no. La prueba del
+        // sitio (T-RUST-19GB) guarda la ruta tal como llegó, antes de
+        // traducirla: es la que se lee en el archivo del llamante.
+        let ruta_escrita = if lexico && path.contains("::") {
+            Some(path)
+        } else {
+            None
+        };
         let path = if lexico {
             ctx.normalizar_ruta_en(Some(rel), path)
         } else {
@@ -8693,7 +8938,7 @@ fn refer(
         };
         refer_rust(
             g, idx, out, rel, line, name, fuerza, lexico, &path, alias, ctx, rs_uses, rs_glob,
-            es_macro, origin, sintetica, es_llamada, alias_tipos,
+            es_macro, origin, sintetica, es_llamada, alias_tipos, ruta_escrita,
         );
         return;
     }
@@ -8824,6 +9069,7 @@ fn refer_sin_rust(
             "by-name-only"
         },
         None,
+        prueba_sin_receptor(lexico),
     );
     out.emit_symbol_edges(
         source,
@@ -9198,7 +9444,7 @@ fn emitir_receptor(
     if !destinos.is_empty() {
         let cuota = fuerza / destinos.len() as f64;
         let firme = idx.one_destination(&destinos);
-        out.begin_site(nombre, d.origen, Some(d.tipo.clone()));
+        out.begin_site(nombre, d.origen, Some(d.tipo.clone()), d.prueba.clone());
         out.emit_symbol_edges(
             dueno, rel, linea, &destinos, &[], cuota, cuota, firme, false,
         );
@@ -9220,6 +9466,8 @@ fn emitir_go(
     por_paquete: bool,
     debil: bool,
     nombre_sitio: &str,
+    prueba: Option<String>,
+    sin_receptor: Option<String>,
 ) {
     if destinos.is_empty() {
         return;
@@ -9232,6 +9480,9 @@ fn emitir_go(
     let firme = uni && !nativo && !debil;
     // T-RUST-19BE: resuelto dentro de un paquete/import concreto frente
     // al pase global por nombre.
+    // T-RUST-19GB enmienda 1: la prueba de paquete solo vale junto a
+    // la etiqueta que la decisión le dio; si quedó débil, no se afirma.
+    let prueba = if por_paquete && !debil { prueba } else { sin_receptor };
     out.begin_site(
         nombre_sitio,
         if por_paquete && !debil {
@@ -9244,6 +9495,7 @@ fn emitir_go(
             "by-name-only"
         },
         None,
+        prueba,
     );
     out.emit_symbol_edges(
         idx.owner(rel, linea),
@@ -9320,8 +9572,8 @@ fn refer_go_inner(
     }
     let dir = dir_de(rel).to_owned();
     let llamante_es_test = rel.ends_with("_test.go");
-    let mut import_dir: BTreeMap<&str, String> = BTreeMap::new();
-    let mut punto: Vec<String> = Vec::new();
+    let mut import_dir: BTreeMap<&str, (String, String)> = BTreeMap::new();
+    let mut punto: Vec<(String, String)> = Vec::new();
     // T-RUST-19FG (punto 1, Go): un import cuyo paquete no cae bajo la
     // ruta del módulo del `go.mod` es un paquete externo con certeza
     // (estándar o de terceros: sin símbolos en el árbol). Sin `go.mod`
@@ -9334,9 +9586,9 @@ fn refer_go_inner(
         match go.dir_de_spec(spec) {
             Some(d) => {
                 if local == "." {
-                    punto.push(d);
+                    punto.push((d, spec.clone()));
                 } else {
-                    import_dir.insert(local.as_str(), d);
+                    import_dir.insert(local.as_str(), (d, spec.clone()));
                 }
             }
             None => {
@@ -9375,25 +9627,46 @@ fn refer_go_inner(
     // T-RUST-19FG: `desconocido` marca el acceso sobre un receptor de
     // origen desconocido (no un paquete importado): si todos sus
     // destinos son funciones libres, la arista queda ambigua.
-    let (destinos, por_paquete, desconocido): (Vec<String>, bool, bool) = if camino.is_empty() {
-        let mismos = destinos_en_dir(g, &dir, nombre, false, llamante_es_test);
-        if !mismos.is_empty() {
-            (mismos, true, false)
-        } else {
-            let mut pts = Vec::new();
-            for d in &punto {
-                pts.extend(destinos_en_dir(g, d, nombre, true, llamante_es_test));
-            }
-            if !pts.is_empty() {
-                pts.sort();
-                (pts, true, false)
-            } else if go.modulo.is_none() {
-                (por_nombre_go(nombre), false, false)
+    let (destinos, por_paquete, desconocido, prueba_go): (Vec<String>, bool, bool, Option<String>) =
+        if camino.is_empty() {
+            let mismos = destinos_en_dir(g, &dir, nombre, false, llamante_es_test);
+            if !mismos.is_empty() {
+                // T-RUST-19GB enmienda 1: nombre pelado en el mismo
+                // paquete; si además es el mismo archivo, la frase
+                // `defined in this file` es más precisa y manda.
+                let mismo_archivo = mismos
+                    .iter()
+                    .all(|sid| g.symbols.get(sid).is_some_and(|s| s.file == rel));
+                let prueba = if mismo_archivo {
+                    None
+                } else {
+                    Some("samepkg".to_owned())
+                };
+                (mismos, true, false, prueba)
             } else {
-                (Vec::new(), false, false)
+                let mut pts = Vec::new();
+                let mut specs_que_aportan: Vec<&str> = Vec::new();
+                for (d, spec) in &punto {
+                    let estos = destinos_en_dir(g, d, nombre, true, llamante_es_test);
+                    if !estos.is_empty() && !specs_que_aportan.contains(&spec.as_str()) {
+                        specs_que_aportan.push(spec.as_str());
+                    }
+                    pts.extend(estos);
+                }
+                if !pts.is_empty() {
+                    pts.sort();
+                    let prueba = match specs_que_aportan.as_slice() {
+                        [spec] if !spec.contains('|') => Some(format!("pkg|{spec}")),
+                        _ => None,
+                    };
+                    (pts, true, false, prueba)
+                } else if go.modulo.is_none() {
+                    (por_nombre_go(nombre), false, false, None)
+                } else {
+                    (Vec::new(), false, false, None)
+                }
             }
-        }
-    } else {
+        } else {
         let operando = camino
             .strip_suffix(nombre)
             .and_then(|p| p.strip_suffix('.'));
@@ -9402,27 +9675,29 @@ fn refer_go_inner(
                 if !tapado_op(op) && import_externo.contains(op) {
                     // Paquete externo con certeza: el miembro no es
                     // uso de ningún símbolo propio.
-                    (Vec::new(), true, false)
+                    (Vec::new(), true, false, None)
                 } else if !tapado_op(op) && import_dir.get(op).is_some() {
-                    let d = import_dir.get(op).expect("recién mirado").clone();
-                    (destinos_en_dir(g, &d, nombre, true, llamante_es_test), true, false)
+                    let (d, spec) = import_dir.get(op).expect("recién mirado").clone();
+                    let prueba = (!spec.is_empty() && !spec.contains('|'))
+                        .then(|| format!("pkg|{spec}"));
+                    (destinos_en_dir(g, &d, nombre, true, llamante_es_test), true, false, prueba)
                 } else {
                     // Receptor con tipo no obvio: por nombre con el
                     // paquete propio primero (como los otros lenguajes).
                     let mismos = destinos_en_dir(g, &dir, nombre, false, llamante_es_test);
                     if !mismos.is_empty() {
-                        (mismos, true, true)
+                        (mismos, true, true, None)
                     } else {
-                        (por_nombre_go(nombre), false, true)
+                        (por_nombre_go(nombre), false, true, None)
                     }
                 }
             }
             _ => {
                 let mismos = destinos_en_dir(g, &dir, nombre, false, llamante_es_test);
                 if !mismos.is_empty() {
-                    (mismos, true, true)
+                    (mismos, true, true, None)
                 } else {
-                    (por_nombre_go(nombre), false, true)
+                    (por_nombre_go(nombre), false, true, None)
                 }
             }
         }
@@ -9460,6 +9735,8 @@ fn refer_go_inner(
         por_paquete,
         debil,
         nombre,
+        prueba_go,
+        prueba_sin_receptor(lexico),
     );
 }
 

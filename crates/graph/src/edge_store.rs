@@ -16,7 +16,14 @@ pub(crate) struct CallSiteRow {
     pub name: String,
     pub resolution: String,
     pub receiver_type: Option<String>,
+    /// T-RUST-19GB enmienda 1: prueba del enlace del punto de decisión
+    /// (ver `CallSite::proof`); viaja con la fila, no decide nada.
+    pub proof: Option<String>,
     pub strong: bool,
+    /// T-RUST-19GB enmienda 2: sitio que no es llamada (referencia
+    /// pasada, propiedad leída, nivel de módulo): viaja con la fila,
+    /// pero `--calls` nunca lo lista ni lo cuenta.
+    pub not_call: bool,
     pub chosen: Vec<SymId>,
     pub extra: Vec<SymId>,
 }
@@ -29,6 +36,10 @@ pub(crate) struct EdgeStore {
     pub call_order: HashMap<SymId, Vec<(i64, SymId)>>,
     /// T-RUST-19BE: sitios por símbolo dueño, en orden de aparición.
     pub call_sites: HashMap<SymId, Vec<CallSiteRow>>,
+    /// T-RUST-19GB enmienda 2: sitios marcados que no son llamada
+    /// (referencias, nivel de módulo bajo la clave del archivo), en
+    /// el mismo orden de aparición; van a un campo aparte del grafo.
+    pub marked_sites: HashMap<SymId, Vec<CallSiteRow>>,
     // El archivo también es un id internado: la clave String se arma una
     // sola vez al materializar, no en cada sitio.
     pub module_refs: HashMap<SymId, HashSet<SymId>>,
@@ -58,6 +69,7 @@ pub(crate) fn materialize_edges(
     out_mod: &mut BTreeMap<String, BTreeSet<String>>,
     out_smod: &mut BTreeMap<String, BTreeSet<String>>,
     out_sites: &mut BTreeMap<String, Vec<crate::CallSite>>,
+    out_marked: &mut BTreeMap<String, Vec<crate::CallSite>>,
 ) {
     let s = |id: SymId| intern.resolve(id).to_owned();
     volcar(es.edges, intern, out_edges);
@@ -82,7 +94,27 @@ pub(crate) fn materialize_edges(
                     name: r.name,
                     resolution: r.resolution,
                     receiver_type: r.receiver_type,
+                    proof: r.proof,
                     strong: r.strong,
+                    not_call: r.not_call,
+                    targets: r.chosen.iter().map(|&d| s(d)).collect(),
+                    weak_targets: r.extra.iter().map(|&d| s(d)).collect(),
+                })
+                .collect(),
+        );
+    }
+    for (o, rows) in es.marked_sites {
+        out_marked.insert(
+            s(o),
+            rows.into_iter()
+                .map(|r| crate::CallSite {
+                    line: r.line,
+                    name: r.name,
+                    resolution: r.resolution,
+                    receiver_type: r.receiver_type,
+                    proof: r.proof,
+                    strong: r.strong,
+                    not_call: r.not_call,
                     targets: r.chosen.iter().map(|&d| s(d)).collect(),
                     weak_targets: r.extra.iter().map(|&d| s(d)).collect(),
                 })

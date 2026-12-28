@@ -31,6 +31,10 @@ pub(crate) const PROPIO: &str = "<propio>";
 /// Final de un nombre que se llama: `crear()` es lo que devuelve `crear`, y
 /// el campo `m()` de una interfaz, lo que devuelve su método `m`.
 pub(crate) const LLAMADA: &str = "()";
+
+/// Argumentos que no se saben: el alias al que llegue la ruta no se
+/// sustituye por su definicion.
+pub(crate) const SIN_SEGUIR: &str = "<?>";
 /// Tope de pasos: el mismo que aplica el grafo.
 const TOPE: usize = 8;
 
@@ -243,7 +247,14 @@ impl Ambitos {
 /// El nombre pelado de un tipo escrito.
 pub(crate) fn nombre_de(tipo: &str) -> &str {
     let sin_marca = tipo.trim_start_matches(ELEMENTO);
-    sin_marca.rsplit("::").next().unwrap_or(sin_marca)
+    // T-RUST-19FZ: un tipo de Rust puede viajar con sus argumentos
+    // (`modulo::Tipo<otro::Argumento>`, ver `rust_receptores::tipo`);
+    // el nombre pelado es el de la cabeza.
+    let cabeza = match sin_marca.find('<') {
+        Some(0) | None => sin_marca,
+        Some(i) => &sin_marca[..i],
+    };
+    cabeza.rsplit("::").next().unwrap_or(cabeza)
 }
 
 /// La cadena de un tipo ya escrito.

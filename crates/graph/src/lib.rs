@@ -723,6 +723,13 @@ struct RsCtx {
     /// (T-RUST-19CI): lo que `normalizar_ruta` reescribe, precalculado una
     /// vez para no recorrer todos los paquetes por cada sitio.
     ruta_alias: BTreeMap<String, String>,
+    /// T-RUST-19FZ (F3): crate que declara → renombrados por sección
+    /// (`[dependencies]`/`[dev-dependencies]`/`[build-dependencies]`,
+    /// con `[target.…]` plegado en la suya; ver
+    /// [`reexports::Renombrados`]). Solo paquetes del repositorio:
+    /// un renombrado a fuera sigue externo. La clave `""` es el
+    /// paquete de la raiz.
+    renombrados: BTreeMap<String, reexports::Renombrados>,
     /// T-RUST-19EC retorno: clausura transitiva de los crates que cada
     /// crate trae a la vista con un `use`: `pub_reach` solo vía `pub use`
     /// (visible desde otro crate) y `any_reach` vía cualquier `use`
@@ -775,8 +782,9 @@ struct RsCtx {
 /// in the package or in `[workspace.dependencies]`: its code is in the
 /// repository, not outside.
 fn es_dep_local(txt: &str, dep: &str) -> bool {
+    let limpio = limpiar_ml(txt);
     let mut en_tabla = false;
-    txt.lines().map(str::trim).any(|ln| {
+    limpio.lines().map(str::trim).any(|ln| {
         if ln.starts_with('[') {
             en_tabla = ln
                 .trim_matches(['[', ']'])
@@ -808,19 +816,20 @@ struct PaqueteRaiz {
 }
 
 impl PaqueteRaiz {
-    fn load(root: &std::path::Path) -> Option<Self> {
-        let txt = std::fs::read_to_string(root.join("Cargo.toml")).ok()?;
-        let paquete = cargo_section_value(&txt, "package", "name")?;
+    /// T-RUST-19FZ: sobre un texto ya leido (el `Cargo.toml` raiz
+    /// se lee una sola vez por construccion).
+    fn desde_txt(root: &std::path::Path, txt: &str) -> Option<Self> {
+        let paquete = cargo_section_value(txt, "package", "name")?;
         let biblioteca = root.join("src/lib.rs").is_file().then(|| {
-            cargo_section_value(&txt, "lib", "name")
+            cargo_section_value(txt, "lib", "name")
                 .unwrap_or(paquete)
                 .replace('-', "_")
         });
         Some(PaqueteRaiz {
             biblioteca,
-            deps: cargo_dep_names(&txt)
+            deps: cargo_dep_names(txt)
                 .into_iter()
-                .filter(|d| !es_dep_local(&txt, d))
+                .filter(|d| !es_dep_local(txt, d))
                 .collect(),
         })
     }
@@ -859,10 +868,23 @@ impl RsCtx {
         } else {
             None
         };
+        // T-RUST-19FZ: el `Cargo.toml` raiz se lee una sola vez; de
+        // el salen el paquete raiz y los renombrados del workspace
+        // que los miembros heredan.
+        let root_txt = std::fs::read_to_string(root.join("Cargo.toml")).ok();
+        let ws_renames: BTreeMap<String, String> =
+            root_txt.as_deref().map(cargo_renombres_ws).unwrap_or_default();
+        let root_toml = root.join("Cargo.toml");
+        let mut txt_cache: BTreeMap<std::path::PathBuf, String> = BTreeMap::new();
+        if let Some(t) = &root_txt {
+            txt_cache.insert(root_toml.clone(), t.clone());
+        }
         let mut ctx = RsCtx {
             has_crates_dir,
             root_is_crates,
-            raiz: PaqueteRaiz::load(root),
+            raiz: root_txt
+                .as_deref()
+                .and_then(|t| PaqueteRaiz::desde_txt(root, t)),
             ..Default::default()
         };
         let rels: Vec<&String> = rels.filter(|rel| rel.ends_with(".rs")).collect();
@@ -877,6 +899,12 @@ impl RsCtx {
             dirs.extend(rd.flatten().map(|e| e.path()));
         }
         let mut crate_dirs: Vec<(String, std::path::PathBuf)> = Vec::new();
+        // T-RUST-19FZ: renombrados por declarar y `[lib] name`
+        // candidatos, resueltos tras el bucle (cuando todos los
+        // paquetes estan en `nombre_a_dir`).
+        let mut renombres_pendientes: Vec<(String, reexports::SeccionDep, String, String)> =
+            Vec::new();
+        let mut lib_candidatos: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for d in dirs {
             let Some(dir_name) = d.file_name().and_then(|n| n.to_str()) else {
                 continue;
@@ -885,8 +913,15 @@ impl RsCtx {
             if !toml.is_file() {
                 continue;
             }
-            let Ok(txt) = std::fs::read_to_string(&toml) else {
-                continue;
+            let txt = match txt_cache.get(&toml) {
+                Some(t) => t.clone(),
+                None => match std::fs::read_to_string(&toml) {
+                    Ok(t) => {
+                        txt_cache.insert(toml.clone(), t.clone());
+                        t
+                    }
+                    Err(_) => continue,
+                },
             };
             let pkg = cargo_section_value(&txt, "package", "name")
                 .unwrap_or_else(|| dir_name.to_string());
@@ -904,6 +939,19 @@ impl RsCtx {
                 .entry(dir_name.to_string())
                 .or_default()
                 .extend(cargo_dep_names(&txt));
+            renombres_pendientes.extend(
+                cargo_renombres(&txt, &ws_renames)
+                    .into_iter()
+                    .map(|(seccion, escrito, real)| {
+                        (dir_name.to_string(), seccion, escrito, real)
+                    }),
+            );
+            if let Some(lib) = cargo_section_value(&txt, "lib", "name") {
+                lib_candidatos
+                    .entry(lib.replace('-', "_"))
+                    .or_default()
+                    .insert(dir_id.clone());
+            }
             crate_dirs.push((dir_name.to_string(), d));
         }
         // T-RUST-19FX: el paquete de la raíz también reexporta; su
@@ -914,6 +962,66 @@ impl RsCtx {
         }
         if ctx.raiz.is_some() {
             crate_dirs.push((String::new(), root.to_path_buf()));
+        }
+        // T-RUST-19FZ: el nombre de `[lib]` de un paquete miembro
+        // (`otro-pkg` con `[lib] name = "otro"` se escribe
+        // `otro::Cosa`) solo traduce si un unico paquete lo declara
+        // y no choca con la carpeta ni el paquete de otro (aqui:
+        // con lo ya registrado en `nombre_a_dir` hacia otro lado).
+        for (lib_id, dirs_lib) in &lib_candidatos {
+            if dirs_lib.len() != 1 {
+                continue;
+            }
+            let dir_lib = dirs_lib.iter().next().unwrap();
+            if ctx
+                .nombre_a_dir
+                .get(lib_id)
+                .is_some_and(|ya| ya != dir_lib)
+            {
+                continue;
+            }
+            ctx.nombre_a_dir
+                .entry(lib_id.clone())
+                .or_insert_with(|| dir_lib.clone());
+            ctx.ruta_alias
+                .entry(lib_id.clone())
+                .or_insert_with(|| dir_lib.clone());
+        }
+        // T-RUST-19FZ: el paquete de la raiz tambien renombra.
+        if let Some(t) = &root_txt {
+            renombres_pendientes.extend(
+                cargo_renombres(t, &ws_renames)
+                    .into_iter()
+                    .map(|(seccion, escrito, real)| (String::new(), seccion, escrito, real)),
+            );
+        }
+        // T-RUST-19FZ: cada renombrado solo vale para el paquete
+        // que lo declara, y solo si el paquete real esta en el
+        // repositorio. El nombre real entra en `deps` del declarante
+        // (paridad con la forma inline en `cargo_dep_names`, para
+        // testigos y `crate_ok` de la tabla y la herencia).
+        for (crate_dir, seccion, escrito, real) in renombres_pendientes {
+            ctx.deps
+                .entry(crate_dir.clone())
+                .or_default()
+                .insert(real.clone());
+            let escrito_id = escrito.replace('-', "_");
+            let real_id = real.replace('-', "_");
+            if escrito_id == real_id {
+                continue;
+            }
+            if let Some(dir_id) = ctx.nombre_a_dir.get(&real_id).cloned() {
+                if !dir_id.is_empty() {
+                    // F3: por sección; si en la misma sección el
+                    // nombre apunta a dos paquetes (p. ej. según
+                    // `[target.…]`), `anotar` lo deja en conflicto y
+                    // no se traduce.
+                    ctx.renombrados
+                        .entry(crate_dir)
+                        .or_default()
+                        .anotar(seccion, escrito_id, dir_id);
+                }
+            }
         }
         ctx.cargar_reexports(&crate_dirs);
         ctx.a_la_vista = ctx
@@ -944,8 +1052,15 @@ impl RsCtx {
     /// `use` de nivel superior que reexportan nombres de otro crate y los
     /// alias que ligan (la lectura vive en `reexports`).
     fn cargar_reexports(&mut self, dirs: &[(String, std::path::PathBuf)]) {
+        // T-RUST-19FZ: los reexportes se leen con el renombrado del
+        // crate que los escribe, por nombre de directorio (`_`).
+        let renombrados: BTreeMap<String, reexports::Renombrados> = self
+            .renombrados
+            .iter()
+            .map(|(k, m)| (k.replace('-', "_"), m.clone()))
+            .collect();
         let (pub_reach, any_reach, aliases, aliases_todos) =
-            reexports::cargar(dirs, &self.nombre_a_dir);
+            reexports::cargar(dirs, &self.nombre_a_dir, &renombrados);
         self.pub_reach = pub_reach;
         self.any_reach = any_reach;
         self.aliases = aliases;
@@ -1025,8 +1140,19 @@ impl RsCtx {
                 mods.entry(full).or_insert(vis);
             }
         }
-        let (globs, contextos) =
-            reexports::cargar_globs(&fuentes, declarados, &mods, &self.nombre_a_dir);
+        // T-RUST-19FZ: idem para los comodines, por directorio.
+        let renombrados: BTreeMap<String, reexports::Renombrados> = self
+            .renombrados
+            .iter()
+            .map(|(k, m)| (k.replace('-', "_"), m.clone()))
+            .collect();
+        let (globs, contextos) = reexports::cargar_globs(
+            &fuentes,
+            declarados,
+            &mods,
+            &self.nombre_a_dir,
+            &renombrados,
+        );
         self.globs = std::sync::Arc::new(globs);
         self.glob_contextos = contextos;
     }
@@ -1246,11 +1372,40 @@ impl RsCtx {
     /// the qualified path of every cross-crate call never matched. Only the
     /// first segment changes, and only when it names a workspace package
     /// whose directory differs from it.
+    /// T-RUST-19FZ: la clave de crate del archivo que escribe
+    /// (`crate_dir`, o `""` para el paquete de la raiz).
+    fn clave_crate<'a>(&'a self, rel: &'a str) -> &'a str {
+        self.crate_dir(rel).unwrap_or("")
+    }
+
     fn normalizar_ruta<'a>(&self, path: &'a str) -> Cow<'a, str> {
+        self.normalizar_ruta_en(None, path)
+    }
+
+    /// [`Self::normalizar_ruta`] con el archivo que escribe la ruta:
+    /// su renombrado de dependencia (solo el suyo) manda sobre el
+    /// nombre global de paquete o de `[lib]`.
+    fn normalizar_ruta_en<'a>(&self, rel: Option<&str>, path: &'a str) -> Cow<'a, str> {
         let (first, rest) = match path.split_once("::") {
             Some((f, r)) => (f, Some(r)),
             None => (path, None),
         };
+        if let Some(rel) = rel {
+            // Sin renombrados para este paquete no se calcula ni la
+            // sección: es la consulta de camino en cada ruta escrita.
+            let clave = self.clave_crate(rel);
+            let renombrados = self.renombrados.get(clave);
+            // F3: manda la sección que mira este archivo (normal en
+            // `src/`, dev en `tests/`…, build en `build.rs`).
+            let dir = renombrados
+                .and_then(|m| m.dir_para(reexports::clase_dep_de_rel(rel), first));
+            if let Some(dir) = dir {
+                return Cow::Owned(match rest {
+                    Some(r) => format!("{dir}::{r}"),
+                    None => dir.to_owned(),
+                });
+            }
+        }
         match self.ruta_alias.get(first) {
             Some(dir) => Cow::Owned(match rest {
                 Some(r) => format!("{dir}::{r}"),
@@ -1336,6 +1491,18 @@ impl RsCtx {
             Some((f, _)) => f.trim_start_matches("::"),
             None => return false,
         };
+        // T-RUST-19FZ: el nombre escrito de un renombrado del propio
+        // llamante a un paquete del repositorio no es externo, aunque
+        // este entre sus dependencias.
+        let clave = self.clave_crate(rel);
+        let clase = reexports::clase_dep_de_rel(rel);
+        if self
+            .renombrados
+            .get(clave)
+            .is_some_and(|m| m.dir_para(clase, first).is_some())
+        {
+            return false;
+        }
         if matches!(first, "std" | "core" | "alloc") {
             let a_la_vista = self.crate_dir(rel).is_none_or(|d| {
                 d == first
@@ -1347,7 +1514,7 @@ impl RsCtx {
         }
         let es_del_workspace = self.pkgs.iter().any(|(dir, pkg)| {
             como_ruta(dir, first) || como_ruta(pkg, first)
-        });
+        }) || self.nombre_a_dir.contains_key(first);
         if es_del_workspace {
             return false;
         }
@@ -1440,6 +1607,14 @@ impl RsCtx {
             .keys()
             .find(|dir| dir.replace('-', "_") == first)
             .map(|dir| dir.replace('-', "_"))
+            .or_else(|| {
+                // T-RUST-19FZ: nombre de paquete o `[lib] name` ya
+                // traducido en `nombre_a_dir`.
+                self.nombre_a_dir
+                    .get(first)
+                    .filter(|d| !d.is_empty())
+                    .cloned()
+            })
     }
 
     /// Espejo de `_rs_crate_ok_memo`: verdadero salvo que el destino viva en
@@ -1463,12 +1638,111 @@ impl RsCtx {
     }
 }
 
+/// T-RUST-19FZ (F5): `txt` con el contenido de los textos multilinea
+/// (`"""…"""` y `'''…'''`) borrado (espacios, salvo los saltos de
+/// linea): lo que hay dentro, p. ej. un `[dependencies]` fingido en un
+/// `description`, no es una seccion ni una entrada. Las comillas de una
+/// linea y los comentarios se respetan, para no tomar por apertura un
+/// `'''` que vive dentro de ellos.
+fn limpiar_ml(txt: &str) -> Cow<'_, str> {
+    // Sin comillas triples no hay nada que borrar: el texto pasa
+    // prestado en vez de copiarse por cada lectura de un `Cargo.toml`.
+    if !txt.contains("\"\"\"") && !txt.contains("'''") {
+        return Cow::Borrowed(txt);
+    }
+    #[derive(PartialEq, Clone, Copy)]
+    enum St {
+        Normal,
+        Basico,
+        Literal,
+        MlBasico,
+        MlLiteral,
+        Comentario,
+    }
+    let b = txt.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(b.len());
+    let mut st = St::Normal;
+    let mut i = 0;
+    while i < b.len() {
+        match st {
+            St::Normal => {
+                if b[i..].starts_with(b"\"\"\"") {
+                    out.extend(b"   ");
+                    i += 3;
+                    st = St::MlBasico;
+                } else if b[i..].starts_with(b"'''") {
+                    out.extend(b"   ");
+                    i += 3;
+                    st = St::MlLiteral;
+                } else if b[i] == b'"' {
+                    out.push(b[i]);
+                    i += 1;
+                    st = St::Basico;
+                } else if b[i] == b'\'' {
+                    out.push(b[i]);
+                    i += 1;
+                    st = St::Literal;
+                } else if b[i] == b'#' {
+                    out.push(b[i]);
+                    i += 1;
+                    st = St::Comentario;
+                } else {
+                    out.push(b[i]);
+                    i += 1;
+                }
+            }
+            St::Basico => {
+                out.push(b[i]);
+                if b[i] == b'\\' && i + 1 < b.len() {
+                    out.push(b[i + 1]);
+                    i += 2;
+                    continue;
+                }
+                if b[i] == b'"' || b[i] == b'\n' {
+                    st = St::Normal;
+                }
+                i += 1;
+            }
+            St::Literal => {
+                out.push(b[i]);
+                if b[i] == b'\'' || b[i] == b'\n' {
+                    st = St::Normal;
+                }
+                i += 1;
+            }
+            St::Comentario => {
+                out.push(b[i]);
+                if b[i] == b'\n' {
+                    st = St::Normal;
+                }
+                i += 1;
+            }
+            St::MlBasico | St::MlLiteral => {
+                let cierre: &[u8] = if st == St::MlBasico { b"\"\"\"" } else { b"'''" };
+                let escapado = st == St::MlBasico && i > 0 && b[i - 1] == b'\\';
+                if b[i..].starts_with(cierre) && !escapado {
+                    out.extend(b"   ");
+                    i += 3;
+                    st = St::Normal;
+                } else {
+                    out.push(if b[i] == b'\n' { b'\n' } else { b' ' });
+                    i += 1;
+                }
+            }
+        }
+    }
+    Cow::Owned(
+        String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+    )
+}
+
 /// `name = "..."` bajo una cabecera exacta `[section]` (línea a línea, sin
 /// parser TOML). Espejo de `_cargo_section_value`.
 fn cargo_section_value(txt: &str, section: &str, key: &str) -> Option<String> {
+    let limpio = limpiar_ml(txt);
     let header = format!("[{section}]");
     let mut in_sec = false;
-    for ln in txt.lines() {
+    for ln in limpio.lines() {
         let s = ln.trim();
         if s.starts_with('[') {
             in_sec = s == header;
@@ -1590,9 +1864,10 @@ fn glob_trae_del_proyecto(stmt: &str) -> bool {
 /// `[workspace.dependencies]`) y la tabla propia `[dependencies.nombre]`
 /// (lo que sigue ya no son entradas sueltas: `version = …` no es un crate).
 fn cargo_dep_names(txt: &str) -> BTreeSet<String> {
+    let limpio = limpiar_ml(txt);
     let mut out = BTreeSet::new();
     let mut in_dep = false;
-    for ln in txt.lines() {
+    for ln in limpio.lines() {
         let s = ln.trim();
         if s.starts_with('[') {
             let seccion = s.split(']').next().unwrap_or("").trim_start_matches('[').trim();
@@ -1649,6 +1924,212 @@ fn cargo_dep_names(txt: &str) -> BTreeSet<String> {
         }
     }
     out
+}
+
+/// T-RUST-19FZ: `(clave, resto)` de una entrada `clave = …` o
+/// `clave.workspace = …` (clave entrecomillada o pelada, como en
+/// [`cargo_dep_names`]).
+fn clave_y_resto(s: &str) -> Option<(String, &str)> {
+    let (name, len) = if let Some(resto) = s.strip_prefix('"') {
+        let fin = resto.find('"')?;
+        (&s[1..1 + fin], 1 + fin + 1)
+    } else {
+        let len = s
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .map(|c| c.len_utf8())
+            .sum::<usize>();
+        if len == 0 {
+            return None;
+        }
+        (&s[..len], len)
+    };
+    Some((name.to_owned(), s[len..].trim_start()))
+}
+
+/// T-RUST-19FZ: el valor entrecomillado tras el primer `=` de `rest`.
+fn cadena_tras_igual(rest: &str) -> Option<String> {
+    let valor = rest.split_once('=')?.1.trim();
+    let q = valor.strip_prefix('"')?;
+    Some(q[..q.find('"')?].to_owned())
+}
+
+/// T-RUST-19FZ: si el campo `campo` de una tabla inline vale `true`.
+fn campo_es_verdadero(valor: &str, campo: &str) -> bool {
+    valor.split([',', '{']).any(|p| {
+        p.trim_start()
+            .strip_prefix(campo)
+            .is_some_and(|r| r.trim_start().strip_prefix('=').is_some_and(|v| v.trim_start().starts_with("true")))
+    })
+}
+
+/// T-RUST-19FZ: el `package = "…"` de una tabla inline, si lo hay.
+fn campo_package(valor: &str) -> Option<String> {
+    valor.split([',', '{']).find_map(|campo| {
+        let v = campo.trim_start().strip_prefix("package")?.trim_start();
+        let v = v.strip_prefix('=')?.trim_start().strip_prefix('"')?;
+        Some(v[..v.find('"')?].to_owned())
+    })
+}
+
+/// T-RUST-19FZ: una dependencia declarada, con su nombre escrito,
+/// el paquete real si lo renombra y si se hereda del workspace.
+struct DepDecl {
+    seccion: reexports::SeccionDep,
+    nombre: String,
+    package: Option<String>,
+    heredada: bool,
+}
+
+/// T-RUST-19FZ (F3): clasifica la cabecera `c` (sin corchetes): la
+/// sección de dependencias que abre (normal/dev/build, pelada o
+/// `[target.…]`, hueco incluido) y, si es la tabla propia de una
+/// dependencia (`[….dependencies.nombre]`), su nombre escrito.
+/// `(None, None)`: ni sección ni tabla de dependencias.
+fn clasificar_deps(
+    c: &str,
+    solo_workspace: bool,
+) -> (Option<reexports::SeccionDep>, Option<String>) {
+    use reexports::SeccionDep;
+    let seccion_de = |t: &str| -> Option<SeccionDep> {
+        if t.starts_with("workspace") || t.starts_with("patch") {
+            return None;
+        }
+        if t == "dev-dependencies" || t.ends_with(".dev-dependencies") {
+            Some(SeccionDep::Dev)
+        } else if t == "build-dependencies" || t.ends_with(".build-dependencies") {
+            Some(SeccionDep::Build)
+        } else if t == "dependencies" || t.ends_with(".dependencies") {
+            Some(SeccionDep::Normal)
+        } else {
+            None
+        }
+    };
+    let nombre_tabla = |n: &str| {
+        let n = n.trim().trim_matches('"').trim_matches('\'');
+        (!n.is_empty()
+            && n.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'))
+        .then(|| n.to_owned())
+    };
+    if solo_workspace {
+        if c == "workspace.dependencies" {
+            return (Some(SeccionDep::Normal), None);
+        }
+        if let Some(n) = c.strip_prefix("workspace.dependencies.") {
+            return match nombre_tabla(n) {
+                Some(n) => (Some(SeccionDep::Normal), Some(n)),
+                None => (None, None),
+            };
+        }
+        return (None, None);
+    }
+    if let Some(sec) = seccion_de(c) {
+        return (Some(sec), None);
+    }
+    match c.rsplit_once('.') {
+        Some((pre, nombre)) if seccion_de(pre).is_some() => match nombre_tabla(nombre) {
+            Some(n) => (seccion_de(pre), Some(n)),
+            None => (None, None),
+        },
+        _ => (None, None),
+    }
+}
+
+/// T-RUST-19FZ: las dependencias declaradas en `txt` (las mismas
+/// secciones que [`cargo_dep_names`], o solo
+/// `[workspace.dependencies]` si `solo_workspace`), en las formas
+/// inline (`base = { … }`), punteada (`base.workspace = true`) y de
+/// tabla (`[dependencies.base]` con `package = …` dentro).
+fn cargo_deps_declaradas(txt: &str, solo_workspace: bool) -> Vec<DepDecl> {
+    let limpio = limpiar_ml(txt);
+    let mut out: Vec<DepDecl> = Vec::new();
+    let mut en_deps: Option<reexports::SeccionDep> = None;
+    let mut tabla: Option<DepDecl> = None;
+    for ln in limpio.lines() {
+        let s = ln.trim();
+        if s.starts_with('[') {
+            if let Some(t) = tabla.take() {
+                out.push(t);
+            }
+            let contenido = match (s.find('['), s.rfind(']')) {
+                (Some(a), Some(b)) if b > a => s[a + 1..b].trim(),
+                _ => "",
+            };
+            let (seccion, nombre_tabla) = clasificar_deps(contenido, solo_workspace);
+            en_deps = seccion;
+            tabla = nombre_tabla.map(|n| DepDecl {
+                seccion: seccion.unwrap_or(reexports::SeccionDep::Normal),
+                nombre: n,
+                package: None,
+                heredada: false,
+            });
+            if tabla.is_some() {
+                en_deps = None;
+            }
+            continue;
+        }
+        if let Some(t) = tabla.as_mut() {
+            if let Some((clave, rest)) = clave_y_resto(s) {
+                if clave == "package" {
+                    t.package = cadena_tras_igual(rest);
+                } else if clave == "workspace"
+                    && rest.split_once('=').is_some_and(|(_, v)| v.trim_start().starts_with("true"))
+                {
+                    t.heredada = true;
+                }
+            }
+            continue;
+        }
+        let Some(seccion) = en_deps else { continue };
+        let Some((nombre, mut rest)) = clave_y_resto(s) else { continue };
+        let mut heredada = false;
+        if let Some(r) = rest.strip_prefix(".workspace") {
+            heredada = true;
+            rest = r.trim_start();
+        }
+        if !rest.starts_with('=') {
+            continue;
+        }
+        let valor = &rest[1..];
+        out.push(DepDecl {
+            seccion,
+            nombre,
+            heredada: heredada || campo_es_verdadero(valor, "workspace"),
+            package: campo_package(valor),
+        });
+    }
+    if let Some(t) = tabla.take() {
+        out.push(t);
+    }
+    out
+}
+
+/// T-RUST-19FZ: renombrados declarados en `[workspace.dependencies]`
+/// del `Cargo.toml` raiz: nombre escrito → paquete real.
+fn cargo_renombres_ws(txt: &str) -> BTreeMap<String, String> {
+    cargo_deps_declaradas(txt, true)
+        .into_iter()
+        .filter_map(|d| d.package.map(|p| (d.nombre, p)))
+        .collect()
+}
+
+/// T-RUST-19FZ (F3): renombrados de un paquete: (sección, nombre
+/// escrito, paquete real), solo donde hay renombre explicito o
+/// herencia resuelta contra `ws` (`[workspace.dependencies]` del
+/// raiz). Vale para `[dependencies]`, `[dev-dependencies]`,
+/// `[build-dependencies]`, sus variantes `[target.…]` (hueco: también
+/// las de dev/build) y la tabla propia de cada una.
+fn cargo_renombres(
+    txt: &str,
+    ws: &BTreeMap<String, String>,
+) -> Vec<(reexports::SeccionDep, String, String)> {
+    cargo_deps_declaradas(txt, false)
+        .into_iter()
+        .filter_map(|d| {
+            let real = d.package.or_else(|| d.heredada.then(|| ws.get(&d.nombre).cloned()).flatten());
+            real.map(|r| (d.seccion, d.nombre, r))
+        })
+        .collect()
 }
 
 /// T-RUST-19FR: con `go` o `rust` declarado el repositorio puede mezclar
@@ -2660,11 +3141,11 @@ fn resolve(
         let mut path_sintetico: Option<(String, String, String)> = None;
         if lang_es("rust") && path.is_empty() {
             if let Some(ctx) = rs_ctx {
-                if let Some(tipo) = tipo_de_campo_patron(facts, decl_index, ctx, *line, name) {
+                if let Some(tipo) = tipo_de_campo_patron(facts, decl_index, ctx, rel, *line, name) {
                     path_sintetico =
                         Some((format!("{tipo}::{name}"), "field".to_owned(), tipo));
                 } else if let Some((tipo, res)) = tipo_de_receptor_diferido(
-                    facts, decl_index, ret_index, idx, g, ctx, *line, name,
+                    facts, decl_index, ret_index, idx, g, ctx, rel, *line, name,
                 ) {
                     path_sintetico =
                         Some((format!("{tipo}::{name}"), res.to_owned(), tipo));
@@ -3774,8 +4255,10 @@ fn resolver_campo_patron(
     p: &mcview_facts::PatternReceiver,
     decls: &DeclIndex,
     ctx: &RsCtx,
+    rel: &str,
 ) -> Option<String> {
-    let owner_path = ctx.normalizar_ruta(&p.owner_path).into_owned();
+    let owner_limpio = p.owner_path.split('<').next().unwrap_or(&p.owner_path);
+    let owner_path = ctx.normalizar_ruta_en(Some(rel), owner_limpio).into_owned();
     if let Some((module, owner)) = owner_path.rsplit_once("::") {
         let key = (
             module.to_owned(),
@@ -3807,13 +4290,14 @@ fn tipo_de_campo_patron(
     facts: &Facts,
     decls: &DeclIndex,
     ctx: &RsCtx,
+    rel: &str,
     line: i64,
     method: &str,
 ) -> Option<String> {
     let mut tipos: BTreeSet<String> = BTreeSet::new();
     for p in &facts.pattern_receivers {
         if p.line as i64 == line && p.method == method {
-            if let Some(t) = resolver_campo_patron(p, decls, ctx) {
+            if let Some(t) = resolver_campo_patron(p, decls, ctx, rel) {
                 tipos.insert(t);
             }
         }
@@ -3831,7 +4315,11 @@ fn resolver_tipo(
     ctx: &RsCtx,
     name: &str,
     path: &str,
+    rel: Option<&str>,
 ) -> Option<SymId> {
+    // T-RUST-19FZ: los argumentos entre `<…>` no cambian que tipo
+    // nombra la ruta; el contexto es el archivo que la escribio.
+    let path = path.split('<').next().unwrap_or(path);
     let (_, ids) = idx.by_name_targets(name, Some("rust"))?;
     let cands: Vec<SymId> = ids
         .iter()
@@ -3842,7 +4330,7 @@ fn resolver_tipo(
         return Some(cands[0]);
     }
     if path.contains("::") {
-        let norm = ctx.normalizar_ruta(path);
+        let norm = ctx.normalizar_ruta_en(rel, path);
         let module = norm.rsplit_once("::")?.0;
         let hits: Vec<SymId> = cands
             .iter()
@@ -3867,12 +4355,14 @@ fn resolver_tipo_ruta(
     idx: &ResolveIndex,
     ctx: &RsCtx,
     type_path: &str,
+    rel: Option<&str>,
 ) -> Option<SymId> {
-    let name = type_path.rsplit("::").next()?;
+    let limpio = type_path.split('<').next().unwrap_or(type_path);
+    let name = limpio.rsplit("::").next()?;
     if name.is_empty() {
         return None;
     }
-    resolver_tipo(g, idx, ctx, name, type_path)
+    resolver_tipo(g, idx, ctx, name, limpio, rel)
 }
 
 /// T-RUST-19BD: arma el índice de retornos: por símbolo definidor y por
@@ -3899,7 +4389,7 @@ fn build_return_index(
             continue;
         }
         let Some(ctx) = ctx else { continue };
-        let Some(owner_id) = resolver_tipo(g, idx, ctx, &r.owner, &r.owner_path) else {
+        let Some(owner_id) = resolver_tipo(g, idx, ctx, &r.owner, &r.owner_path, Some(rel)) else {
             continue;
         };
         let key = (idx.sym_key(owner_id).to_owned(), r.name.clone());
@@ -3922,6 +4412,7 @@ fn retorno_de_metodo(
     type_id: SymId,
     method: &str,
     unwrapped: bool,
+    _rel: Option<&str>,
 ) -> Option<SymId> {
     let key = (idx.sym_key(type_id).to_owned(), method.to_owned());
     let syms = rets.by_owner_method.get(&key)?;
@@ -3932,7 +4423,8 @@ fn retorno_de_metodo(
     if *wrapped && !unwrapped {
         return None;
     }
-    resolver_tipo_ruta(g, idx, ctx, type_path)
+    let archivo_def = &g.symbols[&syms[0]].file;
+    resolver_tipo_ruta(g, idx, ctx, type_path, Some(archivo_def.as_str()))
 }
 
 /// T-RUST-19BD: el tipo que una función libre devuelve: un solo
@@ -3946,6 +4438,7 @@ fn retorno_libre(
     name: &str,
     module: &str,
     unwrapped: bool,
+    rel: Option<&str>,
 ) -> Option<SymId> {
     let (_, ids) = idx.by_name_targets(name, Some("rust"))?;
     let mut cands: Vec<SymId> = ids
@@ -3956,7 +4449,7 @@ fn retorno_libre(
         })
         .collect();
     if !module.is_empty() {
-        let norm = ctx.normalizar_ruta(module);
+        let norm = ctx.normalizar_ruta_en(rel, module.split('<').next().unwrap_or(module));
         let hits: Vec<SymId> = cands
             .iter()
             .copied()
@@ -3975,7 +4468,7 @@ fn retorno_libre(
     if *wrapped && !unwrapped {
         return None;
     }
-    resolver_tipo_ruta(g, idx, ctx, type_path)
+    resolver_tipo_ruta(g, idx, ctx, type_path, Some(idx.file(cands[0])))
 }
 
 /// T-RUST-19BD: recorre una cadena diferida (tope 8, orden estable) y
@@ -3988,6 +4481,7 @@ fn evaluar_cadena(
     idx: &ResolveIndex,
     g: &Graph,
     ctx: &RsCtx,
+    rel: &str,
 ) -> Option<SymId> {
     use mcview_facts::ReceiverStep as Step;
     if steps.is_empty() || steps.len() > 8 {
@@ -3996,7 +4490,7 @@ fn evaluar_cadena(
     let mut cur: Option<SymId> = None;
     for step in steps {
         cur = Some(match step {
-            Step::Root { name, path } => resolver_tipo(g, idx, ctx, name, path)?,
+            Step::Root { name, path } => resolver_tipo(g, idx, ctx, name, path, Some(rel))?,
             Step::Field { field, index } => {
                 let t = cur?;
                 let owner = idx.name(t).to_owned();
@@ -4016,18 +4510,18 @@ fn evaluar_cadena(
                             .flatten()?
                     }
                 };
-                resolver_tipo_ruta(g, idx, ctx, &tipo_path)?
+                resolver_tipo_ruta(g, idx, ctx, &tipo_path, Some(idx.file(t)))?
             }
             Step::MethodReturn { method, unwrapped } => {
                 let t = cur?;
-                retorno_de_metodo(g, idx, ctx, rets, t, method, *unwrapped)?
+                retorno_de_metodo(g, idx, ctx, rets, t, method, *unwrapped, Some(rel))?
             }
             Step::AssocReturn { owner, owner_path, method, unwrapped } => {
-                let t = resolver_tipo(g, idx, ctx, owner, owner_path)?;
-                retorno_de_metodo(g, idx, ctx, rets, t, method, *unwrapped)?
+                let t = resolver_tipo(g, idx, ctx, owner, owner_path, Some(rel))?;
+                retorno_de_metodo(g, idx, ctx, rets, t, method, *unwrapped, Some(rel))?
             }
             Step::FreeReturn { name, module, unwrapped } => {
-                retorno_libre(g, idx, ctx, rets, name, module, *unwrapped)?
+                retorno_libre(g, idx, ctx, rets, name, module, *unwrapped, Some(rel))?
             }
         });
     }
@@ -4050,6 +4544,7 @@ fn tipo_de_receptor_diferido(
     idx: &ResolveIndex,
     g: &Graph,
     ctx: &RsCtx,
+    rel: &str,
     line: i64,
     method: &str,
 ) -> Option<(String, &'static str)> {
@@ -4058,7 +4553,7 @@ fn tipo_de_receptor_diferido(
     let mut resoluciones: BTreeSet<&'static str> = BTreeSet::new();
     for d in &facts.deferred_receivers {
         if d.line as i64 == line && d.method == method {
-            if let Some(id) = evaluar_cadena(&d.steps, decls, rets, idx, g, ctx)
+            if let Some(id) = evaluar_cadena(&d.steps, decls, rets, idx, g, ctx, rel)
                 .filter(|&id| tipo_tiene_metodo(g, idx, id, method))
             {
                 let tipo = match idx.symmod(id) {
@@ -4075,7 +4570,7 @@ fn tipo_de_receptor_diferido(
                         owner_path,
                         ..
                     }) => {
-                        if resolver_tipo(g, idx, ctx, owner, owner_path) == Some(id) {
+                        if resolver_tipo(g, idx, ctx, owner, owner_path, Some(rel)) == Some(id) {
                             "constructor"
                         } else {
                             "return"
@@ -8186,7 +8681,13 @@ fn refer(
     alias_tipos: &TypeAliasIndex,
 ) {
     if let Some(ctx) = rs_ctx {
-        let path = ctx.normalizar_ruta(path);
+        // T-RUST-19FZ: lo escrito se traduce con el renombrado del
+        // archivo que lo escribe; lo sintetizado no.
+        let path = if lexico {
+            ctx.normalizar_ruta_en(Some(rel), path)
+        } else {
+            ctx.normalizar_ruta(path)
+        };
         refer_rust(
             g, idx, out, rel, line, name, fuerza, lexico, &path, alias, ctx, rs_uses, rs_glob,
             es_macro, origin, sintetica, es_llamada, alias_tipos,

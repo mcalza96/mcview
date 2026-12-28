@@ -14,6 +14,117 @@
 use mcview_extract::rust_extract::{package_dir_of_rel, rel_in_package};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
+/// T-RUST-19FZ (F3): qué sección de dependencias mira un archivo,
+/// según dónde vive en su paquete.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ClaseDep {
+    /// `src/`: `[dependencies]`, y `[dev-dependencies]` solo si el
+    /// nombre no está en la normal (las pruebas dentro de `src`).
+    #[default]
+    Src,
+    /// `tests/`/`benches/`/`examples/`: además `[dev-dependencies]`,
+    /// que manda si el nombre está en las dos.
+    Dev,
+    /// `build.rs`: solo `[build-dependencies]`.
+    Build,
+}
+
+/// La clase de `rel` (ver [`ClaseDep`]).
+pub(crate) fn clase_dep_de_rel(rel: &str) -> ClaseDep {
+    match rel_in_package(rel).split('/').next() {
+        Some("tests" | "benches" | "examples") => return ClaseDep::Dev,
+        Some("src") => return ClaseDep::Src,
+        _ => {}
+    }
+    // `build.rs` en la raiz del paquete (`rel_in_package` no lo
+    // recorta: no es un directorio destino de `package_dir_of_rel`).
+    if rel.rsplit('/').next() == Some("build.rs") {
+        ClaseDep::Build
+    } else {
+        ClaseDep::Src
+    }
+}
+
+/// T-RUST-19FZ (F3): sección de un `Cargo.toml` que declara deps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SeccionDep {
+    Normal,
+    Dev,
+    Build,
+}
+
+/// T-RUST-19FZ (F3): renombrados de un paquete por sección: nombre
+/// escrito → directorio del paquete real, o `None` si ese nombre
+/// apunta a paquetes distintos en esa sección (p. ej. según
+/// `[target.…]`): ante el conflicto no se traduce.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Renombrados {
+    normal: BTreeMap<String, Option<String>>,
+    dev: BTreeMap<String, Option<String>>,
+    build: BTreeMap<String, Option<String>>,
+}
+
+impl Renombrados {
+    pub(crate) fn anotar(&mut self, seccion: SeccionDep, escrito: String, dir: String) {
+        use std::collections::btree_map::Entry;
+        let mapa = match seccion {
+            SeccionDep::Normal => &mut self.normal,
+            SeccionDep::Dev => &mut self.dev,
+            SeccionDep::Build => &mut self.build,
+        };
+        match mapa.entry(escrito) {
+            Entry::Vacant(e) => {
+                e.insert(Some(dir));
+            }
+            Entry::Occupied(mut e) => {
+                if e.get().as_deref() != Some(dir.as_str()) {
+                    e.insert(None);
+                }
+            }
+        }
+    }
+
+    /// El directorio al que `head` se traduce desde un archivo de
+    /// `clase`, si se traduce (sin conflicto en la sección que manda).
+    pub(crate) fn dir_para<'a>(&'a self, clase: ClaseDep, head: &str) -> Option<&'a str> {
+        fn directo<'a>(
+            m: &'a BTreeMap<String, Option<String>>,
+            head: &str,
+        ) -> Option<&'a str> {
+            m.get(head).and_then(|o| o.as_deref())
+        }
+        match clase {
+            ClaseDep::Build => directo(&self.build, head),
+            ClaseDep::Dev => {
+                if self.dev.contains_key(head) {
+                    directo(&self.dev, head)
+                } else {
+                    directo(&self.normal, head)
+                }
+            }
+            ClaseDep::Src => {
+                if self.normal.contains_key(head) {
+                    directo(&self.normal, head)
+                } else {
+                    directo(&self.dev, head)
+                }
+            }
+        }
+    }
+
+    /// Los nombres traducibles desde `clase`, ya resueltos.
+    pub(crate) fn mapa_para(&self, clase: ClaseDep) -> BTreeMap<String, String> {
+        let mut claves: BTreeSet<&String> = BTreeSet::new();
+        claves.extend(self.normal.keys());
+        claves.extend(self.dev.keys());
+        claves.extend(self.build.keys());
+        claves
+            .into_iter()
+            .filter_map(|k| self.dir_para(clase, k).map(|d| (k.clone(), d.to_owned())))
+            .collect()
+    }
+}
+
 /// Prefijo común de las dos lecturas de `use`: visibilidad opcional
 /// (`pub` → 1, `pub(…)` → 2, pelado → 0) seguida de `use` y un espacio.
 /// `t` va sin espacios iniciales. Devuelve el resto tras `use` (con su
@@ -303,6 +414,8 @@ fn resolver_escrito(
     own: &str,
     nombre_a_dir: &BTreeMap<String, String>,
     locales: &BTreeMap<String, Vec<String>>,
+    renombrados: &BTreeMap<String, String>,
+    propios: &BTreeSet<String>,
 ) -> Option<Vec<String>> {
     let head = w.first()?;
     if head == "crate" {
@@ -324,6 +437,22 @@ fn resolver_escrito(
         let mut r = real.clone();
         r.extend(w[1..].iter().cloned());
         return Some(r);
+    }
+    // T-RUST-19FZ: el renombrado de este crate manda sobre el
+    // nombre global, salvo que `modulo::head` sea un modulo propio
+    // del crate (lo escrito manda, como en Rust).
+    if let Some(dir) = renombrados.get(head) {
+        let mut propio_rel = modulo.to_vec();
+        propio_rel.push(head.clone());
+        if !propios.contains(&propio_rel.join("::")) {
+            let mut r: Vec<String> = if dir.is_empty() {
+                Vec::new()
+            } else {
+                vec![dir.clone()]
+            };
+            r.extend(w[1..].iter().cloned());
+            return Some(r);
+        }
     }
     if let Some(d) = nombre_a_dir.get(head) {
         // Ídem: un directorio vacío nombra la raíz del paquete raíz.
@@ -411,6 +540,7 @@ fn modulo_de_archivo(rel_src: &std::path::Path) -> Vec<String> {
 pub(crate) fn cargar(
     dirs: &[(String, std::path::PathBuf)],
     nombre_a_dir: &BTreeMap<String, String>,
+    renombrados: &BTreeMap<String, Renombrados>,
 ) -> (
     BTreeMap<String, BTreeSet<String>>,
     BTreeMap<String, BTreeSet<String>>,
@@ -423,10 +553,36 @@ pub(crate) fn cargar(
     let mut aliases_todos: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();
     for (dir_name, dir_path) in dirs {
         let own = dir_name.replace('-', "_");
+        let sin_renombrar = Renombrados::default();
+        // Esto escanea `src/`: manda `[dependencies]` (con el
+        // repliegue a dev de la clase `Src`, ver `Renombrados`).
+        let del_crate = renombrados
+            .get(&own)
+            .unwrap_or(&sin_renombrar)
+            .mapa_para(ClaseDep::Src);
         let src_dir = dir_path.join("src");
         let mut archivos: Vec<std::path::PathBuf> = Vec::new();
         recoger_rs(&src_dir, &mut archivos);
         archivos.sort();
+        // T-RUST-19FZ: modulos propios del crate (los del arbol de
+        // archivos y los `mod` declarados), para que un modulo
+        // propio con el nombre de un renombrado gane al traducir.
+        // Solo se consultan tras un renombrado: sin ninguno en este
+        // crate no se arma el conjunto ni se rescanean los archivos.
+        let hay_renombrados = !del_crate.is_empty();
+        let mut propios: BTreeSet<String> = BTreeSet::new();
+        if hay_renombrados {
+            for f in &archivos {
+                if let Ok(rel_src) = f.strip_prefix(&src_dir) {
+                    let mut m: Vec<String> =
+                        if own.is_empty() { Vec::new() } else { vec![own.clone()] };
+                    m.extend(modulo_de_archivo(rel_src));
+                    for i in 1..=m.len() {
+                        propios.insert(m[..i].join("::"));
+                    }
+                }
+            }
+        }
         for f in &archivos {
             let Ok(txt) = std::fs::read_to_string(f) else {
                 continue;
@@ -437,6 +593,18 @@ pub(crate) fn cargar(
             let mut modulo: Vec<String> =
                 if own.is_empty() { Vec::new() } else { vec![own.clone()] };
             modulo.extend(modulo_de_archivo(rel_src));
+            // T-RUST-19FZ: los `mod` que este archivo declara (en
+            // linea o hacia un archivo ya cubierto arriba) tambien
+            // son propios; se recogen de la pasada que ya lo leyo.
+            let declarados: Vec<(String, String, VisMod)> =
+                if hay_renombrados { mods_declarados(&txt, &modulo) } else { Vec::new() };
+            for (padre, nombre, _) in declarados {
+                if padre.is_empty() {
+                    propios.insert(nombre);
+                } else {
+                    propios.insert(format!("{padre}::{nombre}"));
+                }
+            }
             // Ligas crudas del archivo y su resolución: primero sin
             // cadena local (`use shapes::…` tras `use facade::shapes`),
             // después con la cadena ya resuelta del mismo archivo.
@@ -448,7 +616,17 @@ pub(crate) fn cargar(
             }
             let resueltos1: Vec<Option<Vec<String>>> = crudas
                 .iter()
-                .map(|(_, _, w, _)| resolver_escrito(w, &modulo, &own, nombre_a_dir, &BTreeMap::new()))
+                .map(|(_, _, w, _)| {
+                    resolver_escrito(
+                        w,
+                        &modulo,
+                        &own,
+                        nombre_a_dir,
+                        &BTreeMap::new(),
+                        &del_crate,
+                        &propios,
+                    )
+                })
                 .collect();
             let mut locales: BTreeMap<String, Vec<String>> = BTreeMap::new();
             for ((_, bound, _, glob), res) in crudas.iter().zip(resueltos1.iter()) {
@@ -459,8 +637,16 @@ pub(crate) fn cargar(
                 }
             }
             for ((vis, bound, written, glob), res1) in crudas.iter().zip(resueltos1.iter()) {
-                let res = resolver_escrito(written, &modulo, &own, nombre_a_dir, &locales)
-                    .or_else(|| res1.clone());
+                let res = resolver_escrito(
+                    written,
+                    &modulo,
+                    &own,
+                    nombre_a_dir,
+                    &locales,
+                    &del_crate,
+                    &propios,
+                )
+                .or_else(|| res1.clone());
                 let Some(res) = res else { continue };
                 let Some(destino) = res.first().cloned() else {
                     continue;
@@ -826,6 +1012,11 @@ pub(crate) struct TablaGlobs {
     modulos: BTreeSet<String>,
     nombre_a_dir: BTreeMap<String, String>,
     crate_dirs: BTreeSet<String>,
+    /// T-RUST-19FZ: crate (directorio con `_`) → renombrados por
+    /// sección (F3); la clase de cada contexto sale de su archivo.
+    renombrados: BTreeMap<String, Renombrados>,
+    /// Contexto de módulo → clase de dependencias de su archivo (F3).
+    clase_contexto: BTreeMap<String, ClaseDep>,
 }
 
 impl TablaGlobs {
@@ -948,6 +1139,35 @@ impl TablaGlobs {
                 push(c, &mut out);
             }
             return out;
+        }
+        // T-RUST-19FZ (F3): el renombrado de la sección que mira el
+        // contexto manda sobre el nombre global, salvo que
+        // `contexto::head` sea un modulo propio conocido (entonces
+        // siguen las candidatas relativas de abajo, que lo encuentran
+        // primero).
+        // Sin renombrados para este crate no se arma la clave del
+        // contexto (una cadena por candidata, en cada búsqueda).
+        let clave_crate = contexto
+            .first()
+            .filter(|f| self.crate_dirs.contains(*f))
+            .map(String::as_str)
+            .unwrap_or_default();
+        let renombrados = self.renombrados.get(clave_crate);
+        let clase = renombrados.and_then(|_| {
+            self.clase_contexto.get(&Self::unir(contexto)).copied()
+        });
+        if let Some(dir) = renombrados.and_then(|m| {
+            m.dir_para(clase.unwrap_or_default(), head)
+        }) {
+            let mut relativo = contexto.to_vec();
+            relativo.push(head.clone());
+            if !self.modulos.contains(&Self::unir(&relativo)) {
+                let mut c: Vec<String> =
+                    if dir.is_empty() { Vec::new() } else { vec![dir.to_owned()] };
+                c.extend(w[1..].iter().cloned());
+                push(c, &mut out);
+                return out;
+            }
         }
         if let Some(dir) = self.nombre_a_dir.get(head) {
             // T-RUST-19FX: el directorio vacío es la raíz del paquete
@@ -1145,6 +1365,7 @@ pub(crate) fn cargar_globs(
     declarados: BTreeMap<String, BTreeMap<String, VisMod>>,
     mods: &BTreeMap<String, VisMod>,
     nombre_a_dir: &BTreeMap<String, String>,
+    renombrados: &BTreeMap<String, Renombrados>,
 ) -> (TablaGlobs, BTreeMap<String, Vec<String>>) {
     use rayon::prelude::*;
     let mut usos: BTreeMap<String, UsosDeModulo> = BTreeMap::new();
@@ -1166,13 +1387,39 @@ pub(crate) fn cargar_globs(
             (rel, filemod, usos)
         })
         .collect();
+    let mut clase_contexto: BTreeMap<String, ClaseDep> = BTreeMap::new();
+    // Sin renombrado alguno en el proyecto, la clase por contexto
+    // no se consulta nunca: no se arma el mapa.
+    let con_clases = !renombrados.is_empty();
     for (rel, filemod, crudos_archivo) in crudos {
         prefijos_modulo(&filemod.join("::"), &mut modulos);
+        // F3: la clase sale del archivo (src/tests/build.rs), no del
+        // nombre del modulo. Si dos archivos comparten contexto (la
+        // raiz de `src` y su `build.rs`), manda `Src`: es el contexto
+        // que mas rutas trae, y el de `build.rs` ya no se distingue.
+        let clase = clase_dep_de_rel(rel);
+        let meter = |m: &mut BTreeMap<String, ClaseDep>, k: String, c: ClaseDep| {
+            match m.get(&k) {
+                Some(ClaseDep::Build) if c == ClaseDep::Src => {
+                    m.insert(k, c);
+                }
+                Some(_) => {}
+                None => {
+                    m.insert(k, c);
+                }
+            }
+        };
+        if con_clases {
+            meter(&mut clase_contexto, filemod.join("::"), clase);
+        }
         let contextos_archivo = contextos.entry(rel.clone()).or_default();
         contextos_archivo.insert(filemod.join("::"));
         for crudo in crudos_archivo {
             let ctx = crudo.contexto.join("::");
             prefijos_modulo(&ctx, &mut modulos);
+            if con_clases {
+                meter(&mut clase_contexto, ctx.clone(), clase);
+            }
             contextos_archivo.insert(ctx.clone());
             for (ligado, escrito, glob) in parse_use_items(&crudo.cuerpo) {
                 usos.entry(ctx.clone()).or_default().agregar(UsoMod {
@@ -1202,6 +1449,8 @@ pub(crate) fn cargar_globs(
         modulos,
         nombre_a_dir: nombre_a_dir.clone(),
         crate_dirs: nombre_a_dir.values().cloned().collect(),
+        renombrados: renombrados.clone(),
+        clase_contexto,
     };
     // Where each glob points depends on the module that writes it, not on the
     // name asked for: worked out once.

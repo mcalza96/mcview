@@ -1,21 +1,28 @@
 // mcview for opencode: at the start of each session, the guide `mcview hook`
 // answers to SessionStart rides on every request of the session (the context
 // hook runs per request, so the guide is asked once and the same text is
-// added each time); before the first read or edit of each file in a
-// session, the tool's result carries mcview's orientation of that file (who
-// uses it, what it depends on, same-name copies) - one orientation per file,
-// shared between reading and editing; before a shell command that names a
-// file it will write, the same orientation runs ahead of the command; after a
-// shell command, its result carries the orientation of a file the command
-// changed; after a compaction, each file is oriented again. It asks
+// added each time); before the first read, single-file search or edit
+// of each file in a session, the tool's result carries mcview's
+// orientation of that file (who uses it, what it depends on, same-name
+// copies) - one orientation per file, shared between reading, searching
+// and editing; before a shell command that names a file it will write,
+// the same orientation runs ahead of the command; after a shell command,
+// its result carries the orientation of a file the command changed;
+// after a compaction, each file is oriented again. It asks
 // `mcview hook`, the same entry the Claude Code and Grok hooks use. Fail-open:
 // any error, a missing index or a slow view adds nothing and never blocks the
 // tool.
 import { spawnSync } from "node:child_process";
+import { statSync } from "node:fs";
+import { isAbsolute, resolve } from "node:path";
 
 const EDIT = new Set(["edit", "write", "multiedit"]);
 // Reading is when the agent decides what to touch: the first read orients too.
 const READ = new Set(["read"]);
+// Searching inside one file is reading it: it orients like a first read.
+// Folder searches, a missing `path` and missing files stay quiet and do
+// not even ask the binary (checked with statSync below).
+const SEARCH = new Set(["grep"]);
 // A shell command can change files without the edit tools: parse writes on
 // execute.before and find post-hoc changes with git on execute.after.
 const SHELL = new Set(["bash", "shell"]);
@@ -118,6 +125,24 @@ export default {
             cwd: cwd(),
             tool_input: { file_path: input.filePath || input.path || "" },
           });
+        } else if (SEARCH.has(tool)) {
+          // Only a single existing file orients; the binary itself decides
+          // the rest (once per file and session, MCVIEW_HOOK_READS=0).
+          const target = input.path ? String(input.path) : "";
+          if (target) {
+            try {
+              const abs = isAbsolute(target) ? target : resolve(cwd(), target);
+              if (statSync(abs).isFile()) {
+                note = ask({
+                  hook_event_name: "PreToolUse",
+                  tool_name: "Read",
+                  session_id: event.sessionID || "opencode",
+                  cwd: cwd(),
+                  tool_input: { file_path: target },
+                });
+              }
+            } catch {}
+          }
         } else if (SHELL.has(tool)) {
           const command = input.command || input.cmd || "";
           note = ask({

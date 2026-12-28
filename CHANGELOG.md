@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Python: an author-written annotation now keeps its type when a later assignment has no known type, and nested containers (`dict[str, dict[str, T]]`, `list[dict[...]]`) are followed through subscripts, `.get()`, `.values()`, `.items()` and iteration.
 - Rust: a builder chain starting at `Type::new()` now stays firm when the type comes from the root package's library as seen from `examples/`, `tests/` or a binary, or from another workspace crate, including generic types written with a turbofish.
 - Rust: a generic function passed as a value (`path::f::<T>` or `f::<T>`) now counts as a use, like the same path without `::<T>`.
+- Rust: `let (a, b) = f()` types each variable from a signature `-> (A, B)`, also through `?` and `.await`, and `if let` used as a value keeps the type of what it binds.
 
 ## [0.7.6] - 2026-12-28
 

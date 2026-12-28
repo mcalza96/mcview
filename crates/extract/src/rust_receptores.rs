@@ -55,10 +55,38 @@ pub(crate) struct Vista<'a> {
 
 type Ligaduras<'a> = Vec<(&'a str, Option<Cadena>)>;
 
+/// T-RUST-19FZ: un alias de tipo de nivel de modulo de este archivo
+/// (`type Res<T> = …`), con sus parametros y el nodo de la derecha.
+/// `None` en el mapa: dos definiciones del mismo nombre (p. ej. bajo
+/// `cfg` opuestos) con derechas distintas; no se expande ninguna.
+#[derive(Clone)]
+struct DefAlias<'a> {
+    params: Vec<String>,
+    rhs: Node<'a>,
+}
+
 struct Pase<'a> {
     src: &'a str,
     v: Vista<'a>,
     de_macro: BTreeSet<String>,
+    /// T-RUST-19FZ: alias de tipo del archivo por ruta calificada.
+    defs_alias: BTreeMap<String, Option<DefAlias<'a>>>,
+    /// T-RUST-19FZ (F4): nombres pelados de esos alias, una vez por
+    /// archivo; `alias_dudoso` pregunta aquí sin recorrer el mapa.
+    nombres_alias: BTreeSet<String>,
+    /// Tipos propios (`struct`, `enum`, `union`, `trait`) por ruta
+    /// calificada: en su modulo ganan al alias homonimo de otro.
+    tipos_modulo: BTreeSet<String>,
+    /// T-RUST-19FZ: sustituciones de parametros abiertas al evaluar
+    /// una derecha (la de un alias ajeno al expandir, o la del propio
+    /// alias al anotar su `<base>`: el parametro vale su nombre).
+    sust: Vec<BTreeMap<String, String>>,
+    /// T-RUST-19FZ: alias en expansion (tope contra ciclos).
+    expandiendo: Vec<String>,
+    /// T-RUST-19FZ devolución 2 (costo): lo que `alias_def` ya
+    /// resolvió por (módulo en curso, segmentos) en este archivo;
+    /// `expandir_alias` y `alias_dudoso` preguntan lo mismo seguido.
+    alias_memo: HashMap<String, Option<String>>,
     ambitos: Ambitos,
     /// Módulo de lo que se está leyendo: el del archivo más los `mod` abiertos.
     modulo: Vec<String>,
@@ -72,12 +100,111 @@ struct Pase<'a> {
     out: Tipos,
 }
 
+/// T-RUST-19FZ: junta los alias de tipo de nivel de modulo del
+/// archivo (los de dentro de un `fn`/`impl` no: no son el tipo de
+/// ningun receptor ajeno). Dos definiciones de la misma ruta con
+/// derechas distintas quedan ambiguas (`None`).
+fn recoger_alias<'a>(
+    n: Node<'a>,
+    src: &'a str,
+    prefijo: &mut String,
+    en_modulo: bool,
+    out: &mut BTreeMap<String, Option<DefAlias<'a>>>,
+    tipos: &mut BTreeSet<String>,
+) {
+    let kind = n.kind();
+    if matches!(kind, "struct_item" | "enum_item" | "union_item" | "trait_item") && en_modulo {
+        if let Some(nombre) = n.child_by_field_name("name") {
+            tipos.insert(format!(
+                "{prefijo}{}",
+                &src[nombre.start_byte()..nombre.end_byte()]
+            ));
+        }
+        return;
+    }
+    if kind == "mod_item" && en_modulo {
+        if let Some(nombre) = n.child_by_field_name("name") {
+            // El prefijo es una sola cadena con `::` final: entrar y
+            // salir de un `mod` no clona el vector de segmentos.
+            let antes = prefijo.len();
+            prefijo.push_str(&src[nombre.start_byte()..nombre.end_byte()]);
+            prefijo.push_str("::");
+            for c in children_of(n) {
+                recoger_alias(c, src, prefijo, true, out, tipos);
+            }
+            prefijo.truncate(antes);
+        }
+        return;
+    }
+    if kind == "type_item" && en_modulo {
+        if let (Some(nombre), Some(rhs)) =
+            (n.child_by_field_name("name"), n.child_by_field_name("type"))
+        {
+            let params: Vec<String> = n
+                .child_by_field_name("type_parameters")
+                .map(nombrados)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|p| p.child_by_field_name("name"))
+                .map(|p| src[p.start_byte()..p.end_byte()].to_owned())
+                .collect();
+            let clave =
+                format!("{prefijo}{}", &src[nombre.start_byte()..nombre.end_byte()]);
+            let def = DefAlias { params, rhs };
+            match out.get(&clave) {
+                Some(Some(prev))
+                    if prev.params == def.params
+                        && src[prev.rhs.start_byte()..prev.rhs.end_byte()]
+                            == src[def.rhs.start_byte()..def.rhs.end_byte()] => {}
+                Some(_) => {
+                    out.insert(clave, None);
+                }
+                None => {
+                    out.insert(clave, Some(def));
+                }
+            }
+        }
+        return;
+    }
+    // El `declaration_list` de un `mod … { … }` no corta el nivel de
+    // modulo (sus hijos son los items del modulo); el de un `impl`/
+    // `trait` ya llega con `en_modulo` en falso. Bajo cualquier otro nodo
+    // no hay nada de nivel de modulo: no se baja.
+    if en_modulo && matches!(kind, "source_file" | "declaration_list") {
+        for c in children_of(n) {
+            recoger_alias(c, src, prefijo, true, out, tipos);
+        }
+    }
+}
+
 pub(crate) fn tipos_rust<'a>(raiz: Node<'a>, src: &'a str, v: Vista<'a>) -> TypeFacts {
     let modulo = v.base.to_vec();
+    let mut defs_alias: BTreeMap<String, Option<DefAlias<'a>>> = BTreeMap::new();
+    let mut tipos_modulo: BTreeSet<String> = BTreeSet::new();
+    // Costo (F6): sin `type ` en el texto no hay alias que recoger;
+    // ni siquiera se arma el mapa ni se recorre el árbol para eso.
+    if src.contains("type ") || src.contains("type\t") || src.contains("type\n") {
+        let mut prefijo = if v.base.is_empty() {
+            String::new()
+        } else {
+            format!("{}::", v.base.join("::"))
+        };
+        recoger_alias(raiz, src, &mut prefijo, true, &mut defs_alias, &mut tipos_modulo);
+    }
+    let nombres_alias: BTreeSet<String> = defs_alias
+        .keys()
+        .filter_map(|k| k.rsplit("::").next().map(str::to_owned))
+        .collect();
     let mut p = Pase {
         src,
         v,
         de_macro: BTreeSet::new(),
+        defs_alias,
+        nombres_alias,
+        tipos_modulo,
+        sust: Vec::new(),
+        expandiendo: Vec::new(),
+        alias_memo: HashMap::new(),
         ambitos: Ambitos::default(),
         modulo,
         propios: Vec::new(),
@@ -164,7 +291,37 @@ impl<'a> receptor::Visita<'a> for Pase<'a> {
             "function_item" | "function_signature_item" => self.anotar_funcion(n),
             "struct_item" | "union_item" | "enum_item" => self.anotar_tipo(n),
             "type_item" => {
+                // T-RUST-19FZ: los parametros del alias valen su
+                // nombre marcado (`$T`) al leer la derecha, para que
+                // la `<base>` guardada conserve donde va cada
+                // argumento (`type R<T> = Result<Vec<T>, E>` →
+                // `[][]$T`) sin que un tipo concreto pelado pueda
+                // coincidir con un parametro (F2: `$` no sale en un
+                // identificador de Rust); el grafo sustituye solo
+                // los marcados al encontrar el alias en otro archivo.
+                // Sin esto, un parametro sin cota no tenia `<base>`.
+                let params: BTreeMap<String, String> = self
+                    .genericos
+                    .last()
+                    .map(|g| {
+                        g.iter()
+                            .filter(|(nombre, _)| {
+                                n.child_by_field_name("type_parameters")
+                                    .map(nombrados)
+                                    .unwrap_or_default()
+                                    .iter()
+                                    .any(|p| {
+                                        p.child_by_field_name("name")
+                                            .is_some_and(|x| self.texto(x) == *nombre)
+                                    })
+                            })
+                            .map(|(nombre, _)| (nombre.to_string(), format!("${nombre}")))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.sust.push(params);
                 let destino = n.child_by_field_name("type").and_then(|t| self.tipo(t));
+                self.sust.pop();
                 if let (Some(owner), Some(t)) = (self.declarado(n), destino) {
                     self.out.campo(&owner, BASE, "", t);
                 }
@@ -285,6 +442,155 @@ impl<'a> Pase<'a> {
         p.join("::")
     }
 
+    /// T-RUST-19FZ: lo que vale un parametro de alias en la lectura
+    /// en curso (el innermost manda), si lo hay.
+    fn sustitucion_de(&self, nombre: &str) -> Option<String> {
+        self.sust.iter().rev().find_map(|m| m.get(nombre).cloned())
+    }
+
+    /// T-RUST-19FZ: la definicion del alias que `segs` nombra en este
+    /// archivo, si la hay y es unica. Como en Rust (F4): manda la ruta
+    /// ya resuelta (`use`/`crate::`/`super::`/`self::` incluidos) o el
+    /// mismo modulo en curso. Sin alias en el archivo no se arma ruta
+    /// alguna (Costo). Ni la raiz del archivo ni «el unico alias con
+    /// ese nombre» son atajos: desde un modulo hijo, un alias de la
+    /// raiz no gana a un `use …::*` (F1) y un hermano no lo trae (e01).
+    /// Un nombre traido por `use` de otro archivo nunca cae al alias
+    /// homonimo de este.
+    fn alias_def(&mut self, segs: &[String]) -> Option<(String, DefAlias<'a>)> {
+        if self.defs_alias.is_empty() {
+            return None;
+        }
+        let mut clave_memo = String::new();
+        for m in &self.modulo {
+            clave_memo.push_str(m);
+            clave_memo.push_str("::");
+        }
+        clave_memo.push('|');
+        for (i, s) in segs.iter().enumerate() {
+            if i > 0 {
+                clave_memo.push_str("::");
+            }
+            clave_memo.push_str(s);
+        }
+        if let Some(hit) = self.alias_memo.get(&clave_memo) {
+            return hit.as_ref().and_then(|c| {
+                self.defs_alias
+                    .get(c)
+                    .cloned()
+                    .flatten()
+                    .map(|d| (c.clone(), d))
+            });
+        }
+        let defs = &self.defs_alias;
+        let buscar = |clave: &str| defs.get(clave).cloned().flatten().map(|d| (clave.to_owned(), d));
+        let resultado = match self.ruta(segs) {
+            Some(r) => match buscar(&r) {
+                Some(hit) => Some(hit),
+                None => {
+                    let mut cand = String::new();
+                    for m in &self.modulo {
+                        cand.push_str(m);
+                        cand.push_str("::");
+                    }
+                    for (i, s) in segs.iter().enumerate() {
+                        if i > 0 {
+                            cand.push_str("::");
+                        }
+                        cand.push_str(s);
+                    }
+                    buscar(&cand)
+                }
+            },
+            None => {
+                let mut cand = String::new();
+                for m in &self.modulo {
+                    cand.push_str(m);
+                    cand.push_str("::");
+                }
+                for (i, s) in segs.iter().enumerate() {
+                    if i > 0 {
+                        cand.push_str("::");
+                    }
+                    cand.push_str(s);
+                }
+                buscar(&cand)
+            }
+        };
+        self.alias_memo
+            .insert(clave_memo, resultado.as_ref().map(|(c, _)| c.clone()));
+        resultado
+    }
+
+    /// T-RUST-19FZ: `true` si `segs` nombra un alias de este archivo al
+    /// que la ruta escrita no llega como en Rust (lo de `alias_def` ya
+    /// fallo): vive en otro modulo, y aqui puede haber un comodin o un
+    /// tipo homonimo. No se adivina: ver [`Self::ruta_sin_seguir`].
+    fn alias_dudoso(&mut self, segs: &[String]) -> bool {
+        let Some(nombre) = segs.last() else { return false };
+        if !self.nombres_alias.contains(nombre.as_str()) {
+            return false;
+        }
+        // Si la ruta escrita si llega a la definicion de este archivo,
+        // el fallo de `expandir_alias` vino de los argumentos (p. ej.
+        // un `String` sin ruta), no de la ruta: que siga la via del
+        // grafo con lo escrito, no se bloquea.
+        if self.alias_def(segs).is_some() {
+            return false;
+        }
+        if segs.len() == 1 {
+            return !self.v.use_map.contains_key(nombre.as_str())
+                && !self.tipos_modulo.contains(&self.en_modulo(nombre));
+        }
+        // Una ruta calificada solo compite con el alias si la definicion
+        // vive justo ahi: en `type Base = base::Base;` el nombre coincide,
+        // pero `base::Base` es otra cosa y sigue su via.
+        let escrita: Vec<&str> = segs
+            .iter()
+            .map(String::as_str)
+            .skip_while(|s| {
+                matches!(*s, "crate" | "self" | "super") || self.v.own_crate.is_some_and(|c| c == *s)
+            })
+            .collect();
+        let escrita = escrita.join("::");
+        self.defs_alias
+            .keys()
+            .any(|k| k.strip_suffix(&escrita).is_some_and(|p| p.is_empty() || p.ends_with("::")))
+    }
+
+    /// T-RUST-19FZ: lee el tipo escrito siguiendo la definicion del
+    /// alias de este archivo que `segs` nombra, sustituyendo sus
+    /// parametros por los argumentos escritos (`args`, ya leidos).
+    /// `None` si no hay alias, si la cadena cicla (tope fijo de
+    /// saltos) o si algun argumento no se pudo leer: el llamante
+    /// sigue como siempre. Un `struct Result` propio no esta en
+    /// `defs_alias` y nunca expande.
+    /// La ruta escrita, marcada para que el grafo la busque por su nombre
+    /// sin sustituir la definicion del alias al que llegue.
+    fn ruta_sin_seguir(&self, segs: &[String]) -> Option<String> {
+        self.ruta(segs).map(|r| r + receptor::SIN_SEGUIR)
+    }
+
+    fn expandir_alias(&mut self, segs: &[String], args: &[Option<String>]) -> Option<String> {
+        let (clave, def) = self.alias_def(segs)?;
+        if self.expandiendo.len() >= 8 || self.expandiendo.contains(&clave) {
+            return None;
+        }
+        if !def.params.is_empty() && def.params.len() != args.len() {
+            return None;
+        }
+        let mut mapa: BTreeMap<String, String> = BTreeMap::new();
+        for (param, arg) in def.params.iter().zip(args.iter()) {
+            mapa.insert(param.clone(), arg.clone()?);
+        }
+        self.expandiendo.push(clave);
+        self.sust.push(mapa);
+        let r = self.tipo(def.rhs);
+        self.sust.pop();
+        self.expandiendo.pop();
+        r
+    }
+
     fn declarado(&self, n: Node) -> Option<String> {
         Some(self.en_modulo(self.texto(n.child_by_field_name("name")?)))
     }
@@ -294,7 +600,7 @@ impl<'a> Pase<'a> {
     }
 
     /// Los parámetros de tipo de `n` con el único trait propio que los acota.
-    fn leer_genericos(&self, n: Node<'a>) -> Vec<(&'a str, Option<String>)> {
+    fn leer_genericos(&mut self, n: Node<'a>) -> Vec<(&'a str, Option<String>)> {
         let mut out: Vec<(&'a str, Option<String>)> = Vec::new();
         for p in n.child_by_field_name("type_parameters").map(nombrados).unwrap_or_default() {
             if let Some(nombre) = p.child_by_field_name("name") {
@@ -320,7 +626,7 @@ impl<'a> Pase<'a> {
         out
     }
 
-    fn cota(&self, cotas: Node<'a>) -> Option<String> {
+    fn cota(&mut self, cotas: Node<'a>) -> Option<String> {
         let mut vistas = nombrados(cotas).into_iter().filter_map(|c| self.tipo(c));
         let unica = vistas.next()?;
         vistas.next().is_none().then_some(unica)
@@ -331,7 +637,7 @@ impl<'a> Pase<'a> {
     }
 
     /// El tipo escrito, o `None` si no nombra uno que se pueda seguir.
-    fn tipo(&self, n: Node<'a>) -> Option<String> {
+    fn tipo(&mut self, n: Node<'a>) -> Option<String> {
         match n.kind() {
             "reference_type" | "pointer_type" => self.tipo(n.child_by_field_name("type")?),
             "parenthesized_type" => self.tipo(n.named_child(0)?),
@@ -342,15 +648,27 @@ impl<'a> Pase<'a> {
                 let cabeza = n.child_by_field_name("type")?;
                 let segs = self.segmentos(cabeza)?;
                 let nombre = segs.last()?.as_str();
-                if self.v.same_file.contains(nombre) && segs.len() == 1 {
-                    return self.ruta(&segs);
-                }
                 let tipos: Vec<Node> = self
                     .argumentos(n)
                     .into_iter()
                     .filter(|a| !matches!(a.kind(), "lifetime" | "type_binding"))
                     .collect();
-                let dentro = |i: usize| self.tipo(*tipos.get(i)?);
+                let arg_strs: Vec<Option<String>> =
+                    tipos.iter().map(|a| self.tipo(*a)).collect();
+                let dentro = |i: usize| arg_strs.get(i).cloned().flatten();
+                // T-RUST-19FZ: si la cabeza es un alias de tipo de
+                // este archivo, manda su definicion (con los
+                // argumentos en su posicion), no el nombre: un
+                // `struct Result` propio no expande y sigue abajo.
+                if let Some(exp) = self.expandir_alias(&segs, &arg_strs) {
+                    return Some(exp);
+                }
+                if self.alias_dudoso(&segs) {
+                    return self.ruta_sin_seguir(&segs);
+                }
+                if self.v.same_file.contains(nombre) && segs.len() == 1 {
+                    return self.ruta(&segs);
+                }
                 if TRANSPARENTES.contains(&nombre) {
                     dentro(0)
                 } else if CONTENEDORES.contains(&nombre) {
@@ -362,12 +680,38 @@ impl<'a> Pase<'a> {
                 } else if nombre == "Future" {
                     self.asociado(n)
                 } else {
-                    self.ruta(&segs)
+                    // T-RUST-19FZ: la cabeza puede ser un alias de
+                    // otro archivo: viajan sus argumentos entre
+                    // `<…>` para que el grafo sustituya en la
+                    // definicion (ver `receptor::encontrar_hasta`).
+                    // Sin argumentos legibles, como siempre.
+                    self.ruta(&segs).map(|mut r| {
+                        if !arg_strs.is_empty() && arg_strs.iter().all(|a| a.is_some()) {
+                            r.push('<');
+                            r.push_str(
+                                &arg_strs
+                                    .iter()
+                                    .map(|a| a.clone().unwrap())
+                                    .collect::<Vec<_>>()
+                                    .join(","),
+                            );
+                            r.push('>');
+                        }
+                        r
+                    })
                 }
             }
             "type_identifier" | "scoped_type_identifier" | "identifier" | "scoped_identifier" => {
                 let segs = self.segmentos(n)?;
                 let nombre = segs.first()?.as_str();
+                // T-RUST-19FZ: un parametro de alias en la lectura
+                // de una derecha vale lo sustituido (o su nombre al
+                // anotar la definicion).
+                if segs.len() == 1 {
+                    if let Some(sust) = self.sustitucion_de(nombre) {
+                        return Some(sust);
+                    }
+                }
                 let abierto = self
                     .genericos
                     .iter()
@@ -379,7 +723,10 @@ impl<'a> Pase<'a> {
                     ("Self", _) => None,
                     (_, 1) if abierto.is_some() => abierto?.1.clone(),
                     _ if abierto.is_some() => None,
-                    _ => self.ruta(&segs),
+                    _ if self.alias_dudoso(&segs) => self.ruta_sin_seguir(&segs),
+                    _ => self
+                        .expandir_alias(&segs, &[])
+                        .or_else(|| self.ruta(&segs)),
                 }
             }
             _ => None,
@@ -387,7 +734,7 @@ impl<'a> Pase<'a> {
     }
 
     /// El `T` de `Item = T`.
-    fn asociado(&self, n: Node<'a>) -> Option<String> {
+    fn asociado(&mut self, n: Node<'a>) -> Option<String> {
         let args = self.argumentos(n);
         let par = args.into_iter().find(|a| a.kind() == "type_binding")?;
         self.tipo(par.child_by_field_name("type")?)
@@ -415,11 +762,11 @@ impl<'a> Pase<'a> {
         }
     }
 
-    fn expresion(&self, n: Node<'a>, hondo: u8) -> Option<Cadena> {
+    fn expresion(&mut self, n: Node<'a>, hondo: u8) -> Option<Cadena> {
         if hondo == 0 {
             return None;
         }
-        let de = |campo: &str| self.expresion(n.child_by_field_name(campo)?, hondo - 1);
+        let mut de = |campo: &str| self.expresion(n.child_by_field_name(campo)?, hondo - 1);
         match n.kind() {
             "parenthesized_expression" | "await_expression" | "unsafe_block" => {
                 self.expresion(*nombrados(n).first()?, hondo - 1)
@@ -489,12 +836,18 @@ impl<'a> Pase<'a> {
     }
 
     /// Todas las ramas de un `match` valen lo mismo: basta una que se lea.
-    fn valor_match(&self, n: Node<'a>, hondo: u8) -> Option<Cadena> {
-        let valor = || self.expresion(n.child_by_field_name("value")?, hondo - 1);
+    fn valor_match(&mut self, n: Node<'a>, hondo: u8) -> Option<Cadena> {
+        let valor = n
+            .child_by_field_name("value")
+            .and_then(|v| self.expresion(v, hondo - 1));
         nombrados(n.child_by_field_name("body")?).into_iter().find_map(|rama| {
             let v = rama.child_by_field_name("value")?;
             let mut ligadas = Vec::new();
-            self.patron(rama.child_by_field_name("pattern")?.named_child(0)?, valor(), &mut ligadas);
+            self.patron(
+                rama.child_by_field_name("pattern")?.named_child(0)?,
+                valor.clone(),
+                &mut ligadas,
+            );
             if ligadas.is_empty() {
                 return self.expresion(v, hondo - 1);
             }
@@ -503,7 +856,7 @@ impl<'a> Pase<'a> {
         })
     }
 
-    fn llamada(&self, n: Node<'a>, hondo: u8) -> Option<Cadena> {
+    fn llamada(&mut self, n: Node<'a>, hondo: u8) -> Option<Cadena> {
         let mut funcion = n.child_by_field_name("function")?;
         if funcion.kind() == "generic_function" {
             funcion = funcion.child_by_field_name("function")?;
@@ -663,7 +1016,8 @@ impl<'a> Pase<'a> {
         if let (Some(v), None) = (valor, n.child_by_field_name("type")) {
             if (patron.kind(), v.kind()) == ("tuple_pattern", "tuple_expression") {
                 for (p, v) in nombrados(patron).into_iter().zip(nombrados(v)) {
-                    self.patron(p, self.expresion(v, HONDO), &mut out);
+                    let cadena_v = self.expresion(v, HONDO);
+                    self.patron(p, cadena_v, &mut out);
                 }
                 return self.ligar_todas(out);
             }
@@ -832,7 +1186,7 @@ impl<'a> Pase<'a> {
         self.ligar_todas(out);
     }
 
-    fn parametro(&self, p: Node<'a>, out: &mut Ligaduras<'a>) {
+    fn parametro(&mut self, p: Node<'a>, out: &mut Ligaduras<'a>) {
         let tipo = p.child_by_field_name("type").and_then(|t| self.tipo(t));
         if let Some(patron) = p.child_by_field_name("pattern") {
             self.patron(patron, tipo.map(|t| receptor::raiz(&t)), out);
@@ -841,8 +1195,45 @@ impl<'a> Pase<'a> {
 
     fn entrar_impl(&mut self, n: Node<'a>) {
         let propio = n.child_by_field_name("type").and_then(|t| {
-            // El `impl` de un contenedor (`impl X for Vec<T>`) no es de `T`.
-            self.tipo(t).filter(|p| !p.starts_with(ELEMENTO) && self.es_su_nombre(t))
+            // T-RUST-19FZ devolución 2: el dueño es el nombre escrito,
+            // pelado. Llevar los argumentos que `tipo` ahora adjunta
+            // (`Coleccion<Marca>`, `Caja<*::N>`) rompía la búsqueda del
+            // dueño en el grafo, y seguir un alias de este archivo
+            // (`impl X for Fila`) le cambiaba el dueño: el alias también
+            // es dueño de lo que se implementa sobre él. Como en main:
+            // la ruta escrita de la cabeza, sin `<…>`. El `impl` de un
+            // contenedor o mapa escrito (`impl X for Vec<T>`) no es de
+            // `T`, salvo un tipo homónimo propio de este archivo.
+            let mut cabeza = t;
+            loop {
+                match cabeza.kind() {
+                    "reference_type" | "pointer_type" => {
+                        cabeza = cabeza.child_by_field_name("type")?;
+                    }
+                    "parenthesized_type" => {
+                        cabeza = cabeza.named_child(0)?;
+                    }
+                    "generic_type" | "generic_type_with_turbofish" => {
+                        cabeza = cabeza.child_by_field_name("type")?;
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+            if !matches!(
+                cabeza.kind(),
+                "type_identifier" | "scoped_type_identifier" | "identifier" | "scoped_identifier"
+            ) {
+                return None;
+            }
+            let segs = self.segmentos(cabeza)?;
+            let nombre = segs.last()?;
+            if (CONTENEDORES.contains(&nombre.as_str()) || MAPAS.contains(&nombre.as_str()))
+                && !self.v.same_file.contains(nombre.as_str())
+            {
+                return None;
+            }
+            self.ruta(&segs).filter(|_| self.es_su_nombre(t))
         });
         self.propios.push(propio.clone());
         let (Some(owner), Some(rasgo)) = (propio, n.child_by_field_name("trait")) else {

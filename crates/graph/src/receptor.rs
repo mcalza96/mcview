@@ -19,6 +19,10 @@ const BASE: &str = "<base>";
 const ABIERTO: &str = "<abierto>";
 const RASGO: &str = "<rasgo>";
 const LLAMADA: &str = "()";
+
+/// Argumentos que no se saben: el alias al que llegue la ruta no se
+/// sustituye por su definicion.
+const SIN_SEGUIR: &str = "<?>";
 const PROPIO: &str = "<propio>";
 const TOPE_PASOS: usize = 8;
 const TOPE_BASES: u8 = 6;
@@ -33,6 +37,19 @@ pub(crate) trait Nombres {
 
     /// `true` si `modulo::nombre` es con certeza de fuera del proyecto.
     fn es_externo(&self, g: &Graph, rel: &str, modulo: &str, nombre: &str) -> bool;
+
+    /// T-RUST-19FZ: `true` si el simbolo es un alias de tipo
+    /// (`type X = …`): su `<base>` es su definicion y se sigue.
+    fn es_alias_de_tipo(&self, _g: &Graph, _id: &str) -> bool {
+        false
+    }
+
+    /// T-RUST-19FZ: la misma `ruta` escrita sin depender de `rel` (con los
+    /// renombrados de su paquete ya traducidos), para poder leerla desde
+    /// otro archivo; `None` si solo significa algo en `rel`.
+    fn sin_contexto(&self, _rel: &str, ruta: &str) -> Option<String> {
+        Some(ruta.to_owned())
+    }
 
     /// Qué hace un método de la biblioteca del lenguaje que el proyecto no
     /// declara: cuántos contenedores abre (`unwrap` uno, `clone` ninguno).
@@ -99,6 +116,13 @@ struct Tipo {
     /// `None`: un tipo de fuera del proyecto.
     id: Option<String>,
     marcas: usize,
+    /// T-RUST-19FZ devolución 2: si este tipo se obtuvo siguiendo la
+    /// definición de un alias, el tipo tal como se escribió (el alias
+    /// mismo, con las marcas de fuera). Lo nuevo solo agrega: si el
+    /// seguido no encuentra el método, manda lo que daba main con el
+    /// nombre escrito, y un método o `impl` propio del alias gana a
+    /// lo que hay detrás de él.
+    escrito: Option<Box<Tipo>>,
 }
 
 impl Tipo {
@@ -116,6 +140,130 @@ impl Tipo {
     fn en_modulo(&self, nombres: &dyn Nombres) -> Option<&str> {
         nombres.modulo_de(self.propio()?)
     }
+
+    /// Suma marcas a este tipo y, en paralelo, a lo escrito del que
+    /// viene: un contenedor de fuera envuelve a los dos por igual.
+    fn sumar_marcas(&mut self, n: usize) {
+        self.marcas += n;
+        let mut actual = self.escrito.as_deref_mut();
+        while let Some(e) = actual {
+            e.marcas += n;
+            actual = e.escrito.as_deref_mut();
+        }
+    }
+}
+
+/// T-RUST-19FZ: parte un tipo escrito con argumentos
+/// (`cabeza<arg1,arg2>`; los argumentos pueden anidar) en su cabeza
+/// y sus argumentos tal como se escribieron. Sin `<`, la cabeza es
+/// todo y no hay argumentos. Los argumentos son cortes del texto
+/// (sin asignar por argumento); partirlos solo hace falta cuando
+/// lo encontrado es un alias con parámetros.
+fn partir_generico<'a>(ruta: &'a str) -> (&'a str, Vec<&'a str>) {
+    let Some(inicio) = ruta.find('<') else {
+        return (ruta, Vec::new());
+    };
+    if !ruta.ends_with('>') {
+        return (ruta, Vec::new());
+    }
+    let dentro = &ruta[inicio + 1..ruta.len() - 1];
+    let mut args: Vec<&'a str> = Vec::new();
+    let mut profundidad = 0i32;
+    let mut desde = 0usize;
+    for (i, c) in dentro.char_indices() {
+        match c {
+            '<' => profundidad += 1,
+            '>' => profundidad -= 1,
+            ',' if profundidad == 0 => {
+                args.push(&dentro[desde..i]);
+                desde = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if desde < dentro.len() || !dentro.is_empty() {
+        args.push(&dentro[desde..]);
+    }
+    (&ruta[..inicio], args)
+}
+
+/// Solo la cabeza de un tipo con argumentos, sin partir nada más:
+/// es lo único que se necesita cuando lo encontrado no es un alias.
+fn cabeza_de(ruta: &str) -> &str {
+    match ruta.find('<') {
+        Some(inicio) if ruta.ends_with('>') => &ruta[..inicio],
+        _ => ruta,
+    }
+}
+
+/// T-RUST-19FZ: `ruta` (con sus argumentos) lista para leerse desde otro
+/// archivo. Lo que solo vale en `rel` (un comodin) queda como `?`, que no
+/// nombra nada.
+fn fijar_ruta(nombres: &dyn Nombres, rel: &str, ruta: &str) -> String {
+    let sin = ruta.trim_start_matches(ELEMENTO);
+    let prefijo = &ruta[..ruta.len() - sin.len()];
+    let (cabeza, args) = partir_generico(sin);
+    let Some(cabeza) = nombres.sin_contexto(rel, cabeza) else { return "?".to_owned() };
+    if args.is_empty() {
+        return format!("{prefijo}{cabeza}");
+    }
+    let args: Vec<String> = args.iter().map(|a| fijar_ruta(nombres, rel, a)).collect();
+    format!("{prefijo}{cabeza}<{}>", args.join(","))
+}
+
+/// T-RUST-19FZ (F2): los parametros de una `<base>` de alias, en
+/// orden de primera aparicion. El extractor los marca con `$`
+/// (`$T`), que no puede salir en un identificador de Rust: un tipo
+/// concreto pelado (en el paquete raiz viaja sin calificar) nunca se
+/// confunde con un parametro por comparar nombres.
+fn parametros_en_base(ruta: &str) -> Vec<String> {
+    // Sin `$` no hay parámetro marcado (y un identificador de Rust
+    // no lleva `$`): no se recorre ni se asigna nada.
+    if !ruta.contains('$') {
+        return Vec::new();
+    }
+    fn recolectar(ruta: &str, out: &mut Vec<String>) {
+        let sin = ruta.trim_start_matches(ELEMENTO);
+        let (cabeza, args) = partir_generico(sin);
+        if cabeza.starts_with('$') {
+            if !out.iter().any(|p| p == cabeza) {
+                out.push(cabeza.to_owned());
+            }
+        }
+        for a in &args {
+            recolectar(a, out);
+        }
+    }
+    let mut out = Vec::new();
+    recolectar(ruta, &mut out);
+    out
+}
+
+/// T-RUST-19FZ: sustituye los parametros de una `<base>` por los
+/// argumentos escritos, conservando las marcas `[]` de cada nivel.
+fn sustituir_en_base(ruta: &str, mapa: &[(String, String)]) -> String {
+    let marcas = (ruta.len() - ruta.trim_start_matches(ELEMENTO).len()) / ELEMENTO.len();
+    let prefijo = ELEMENTO.repeat(marcas);
+    let sin = ruta.trim_start_matches(ELEMENTO);
+    let (cabeza, args) = partir_generico(sin);
+    // Los parámetros son uno o dos: buscar en la lista es más barato
+    // que armar un mapa por cada alias seguido.
+    let valor_de = |nombre: &str| mapa.iter().find(|(k, _)| k == nombre).map(|(_, v)| v);
+    if !args.is_empty() {
+        if cabeza.starts_with('$') {
+            if let Some(arg) = valor_de(cabeza) {
+                return format!("{prefijo}{arg}");
+            }
+        }
+        let dentro: Vec<String> = args.iter().map(|a| sustituir_en_base(a, mapa)).collect();
+        return format!("{prefijo}{cabeza}<{}>", dentro.join(","));
+    }
+    if sin.starts_with('$') {
+        if let Some(arg) = valor_de(sin) {
+            return format!("{prefijo}{arg}");
+        }
+    }
+    ruta.to_owned()
 }
 
 /// Lo que declara el proyecto, por símbolo.
@@ -134,6 +282,11 @@ pub(crate) struct Declarado {
     hijos: HashMap<String, Vec<String>>,
     /// Los tipos que tienen todos los métodos de cada interfaz.
     cumplen: HashMap<String, Vec<String>>,
+    /// T-RUST-19FZ devolución 2 (costo): alias de tipo sin parámetros
+    /// → lo que da seguir su definición, resuelto una sola vez al
+    /// juntar en vez de en cada consulta que lo nombra. `None`: sin
+    /// un único seguido (manda lo escrito, como siempre).
+    alias_concreto: HashMap<String, Option<Tipo>>,
 }
 
 /// El destino de un sitio: los métodos y el tipo que los decidió.
@@ -162,6 +315,10 @@ impl Declarado {
             // Muchas filas seguidas comparten dueño.
             let mut memo: HashMap<&str, Option<String>> = HashMap::new();
             let de = |dueno: &str| {
+                // Un dueño con argumentos (`Tipo<Marca>`) es el tipo
+                // de su cabeza, como en main: partir por el último
+                // `::` dejaba el nombre en el argumento.
+                let dueno = dueno.split('<').next().unwrap_or(dueno);
                 let (modulo, nombre) = dueno.rsplit_once("::").unwrap_or(("", dueno));
                 nombres.buscar(g, rel, modulo, nombre)
             };
@@ -207,6 +364,35 @@ impl Declarado {
                 }
             }
         }
+        // Alias concretos: se siguen una vez, no por consulta.
+        let mut concretos: Vec<String> = out
+            .bases
+            .keys()
+            .filter(|id| {
+                nombres.es_alias_de_tipo(g, id)
+                    && out.bases[*id].iter().all(|b| parametros_en_base(&b.ruta).is_empty())
+            })
+            .cloned()
+            .collect();
+        concretos.sort();
+        let mut alias_concreto: HashMap<String, Option<Tipo>> = HashMap::new();
+        for id in &concretos {
+            let mut vistos: Vec<Tipo> = Vec::new();
+            for base in &out.bases[id] {
+                if let Some(t2) = out.encontrar(g, nombres, base) {
+                    if !vistos.iter().any(|v| v.id == t2.id && v.marcas == t2.marcas) {
+                        vistos.push(t2);
+                    }
+                }
+            }
+            let seguido = if vistos.len() == 1 {
+                Some(vistos.into_iter().next().unwrap())
+            } else {
+                None
+            };
+            alias_concreto.insert(id.clone(), seguido);
+        }
+        out.alias_concreto = alias_concreto;
         let mut hijos: HashMap<String, Vec<String>> = HashMap::new();
         for (hijo, bases) in &out.bases {
             for base in bases.iter().filter_map(|b| out.encontrar(g, nombres, b)?.id) {
@@ -302,14 +488,16 @@ impl Declarado {
         let Some(id) = nombres.buscar(g, rel, modulo, nombre) else {
             // Una función de fuera devuelve algo de fuera.
             return (!modulo.is_empty() && nombres.es_externo(g, rel, modulo, nombre))
-                .then_some(Tipo { id: None, marcas: 0 });
+                .then_some(Tipo { id: None, marcas: 0, escrito: None });
         };
         match self.valores.get(&id) {
             Some(escrito) => self.encontrar_hasta(g, nombres, escrito, tope),
-            None if nombres.modulo_de(&id).is_some() => Some(Tipo { id: Some(id), marcas: 0 }),
+            None if nombres.modulo_de(&id).is_some() => {
+                Some(Tipo { id: Some(id), marcas: 0, escrito: None })
+            }
             // `Caja(…)` construye, `Caja.guardar` nombra el tipo.
             None => (g.symbols.get(&id)?.kind != "function")
-                .then_some(Tipo { id: Some(id), marcas: 0 }),
+                .then_some(Tipo { id: Some(id), marcas: 0, escrito: None }),
         }
     }
 
@@ -326,25 +514,137 @@ impl Declarado {
     ) -> Option<Tipo> {
         let ruta = t.ruta.trim_start_matches(ELEMENTO);
         let marcas = (t.ruta.len() - ruta.len()) / ELEMENTO.len();
-        let (modulo, nombre) = ruta.rsplit_once("::").unwrap_or(("", ruta));
+        // T-RUST-19FZ: los argumentos de un alias ajeno viajan entre
+        // `<…>`; la cabeza es lo que se busca, los argumentos se
+        // sustituyen en la definicion mas abajo (solo si lo
+        // encontrado es un alias con parametros: partirlos en cada
+        // consulta era trabajo nuevo por llamada).
+        let cabeza = cabeza_de(ruta);
+        let (modulo, nombre) = cabeza.rsplit_once("::").unwrap_or(("", cabeza));
         if let Some(nombre) = nombre.strip_suffix(LLAMADA) {
             // Lo que vale o devuelve otro nombre.
             let mut tipo = self.valor(g, nombres, &t.rel, modulo, nombre, tope.checked_sub(1)?)?;
-            tipo.marcas += marcas;
+            tipo.sumar_marcas(marcas);
             return Some(tipo);
         }
         let id = nombres.buscar(g, &t.rel, modulo, nombre);
         if let Some(id) = id.as_ref().filter(|id| !g.symbols.contains_key(*id)) {
             let Some(valor) = self.valores.get(id) else {
                 // Un tipo que no es un símbolo, pero tiene métodos.
-                return self.metodos.contains_key(id).then(|| Tipo { id: Some(id.clone()), marcas });
+                return self
+                    .metodos
+                    .contains_key(id)
+                    .then(|| Tipo { id: Some(id.clone()), marcas, escrito: None });
             };
             // `Alias = Caja`: el nombre es una variable y vale ese tipo.
             let mut tipo = self.encontrar_hasta(g, nombres, valor, tope.checked_sub(1)?)?;
-            tipo.marcas += marcas;
+            tipo.sumar_marcas(marcas);
             return Some(tipo);
         }
-        (id.is_some() || nombres.es_externo(g, &t.rel, modulo, nombre)).then_some(Tipo { id, marcas })
+        // T-RUST-19FZ: si lo encontrado es un alias de tipo, manda
+        // su definicion (`<base>`): con parametros, sustituidos por
+        // los argumentos escritos; sin ellos, tal cual. Dos
+        // definiciones que dan tipos distintos no afirman nada y
+        // queda el alias mismo, como siempre. El tope corta ciclos
+        // (`type A = B; type B = A;`).
+        let seguir = !ruta.ends_with(SIN_SEGUIR);
+        if let Some(id_alias) = id.as_ref().filter(|id| seguir && nombres.es_alias_de_tipo(g, id)) {
+            if tope > 0 {
+                // Alias concreto ya seguido al juntar: no se rehacen
+                // las bases ni la ruta final por consulta.
+                if let Some(seguido) = self.alias_concreto.get(id_alias) {
+                    if let Some(tipo) = seguido {
+                        let mut fuera = tipo.clone();
+                        fuera.sumar_marcas(marcas);
+                        let previo = fuera.escrito.take();
+                        fuera.escrito = Some(Box::new(Tipo {
+                            id: Some(id_alias.clone()),
+                            marcas,
+                            escrito: previo,
+                        }));
+                        return Some(fuera);
+                    }
+                    // Sin un único seguido: lo escrito, como siempre.
+                } else if let Some(bases) = self.bases.get(id_alias) {
+                    let mut vistos: Vec<Tipo> = Vec::new();
+                    let mut args: Option<Vec<&str>> = None;
+                    for base in bases {
+                        let params = parametros_en_base(&base.ruta);
+                        let (rel_final, ruta_final) = if params.is_empty() {
+                            (
+                                base.rel.clone(),
+                                if marcas == 0 {
+                                    base.ruta.clone()
+                                } else {
+                                    format!("{}{}", ELEMENTO.repeat(marcas), base.ruta)
+                                },
+                            )
+                        } else {
+                            let args = args.get_or_insert_with(|| partir_generico(ruta).1);
+                            if params.len() != args.len() {
+                                continue;
+                            }
+                            // El argumento lo escribio quien usa el
+                            // alias; lo demas, quien lo define. Cada
+                            // uno se lee con las dependencias del suyo.
+                            let es_argumento =
+                                base.ruta.trim_start_matches(ELEMENTO).starts_with('$');
+                            let mapa: Vec<(String, String)> = params
+                                .iter()
+                                .cloned()
+                                .zip(args.iter().map(|a| {
+                                    if es_argumento {
+                                        (*a).to_owned()
+                                    } else {
+                                        fijar_ruta(nombres, &t.rel, a)
+                                    }
+                                }))
+                                .collect();
+                            let rel = if es_argumento { &t.rel } else { &base.rel };
+                            (
+                                rel.clone(),
+                                format!(
+                                    "{}{}",
+                                    ELEMENTO.repeat(marcas),
+                                    sustituir_en_base(&base.ruta, &mapa)
+                                ),
+                            )
+                        };
+                        if let Some(tipo2) = self.encontrar_hasta(
+                            g,
+                            nombres,
+                            &Escrito { rel: rel_final, ruta: ruta_final },
+                            tope - 1,
+                        ) {
+                            if !vistos
+                                .iter()
+                                .any(|v| v.id == tipo2.id && v.marcas == tipo2.marcas)
+                            {
+                                vistos.push(tipo2);
+                            }
+                        }
+                    }
+                    if vistos.len() == 1 {
+                        let mut uno = vistos.into_iter().next().unwrap();
+                        // Lo nuevo solo agrega: el seguido viaja con
+                        // lo escrito (este alias, y el de dentro si
+                        // lo hubo) para poder volver a main si el
+                        // método no está detrás de él.
+                        let previo = uno.escrito.take();
+                        uno.escrito = Some(Box::new(Tipo {
+                            id: Some(id_alias.clone()),
+                            marcas,
+                            escrito: previo,
+                        }));
+                        return Some(uno);
+                    }
+                }
+            } else {
+                return None;
+            }
+        }
+        (id.is_some() || nombres.es_externo(g, &t.rel, modulo, nombre))
+            .then_some(Tipo { id, marcas, escrito: None })
     }
 
     /// El tipo de un miembro de `de`: el escrito, o `de` mismo si el miembro
@@ -354,7 +654,11 @@ impl Declarado {
         if ruta != PROPIO {
             return self.encontrar(g, nombres, t);
         }
-        Some(Tipo { id: de.id.clone(), marcas: (t.ruta.len() - ruta.len()) / ELEMENTO.len() })
+        Some(Tipo {
+            id: de.id.clone(),
+            marcas: (t.ruta.len() - ruta.len()) / ELEMENTO.len(),
+            escrito: de.escrito.clone(),
+        })
     }
 
     /// Busca en el tipo y, si no está, en los tipos de los que hereda.
@@ -431,6 +735,12 @@ impl Declarado {
             Paso::Field { field, .. } if field == ELEMENTO => {
                 let mut t = actual?;
                 t.marcas = t.marcas.checked_sub(1)?;
+                // Lo escrito se abre en paralelo, marca a marca.
+                let mut act = t.escrito.as_deref_mut();
+                while let Some(e) = act {
+                    e.marcas = e.marcas.saturating_sub(1);
+                    act = e.escrito.as_deref_mut();
+                }
                 Some(t)
             }
             Paso::Field { field: miembro, .. } | Paso::MethodReturn { method: miembro, .. }
@@ -451,8 +761,33 @@ impl Declarado {
             Paso::Field { field, .. } => {
                 let t = actual?;
                 let ver = |id: &str| self.campos.get(id)?.get(field).cloned();
-                let escrito = self.subiendo(g, nombres, t.propio()?, &ver, TOPE_BASES)?;
-                self.miembro(g, nombres, &t, &escrito)
+                // Lo propio del alias escrito antes que lo seguido:
+                // si el campo no está detrás de él, vale lo de main.
+                let seguido = t
+                    .propio()
+                    .and_then(|id| self.subiendo(g, nombres, id, &ver, TOPE_BASES));
+                match seguido {
+                    Some(escrito) => self.miembro(g, nombres, &t, &escrito),
+                    None => {
+                        let mut hallado = None;
+                        let mut act = t.escrito.as_deref();
+                        while let Some(w) = act {
+                            if let Some(wid) = w.propio() {
+                                if let Some(e) =
+                                    self.subiendo(g, nombres, wid, &ver, TOPE_BASES)
+                                {
+                                    hallado = Some((w.clone(), e));
+                                    break;
+                                }
+                            }
+                            act = w.escrito.as_deref();
+                        }
+                        match hallado {
+                            Some((de, escrito)) => self.miembro(g, nombres, &de, &escrito),
+                            None => None,
+                        }
+                    }
+                }
             }
             Paso::MethodReturn { method, .. } => {
                 let t = actual?;
@@ -463,9 +798,47 @@ impl Declarado {
                 if t.ajeno() {
                     return Some(t);
                 }
-                let Some(id) = t.propio() else { return abre(t) };
+                // Un método propio directo del alias escrito gana a
+                // lo que hay detrás de él (consulta barata al mapa);
+                // si no lo tiene, sigue el seguido, y lo escrito
+                // completo rescata cuando el seguido no encuentra.
+                let mut act = t.escrito.as_deref();
+                while let Some(w) = act {
+                    if let Some(wid) = w.propio() {
+                        if let Some(sid) =
+                            self.metodos.get(wid).and_then(|ms| ms.get(method))
+                        {
+                            return self
+                                .miembro(g, nombres, w, self.valores.get(sid.first()?)?);
+                        }
+                    }
+                    act = w.escrito.as_deref();
+                }
+                let Some(id) = t.propio() else {
+                    let mut act = t.escrito.as_deref();
+                    while let Some(w) = act {
+                        if let Some(wid) = w.propio() {
+                            if let Some(sid) = self.metodo(g, nombres, wid, method) {
+                                return self
+                                    .miembro(g, nombres, w, self.valores.get(sid.first()?)?);
+                            }
+                        }
+                        act = w.escrito.as_deref();
+                    }
+                    return abre(t);
+                };
                 if let Some(sid) = self.metodo(g, nombres, id, method) {
                     return self.miembro(g, nombres, &t, self.valores.get(sid.first()?)?);
+                }
+                let mut act = t.escrito.as_deref();
+                while let Some(w) = act {
+                    if let Some(wid) = w.propio() {
+                        if let Some(sid) = self.metodo(g, nombres, wid, method) {
+                            return self
+                                .miembro(g, nombres, w, self.valores.get(sid.first()?)?);
+                        }
+                    }
+                    act = w.escrito.as_deref();
                 }
                 // El método de una interfaz: su firma dice qué devuelve.
                 let clave = format!("{method}{LLAMADA}");
@@ -482,9 +855,45 @@ impl Declarado {
                     nombres,
                     &Escrito { rel: rel.to_owned(), ruta: ruta.clone() },
                 )?;
-                match self.metodo(g, nombres, t.propio()?, method) {
+                // Lo propio directo del alias escrito gana; si no
+                // tiene el método, vale lo seguido detrás de él y,
+                // en última instancia, lo escrito completo.
+                let mut act = t.escrito.as_deref();
+                while let Some(w) = act {
+                    if let Some(wid) = w.propio() {
+                        if let Some(sid) =
+                            self.metodos.get(wid).and_then(|ms| ms.get(method))
+                        {
+                            return self
+                                .miembro(g, nombres, w, self.valores.get(sid.first()?)?);
+                        }
+                    }
+                    act = w.escrito.as_deref();
+                }
+                match t.propio().and_then(|id| self.metodo(g, nombres, id, method)) {
                     Some(sid) => self.miembro(g, nombres, &t, self.valores.get(sid.first()?)?),
-                    None => nombres.de_biblioteca(method, 0).map(|_| t),
+                    None => {
+                        let mut hallado = None;
+                        let mut act = t.escrito.as_deref();
+                        while let Some(w) = act {
+                            if let Some(wid) = w.propio() {
+                                if let Some(sid) = self.metodo(g, nombres, wid, method) {
+                                    hallado = Some((w.clone(), sid));
+                                    break;
+                                }
+                            }
+                            act = w.escrito.as_deref();
+                        }
+                        match hallado {
+                            Some((w, sid)) => {
+                                self.miembro(g, nombres, &w, self.valores.get(sid.first()?)?)
+                            }
+                            None if t.propio().is_some() => {
+                                nombres.de_biblioteca(method, 0).map(|_| t)
+                            }
+                            None => None,
+                        }
+                    }
                 }
             }
             Paso::FreeReturn { name, module, .. } => {
@@ -517,40 +926,91 @@ impl Declarado {
                 .steps
                 .iter()
                 .try_fold(None, |t, p| self.paso(g, nombres, rel, t, p).map(Some))
-                .flatten()
-                .filter(|t| t.marcas == 0);
+                .flatten();
             let Some(tipo) = tipo else { continue };
-            let metodos = match tipo.id.as_deref() {
-                None => Vec::new(),
-                Some(id) if nombres.modulo_de(id).is_some() => {
-                    // `modulo.f`: lo que declara ese archivo.
-                    let archivo = nombres.modulo_de(id).unwrap_or_default();
-                    match nombres.buscar(g, archivo, "", &d.method) {
-                        Some(sid) if g.symbols.contains_key(&sid) => vec![sid],
-                        _ => continue,
-                    }
-                }
-                Some(id) => match self.metodo(g, nombres, id, &d.method) {
-                    Some(metodos) => metodos,
-                    None if nombres.cumple_por_forma() => {
-                        let mut metodos = self.por_forma(g, nombres, id, &d.method);
-                        metodos.retain(|m| nombres.a_la_vista(rel, archivo_de(g, m)));
-                        metodos
-                    }
-                    None => {
-                        let campo = |id: &str| self.campos.get(id)?.get(&d.method).map(|_| ());
-                        let es_campo =
-                            self.subiendo(g, nombres, id, &campo, TOPE_BASES).is_some();
-                        let abajo =
-                            if es_campo { BTreeSet::new() } else { self.bajando(id, &d.method) };
-                        match abajo.len() {
-                            1 => abajo.into_iter().map(str::to_owned).collect(),
-                            0 if self.cerrado(g, nombres, id, TOPE_BASES) => Vec::new(),
-                            _ => continue,
+            // Los métodos de un tipo candidato; `None`: sin respuesta.
+            let metodos_de = |tipo: &Tipo| -> Option<Vec<String>> {
+                match tipo.id.as_deref() {
+                    None => Some(Vec::new()),
+                    Some(id) if nombres.modulo_de(id).is_some() => {
+                        // `modulo.f`: lo que declara ese archivo.
+                        let archivo = nombres.modulo_de(id).unwrap_or_default();
+                        match nombres.buscar(g, archivo, "", &d.method) {
+                            Some(sid) if g.symbols.contains_key(&sid) => Some(vec![sid]),
+                            _ => None,
                         }
                     }
-                },
+                    Some(id) => match self.metodo(g, nombres, id, &d.method) {
+                        Some(metodos) => Some(metodos),
+                        None if nombres.cumple_por_forma() => {
+                            let mut metodos = self.por_forma(g, nombres, id, &d.method);
+                            metodos.retain(|m| nombres.a_la_vista(rel, archivo_de(g, m)));
+                            Some(metodos)
+                        }
+                        None => {
+                            let campo =
+                                |id: &str| self.campos.get(id)?.get(&d.method).map(|_| ());
+                            let es_campo =
+                                self.subiendo(g, nombres, id, &campo, TOPE_BASES).is_some();
+                            let abajo = if es_campo {
+                                BTreeSet::new()
+                            } else {
+                                self.bajando(id, &d.method)
+                            };
+                            match abajo.len() {
+                                1 => Some(abajo.into_iter().map(str::to_owned).collect()),
+                                0 if self.cerrado(g, nombres, id, TOPE_BASES) => {
+                                    Some(Vec::new())
+                                }
+                                _ => None,
+                            }
+                        }
+                    },
+                }
             };
+            // T-RUST-19FZ devolución 2: lo nuevo solo agrega. Un
+            // método propio del alias escrito (o el que main encontraba
+            // con el nombre escrito) gana a lo seguido detrás de él;
+            // si lo escrito no tiene el método, vale lo seguido.
+            let mut escritos: Vec<&Tipo> = Vec::new();
+            let mut act = tipo.escrito.as_deref();
+            while let Some(w) = act {
+                escritos.push(w);
+                act = w.escrito.as_deref();
+            }
+            let mut elegido: Option<(Tipo, Vec<String>)> = None;
+            // Lo propio directo del alias (su mapa de métodos) gana
+            // sin recorrer bases todavía: es la consulta barata.
+            for w in &escritos {
+                if w.marcas == 0 {
+                    if let Some(wid) = w.propio() {
+                        if let Some(metodos) =
+                            self.metodos.get(wid).and_then(|ms| ms.get(&d.method)).cloned()
+                        {
+                            if !metodos.is_empty() {
+                                elegido = Some(((*w).clone(), metodos));
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if elegido.is_none() && tipo.marcas == 0 {
+                if let Some(metodos) = metodos_de(&tipo) {
+                    elegido = Some((tipo.clone(), metodos));
+                }
+            }
+            if elegido.is_none() {
+                for w in &escritos {
+                    if w.marcas == 0 {
+                        if let Some(metodos) = metodos_de(w) {
+                            elegido = Some(((*w).clone(), metodos));
+                            break;
+                        }
+                    }
+                }
+            }
+            let Some((tipo, metodos)) = elegido else { continue };
             if d.receiver.is_empty() {
                 mudos.pop();
             }
@@ -857,6 +1317,9 @@ pub(crate) struct NombresRs<'a> {
     /// archivo: hay proyectos con millones de consultas y la cadena
     /// no depende del sitio, solo del archivo que escribe la ruta.
     por_alias: Mutex<HashMap<(String, String, String), Option<String>>>,
+    /// T-RUST-19FZ: ids de los alias de tipo declarados en el
+    /// proyecto (hechos `type_aliases`), para seguir su `<base>`.
+    alias_ids: std::collections::HashSet<String>,
 }
 
 impl<'a> NombresRs<'a> {
@@ -885,6 +1348,7 @@ impl<'a> NombresRs<'a> {
             let duenos: BTreeSet<&str> =
                 f.types.method_owners.iter().map(|m| m.owner.as_str()).collect();
             for dueno in duenos {
+                let dueno = dueno.split('<').next().unwrap_or(dueno);
                 let (modulo, nombre) = dueno.rsplit_once("::").unwrap_or(("", dueno));
                 if modulos.contains(modulo)
                     && !f.symbols.iter().any(|s| s.name == nombre && s.module == modulo)
@@ -899,7 +1363,22 @@ impl<'a> NombresRs<'a> {
                 ya.push((modulo, id));
             }
         }
-        NombresRs { ctx, por_nombre, cabezas, por_alias: Mutex::new(HashMap::new()) }
+        let mut alias_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for (rel, f) in hechos.iter().filter(|(rel, _)| es_rs(rel)) {
+            for a in &f.type_aliases {
+                let sid = format!("{rel}:{}:{}", a.line, a.name);
+                if g.symbols.contains_key(&sid) {
+                    alias_ids.insert(sid);
+                }
+            }
+        }
+        NombresRs {
+            ctx,
+            por_nombre,
+            cabezas,
+            por_alias: Mutex::new(HashMap::new()),
+            alias_ids,
+        }
     }
 }
 
@@ -1033,7 +1512,13 @@ impl Nombres for NombresRs<'_> {
         let en = |m: &str| -> Vec<&(&str, String)> {
             todos.iter().filter(|(modulo, _)| *modulo == m).collect()
         };
-        let modulo = self.ctx.normalizar_ruta(modulo);
+        // Sin módulo no hay primer segmento que traducir: normalizar
+        // era una búsqueda de más en cada nombre pelado.
+        let modulo = if modulo.is_empty() {
+            std::borrow::Cow::Borrowed(modulo)
+        } else {
+            self.ctx.normalizar_ruta_en(Some(rel), modulo)
+        };
         let aqui = en(&modulo);
         if !aqui.is_empty() {
             // Dos declaraciones en un módulo son variantes de compilación o
@@ -1090,6 +1575,15 @@ impl Nombres for NombresRs<'_> {
 
     fn es_externo(&self, _g: &Graph, rel: &str, modulo: &str, nombre: &str) -> bool {
         self.ctx.ruta_externa(rel, &format!("{modulo}::{nombre}"))
+    }
+
+    fn sin_contexto(&self, rel: &str, ruta: &str) -> Option<String> {
+        (!ruta.starts_with("*::"))
+            .then(|| self.ctx.normalizar_ruta_en(Some(rel), ruta).into_owned())
+    }
+
+    fn es_alias_de_tipo(&self, _g: &Graph, id: &str) -> bool {
+        self.alias_ids.contains(id)
     }
 
     fn de_biblioteca(&self, metodo: &str, marcas: usize) -> Option<usize> {

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Rust: paths written with a renamed dependency (`base = { package = "mi-base" }`, inherited from `[workspace.dependencies]` included) or with a member package's `[lib] name`, and type aliases that end in a known container (`type Res<T> = Result<T, Error>`), now resolve to the project code they name instead of being lost or treated as external.
+
 ## [0.7.5] - 2026-12-26
 
 Recommended for anyone using 0.7.4 on Rust: some projects with many glob

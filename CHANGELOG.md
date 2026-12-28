@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Python: a constructor called at module level (or in a class body) now counts as a firm use of its `__init__` (its own or inherited), attributed to the file and line of the site.
+- Python: `x.m()` no longer firmly resolves by unique name to a function nested inside another function, nor to a project class method when `x` certainly comes from outside the project; both stay visible as `by-name-only` doubts.
 - Python: an author-written annotation now keeps its type when a later assignment has no known type, and nested containers (`dict[str, dict[str, T]]`, `list[dict[...]]`) are followed through subscripts, `.get()`, `.values()`, `.items()` and iteration.
 
 ## [0.7.6] - 2026-12-28

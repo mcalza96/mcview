@@ -117,6 +117,13 @@ pub const PY_IMPORT_PATH_PREFIX: &str = "<py-import>:";
 /// en Python todo acceso por atributo que no resolvió directo
 /// contra un módulo propio (el receptor no lleva por sí solo al
 /// destino).
+/// T-RUST-19GE: en Python el sufijo puede ser `ext:<ruta>` cuando el
+/// extractor vio, antes del sitio y en el mismo ámbito, que el
+/// receptor viene de fuera con certeza (ligadura a una llamada o a
+/// un atributo de un import absoluto, o a un builtin); la ruta viaja
+/// tal como se escribió y el grafo confirma que ningún prefijo es
+/// módulo del proyecto. Sin ese sufijo —un parámetro sin tipo— el
+/// sitio se lee como hasta hoy.
 pub const UNKNOWN_RECEIVER_PATH_PREFIX: &str = "<unknown-receiver>:";
 
 /// One reference site `(line, name, fuerza, lexico)` in walk order, plus

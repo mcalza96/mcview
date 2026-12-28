@@ -367,6 +367,34 @@ impl BuildOut<'_> {
                 // uso que no es llamada (mismos campos), y citar la
                 // línea del import como uso sería falso.
                 if let Some(ctx) = ctx {
+                    // T-RUST-19GE (A): una invocación real sin dueño
+                    // (nivel de módulo) enlazada en firme se guarda
+                    // aparte para enlazarla al `__init__` de la clase
+                    // llamada; una referencia sin llamada no entra.
+                    if ctx.record
+                        && !ctx.import_site
+                        && !self.es_rust
+                        && line > 0
+                        && unambiguous
+                        && !chosen.is_empty()
+                        && ctx.resolution != "by-name-only"
+                    {
+                        self.es
+                            .module_call_sites
+                            .entry(rel_id)
+                            .or_default()
+                            .push(CallSiteRow {
+                                line,
+                                name: ctx.name.clone(),
+                                resolution: ctx.resolution.clone(),
+                                receiver_type: ctx.receiver_type.clone(),
+                                proof: ctx.proof.clone(),
+                                strong: true,
+                                not_call: false,
+                                chosen: chosen.to_vec(),
+                                extra: extra.to_vec(),
+                            });
+                    }
                     if !self.es_rust
                         && !ctx.import_site
                         && line > 0

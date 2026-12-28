@@ -2649,6 +2649,9 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             .enlazar(&mut g, &idx);
     }
     let intern = idx.into_intern();
+    // T-RUST-19GE (A): llamadas reales de nivel de módulo, solo para
+    // enlazarlas al `__init__` de la clase llamada (abajo).
+    let mut module_call_sites: BTreeMap<String, Vec<CallSite>> = BTreeMap::new();
     materialize_edges(
         edge_build,
         &intern,
@@ -2660,6 +2663,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         &mut g.strong_module_refs,
         &mut g.call_sites,
         &mut g.marked_sites,
+        &mut module_call_sites,
     );
     // T-RUST-19AM (solo Go): los campos y métodos promovidos por
     // embedding viven mientras el tipo exterior viva (arista del
@@ -2679,7 +2683,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     if ts_ctx.is_some() {
         enlazar_metodos_ts(&mut g, &es_ts);
     }
-    enlazar_init_py(&mut g, &inits_py);
+    enlazar_init_py(&mut g, &inits_py, &module_call_sites);
     if rs_ctx.is_some() {
         enlazar_impl_externa(&mut g);
         if !impl_por_archivo.is_empty() {
@@ -3288,17 +3292,27 @@ fn resolve(
             mod_py_marcado,
             py_importado,
             mod_py_relativo,
-        ): (&str, Option<&str>, bool, bool, Option<&str>, Option<&str>, Option<&str>) =
+            py_receptor_externo,
+        ): (
+            &str,
+            Option<&str>,
+            bool,
+            bool,
+            Option<&str>,
+            Option<&str>,
+            Option<&str>,
+            Option<&str>,
+        ) =
             if solo_ts {
                 match path.strip_prefix(mcview_facts::TS_SPEC_PATH_PREFIX) {
-                    Some(spec) => ("", Some(spec), true, false, None, None, None),
+                    Some(spec) => ("", Some(spec), true, false, None, None, None, None),
                     None => match path.strip_prefix(mcview_facts::KNOWN_RECEIVER_PATH_PREFIX) {
-                        Some(_) => ("", None, true, false, None, None, None),
+                        Some(_) => ("", None, true, false, None, None, None, None),
                         None => match path
                             .strip_prefix(mcview_facts::UNKNOWN_RECEIVER_PATH_PREFIX)
                         {
-                            Some(_) => ("", None, false, true, None, None, None),
-                            None => (path, None, false, false, None, None, None),
+                            Some(_) => ("", None, false, true, None, None, None, None),
+                            None => (path, None, false, false, None, None, None, None),
                         },
                     },
                 }
@@ -3308,25 +3322,58 @@ fn resolve(
                 // (antes su contenido se descartaba) y el enlace de un
                 // nombre importado en `py_importado`.
                 match path.strip_prefix(mcview_facts::PY_IMPORT_PATH_PREFIX) {
-                    Some(c) => ("", None, true, false, None, Some(c), None),
+                    Some(c) => ("", None, true, false, None, Some(c), None, None),
                     None => match path.strip_prefix(mcview_facts::PY_MODULE_PATH_PREFIX) {
-                        Some(m) => ("", None, true, false, Some(m), None, None),
+                        Some(m) => ("", None, true, false, Some(m), None, None, None),
                         None => match path
                             .strip_prefix(mcview_facts::KNOWN_RECEIVER_PATH_PREFIX)
                         {
-                            Some(r) => ("", None, true, false, None, None, Some(r)),
+                            Some(r) => ("", None, true, false, None, None, Some(r), None),
                             None => match path
                                 .strip_prefix(mcview_facts::UNKNOWN_RECEIVER_PATH_PREFIX)
                             {
-                                Some(_) => ("", None, false, true, None, None, None),
-                                None => (path, None, false, false, None, None, None),
+                                // T-RUST-19GE (B2): el sufijo `ext:<ruta>`
+                                // dice que `x` viene de fuera con certeza;
+                                // sin él (parámetro sin tipo) no hay ruta.
+                                Some(sufijo) => (
+                                    "",
+                                    None,
+                                    false,
+                                    true,
+                                    None,
+                                    None,
+                                    None,
+                                    sufijo.strip_prefix("ext:"),
+                                ),
+                                None => (path, None, false, false, None, None, None, None),
                             },
                         },
                     },
                 }
             } else {
-                (path, None, false, false, None, None, None)
+                (path, None, false, false, None, None, None, None)
             };
+        // T-RUST-19GE (B2): la ruta del extractor manda hasta el último
+        // segmento; es externa cuando ningún prefijo nombra un archivo
+        // del proyecto. Se prueban los prefijos con la raíz entera y
+        // quitando el primer segmento: la raíz del proyecto puede ser
+        // ella misma un paquete (`raiz_propia.modulo.f`), y esa ruta
+        // no es externa aunque el primer segmento no sea un archivo.
+        let receptor_externo = py_receptor_externo.is_some_and(|spec| {
+            if spec.is_empty() {
+                return false;
+            }
+            let existe = |a: &str| g.by_file.contains_key(a);
+            let segs: Vec<&str> = spec.split('.').collect();
+            let desde_max = usize::min(1, segs.len().saturating_sub(1));
+            let propio = (0..=desde_max).any(|desde| {
+                (1..=segs.len() - desde).any(|n| {
+                    let prefijo = segs[desde..desde + n].join(".");
+                    !archivos_modulo_py(&prefijo, rel, modulos_py, &existe).is_empty()
+                })
+            });
+            !propio
+        });
         if solo_ts && !path.is_empty() {
             if !(path.starts_with("./") || path.starts_with("../")) {
                 // T-RUST-19FA: si el especificador no resolvió a un
@@ -3359,6 +3406,7 @@ fn resolve(
                     rs_glob,
                     Some(&filtro(true, *lexico, externo)),
                     true,
+                    false,
                     *es_macro_sitio,
                     origin,
                     sintetica.clone(),
@@ -3437,6 +3485,7 @@ fn resolve(
                     rs_glob,
                     Some(&filtro(true, *lexico, externo)),
                     true,
+                    false,
                     *es_macro_sitio,
                     origin,
                     sintetica.clone(),
@@ -3618,6 +3667,7 @@ fn resolve(
                     ..filtro(false, *lexico, externo)
                 }),
                 debil_si_libre,
+                false,
                 *es_macro_sitio,
                 origin,
                 sintetica.clone(),
@@ -3818,13 +3868,17 @@ fn resolve(
                 // el receptor no lleva por sí solo a un destino de
                 // nivel superior de otro archivo. Los métodos
                 // conservan la firmeza por el predicado de
-                // `refer_sin_rust`. Sin marca (hechos anteriores a
-                // 19FG/19FK) el sitio se lee como hasta hoy.
+                // `refer_sin_rust`, salvo T-RUST-19GE (B2): con el
+                // receptor externo confirmado (`receptor_externo`, la
+                // bandera siguiente) el método único no va firme.
+                // Sin marca (hechos anteriores a 19FG/19FK) el sitio
+                // se lee como hasta hoy.
                 receptor_desconocido
                     || importado_de_fuera
                     || sin_metodo
                     || mod_py_marcado.is_some()
                     || mod_py_relativo.is_some(),
+                receptor_externo,
                 *es_macro_sitio,
                 origin,
                 sintetica.clone(),
@@ -3968,8 +4022,17 @@ fn enlazar_metodos_ts(g: &mut Graph, es_ts: &dyn Fn(&str) -> bool) {
 
 /// `Clase(...)` corre el `__init__` de la clase o el que hereda: quien la
 /// construye depende de él. Usar la clase sin llamarla no cuenta.
-fn enlazar_init_py(g: &mut Graph, inits: &BTreeMap<String, Vec<String>>) {
-    let mut enlaces: Vec<(String, i64, String, String, Option<String>)> = Vec::new();
+/// T-RUST-19GE (A): también cuenta la llamada a nivel de módulo (sin
+/// símbolo dueño), enlazada por el canal de módulo y atribuida al
+/// archivo y la línea del sitio; el cuerpo de una clase ya llegaba con
+/// dueño (la clase misma) por la primera vuelta.
+fn enlazar_init_py(
+    g: &mut Graph,
+    inits: &BTreeMap<String, Vec<String>>,
+    module_calls: &BTreeMap<String, Vec<CallSite>>,
+) {
+    // `(origen, línea, destino, clase, prueba, es_nivel_de_modulo)`
+    let mut enlaces: Vec<(String, i64, String, String, Option<String>, bool)> = Vec::new();
     for (quien, sitios) in &g.call_sites {
         // T-RUST-19GB enmienda 2: solo las llamadas reales a la clase
         // construyen (las filas marcadas viven en `marked_sites`, y
@@ -3986,17 +4049,50 @@ fn enlazar_init_py(g: &mut Graph, inits: &BTreeMap<String, Vec<String>>) {
                         d.clone(),
                         t.clone(),
                         s.proof.clone(),
+                        false,
                     ));
                 }
             }
         }
     }
-    for (src, linea, dst, clase_id, prueba_clase) in enlaces {
+    // Nivel de módulo: solo invocaciones reales firmes (capturadas al
+    // emitir); una referencia a la clase sin llamada no entra acá.
+    for (archivo, sitios) in module_calls {
+        if g.symbols.contains_key(archivo) {
+            continue;
+        }
+        for s in sitios.iter().filter(|s| s.strong) {
+            for t in &s.targets {
+                for d in inits.get(t).into_iter().flatten() {
+                    enlaces.push((
+                        archivo.clone(),
+                        s.line,
+                        d.clone(),
+                        t.clone(),
+                        s.proof.clone(),
+                        true,
+                    ));
+                }
+            }
+        }
+    }
+    for (src, linea, dst, clase_id, prueba_clase, de_modulo) in enlaces {
         let (o, d) = (src, dst);
-        g.edges.entry(o.clone()).or_default().insert(d.clone());
-        g.strong_edges.entry(o.clone()).or_default().insert(d.clone());
+        if de_modulo {
+            // Mismo canal que cualquier sitio sin dueño: referencias
+            // de módulo firmes, sin aristas de símbolo ni orden de
+            // llamada; la fila marcada de abajo guarda línea y motivo.
+            g.module_refs.entry(o.clone()).or_default().insert(d.clone());
+            g.strong_module_refs
+                .entry(o.clone())
+                .or_default()
+                .insert(d.clone());
+        } else {
+            g.edges.entry(o.clone()).or_default().insert(d.clone());
+            g.strong_edges.entry(o.clone()).or_default().insert(d.clone());
+            g.call_order.entry(o.clone()).or_default().push((linea, d.clone()));
+        }
         *g.weights.entry((o.clone(), d.clone())).or_insert(0.0) += 1.0;
-        g.call_order.entry(o.clone()).or_default().push((linea, d.clone()));
         // T-RUST-19GB enmienda 2: el motivo de este uso de `__init__`
         // es la construcción de la clase de ese mismo sitio; la fila
         // viaja marcada (`ctor|Clase[|prueba del sitio a la clase]`)
@@ -8915,6 +9011,7 @@ fn refer(
     rs_glob: bool,
     ts: Option<&TsFiltro>,
     debil_si_libre: bool,
+    receptor_externo: bool,
     es_macro: bool,
     origin: &str,
     sintetica: Option<(String, String)>,
@@ -8946,7 +9043,20 @@ fn refer(
     // receptor tipado; la etiqueta sale de la misma decisión de abajo.
     let snap = out.snap_site(idx.owner(rel, line), line, name, lexico, es_llamada);
     refer_sin_rust(
-        g, idx, out, rel, line, name, fuerza, lexico, path, alias, ts, debil_si_libre, es_llamada,
+        g,
+        idx,
+        out,
+        rel,
+        line,
+        name,
+        fuerza,
+        lexico,
+        path,
+        alias,
+        ts,
+        debil_si_libre,
+        receptor_externo,
+        es_llamada,
     );
     out.finish_site(snap, "unresolved", None);
 }
@@ -8965,6 +9075,7 @@ fn refer_sin_rust(
     alias: Option<&BTreeMap<String, String>>,
     ts: Option<&TsFiltro>,
     debil_si_libre: bool,
+    receptor_externo: bool,
     es_llamada: bool,
 ) {
     // El alias es fallback, nunca override: solo si el nombre directo no resolvió.
@@ -9054,7 +9165,31 @@ fn refer_sin_rust(
         && idx.file(targets[0]).ends_with(".py")
         && !idx.es_objetivo_tras_punto(targets[0])
         && idx.file(targets[0]) != rel;
-    let unambiguous = targets.len() == 1 && !debil_libre && !ajeno_py && !dato_py;
+    // T-RUST-19GE (B1): una función anidada en otra nunca es destino
+    // firme de `x.m()`, sea cual sea `x` (con un punto no se la
+    // alcanza); queda como duda por nombre, no desaparece.
+    let anidada_py = !lexico
+        && fam_sitio == Some("python")
+        && targets.len() == 1
+        && idx.es_anidada_en_funcion(targets[0]);
+    // T-RUST-19GE (B2): con `x` de fuera con certeza (importado de un
+    // paquete que no es del proyecto, o resultado de llamar a algo de
+    // ese paquete: lo marca el extractor y lo confirma `modulos_py`
+    // en el llamante), un método de clase del proyecto no es destino
+    // firme por ser el único con ese nombre. Con `x` sin ningún dato
+    // (parámetro sin tipo) `receptor_externo` llega en falso y nada
+    // cambia (B3); `self`/`cls`/tipo conocido no pasan por aquí (B5).
+    let metodo_externo_py = !lexico
+        && fam_sitio == Some("python")
+        && receptor_externo
+        && targets.len() == 1
+        && idx.es_metodo_de_clase(targets[0]);
+    let unambiguous = targets.len() == 1
+        && !debil_libre
+        && !ajeno_py
+        && !dato_py
+        && !anidada_py
+        && !metodo_externo_py;
     let cuota = fuerza / targets.len() as f64;
     let metodo_nativo = !lexico && is_builtin_method(name);
     out.begin_site(

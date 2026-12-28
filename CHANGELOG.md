@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Python: an author-written annotation now keeps its type when a later assignment has no known type, and nested containers (`dict[str, dict[str, T]]`, `list[dict[...]]`) are followed through subscripts, `.get()`, `.values()`, `.items()` and iteration.
+
 ## [0.7.6] - 2026-12-28
 
 `--orient` says why each use counts, and `--exists` and `--diff` find more

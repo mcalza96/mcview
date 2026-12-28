@@ -17,6 +17,28 @@ use tree_sitter::Node;
 
 /// Marca de contenedor en un tipo escrito, y nombre del paso que entra a él.
 pub(crate) const ELEMENTO: &str = "[]";
+/// Marca de diccionario en un tipo escrito de Python (T-RUST-19GC):
+/// un dict lleva dos, para que recorrerlo no dé sus valores.
+pub(crate) const DICCIONARIO: &str = "{}";
+
+/// El tipo sin sus marcas de contenedor del principio.
+pub(crate) fn sin_marcas(tipo: &str) -> &str {
+    let mut resto = tipo;
+    loop {
+        if let Some(r) = resto.strip_prefix(ELEMENTO) {
+            resto = r;
+        } else if let Some(r) = resto.strip_prefix(DICCIONARIO) {
+            resto = r;
+        } else {
+            return resto;
+        }
+    }
+}
+
+/// Cuántas marcas de contenedor trae `tipo` al principio.
+pub(crate) fn contar_marcas(tipo: &str) -> usize {
+    (tipo.len() - sin_marcas(tipo).len()) / ELEMENTO.len()
+}
 /// `DeclField::variant` de un tipo del que otro toma sus métodos (el campo
 /// embebido de Go, la clase base).
 pub(crate) const BASE: &str = "<base>";
@@ -47,7 +69,7 @@ pub(crate) type Cadena = Vec<ReceiverStep>;
 /// `tipo` con [`PROPIO`] donde nombra a `dueno`, si el retorno se escribió
 /// como «este mismo tipo».
 pub(crate) fn de_si_mismo(tipo: String, dueno: &str, mismo: bool) -> String {
-    let marcas = tipo.len() - tipo.trim_start_matches(ELEMENTO).len();
+    let marcas = tipo.len() - sin_marcas(&tipo).len();
     if mismo && &tipo[marcas..] == dueno {
         format!("{}{PROPIO}", &tipo[..marcas])
     } else {
@@ -250,7 +272,7 @@ impl Ambitos {
 
 /// El nombre pelado de un tipo escrito.
 pub(crate) fn nombre_de(tipo: &str) -> &str {
-    let sin_marca = tipo.trim_start_matches(ELEMENTO);
+    let sin_marca = sin_marcas(tipo);
     // T-RUST-19FZ: un tipo de Rust puede viajar con sus argumentos
     // (`modulo::Tipo<otro::Argumento>`, ver `rust_receptores::tipo`);
     // el nombre pelado es el de la cabeza.

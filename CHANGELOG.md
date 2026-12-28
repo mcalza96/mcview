@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Opencode plugin: a `grep` search whose `path` is a single file gets the same
+  orientation as a first read, once per file and session.
+
 ### Fixed
 
 - Rust: a variable taken from a tuple (`let (a, b) = f()`) or from the value of

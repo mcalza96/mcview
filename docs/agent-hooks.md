@@ -49,6 +49,7 @@ about to change a file.
 |---|---|
 | session start | a short guide: the index exists, which commands to use before writing code |
 | first read of each file in a session | the same orientation an edit gets: who uses the file, what it depends on, same-name copies in other files; once per file, shared with the edit hook (a file oriented on read is not repeated on edit) |
+| first opencode `grep` search inside a single file in a session | the same orientation a first read gets, appended to the search result; once per file, shared with the read and edit hooks; folder searches, a missing `path` and a missing file stay quiet and do not ask the binary |
 | first edit of each file in a session | who uses the file, what it depends on, same-name copies in other files, liveness only when something is dead or weak, the caveat on the first orientation of the session |
 | before a shell command that will write a file (`sed -i`, `>`, heredocs, python) | the same orientation for the first file the command names that the session has not seen yet |
 | before a terminal command that reads a code file (`cat`, `head`, `sed -n`, `grep`, `rg`, ...), when it writes nothing to orient | the same orientation for the first code file it will read that the session has not seen yet, once per file and shared with the read and edit hooks; a write in the same command still wins |
@@ -67,8 +68,8 @@ The rules that keep it out of the way:
 - **Once per file per session**, at most 1500 characters. The caveat rides on the first
   orientation of the session only (the session guide already carries it);
   `MCVIEW_HOOK_VERBOSE=1` brings back the full format: the liveness line always and the caveat
-  on every orientation; `MCVIEW_HOOK_READS=0` turns the read hooks off (the `Read` tool and
-  terminal reads; edits and shell writes still orient). What
+  on every orientation; `MCVIEW_HOOK_READS=0` turns the read hooks off (the `Read` tool,
+  terminal reads and opencode single-file searches; edits and shell writes still orient). What
   a session was already shown lives in `.mcview/hooks/`.
 - **Fast after the first time.** Each orientation is stored in `.mcview/hooks/orient/` next to
   the index and served without opening it (about 20 ms instead of 0.5 s or more) while the index
@@ -101,7 +102,8 @@ not both. Claude Code resets what was shown on the `SessionStart` that follows a
 its setup has no `PreCompact`; Grok's compaction never fires `SessionStart`, so its setup uses
 `PostCompact`. Grok shows a `SessionStart` reply to you, not to the model, so there the read, edit
 and shell hooks add the context. The opencode plugin appends the orientation to the result of the
-read, edit or shell command (opencode plugin API v2) and, after a compaction, orients each file
+read, single-file `grep` search, edit or shell command (opencode plugin API v2) and, after a
+compaction, orients each file
 again. On opencode 2.6.4 and later it also adds the session-start guide: the plugin asks
 `mcview hook` for its `SessionStart` reply once per session and adds that same text to the system
 prompt of every request (asking again could change the text and break the model cache), which

@@ -340,6 +340,336 @@ fn marca_receptor_modulo(
     }
 }
 
+/// T-RUST-19GE (B2): ruta de módulo de la que viene un valor, cuando el
+/// archivo lo muestra ligado por un import absoluto (`r = urlopen(u)`,
+/// `x = paquete.cosa`, `fabrica(u)`, `paquete.fabrica(u)`), o cuando
+/// viene de una variable ya ligada así antes en el mismo ámbito.
+/// `None`: sin ese dato (un parámetro, una llamada a función propia o
+/// local, un import relativo, un builtin pelado). La ruta viaja tal
+/// como se escribió; el grafo decide si algún prefijo nombra un archivo
+/// del proyecto. Sin nombres de librerías: manda el import.
+fn ligado_ext(
+    ambitos: &[Vec<(String, Option<String>)>],
+    nombre: &str,
+) -> Option<Option<String>> {
+    ambitos.iter().rev().find_map(|ambito| {
+        ambito
+            .iter()
+            .rev()
+            .find(|(n, _)| n == nombre)
+            .map(|(_, s)| s.clone())
+    })
+}
+
+fn origen_ext(
+    node: &PyNode,
+    ambitos: &[Vec<(String, Option<String>)>],
+    absolutos: &BTreeMap<String, String>,
+) -> Option<String> {
+    match &node.kind {
+        Kind::Name {
+            id,
+            ctx: Ctx::Load,
+        } => match ligado_ext(ambitos, id) {
+            Some(spec) => spec,
+            // Sin builtin: un passthrough del lenguaje (`getattr(f(), x)`,
+            // `list(f())`) no dice de dónde viene el valor —lo decide lo
+            // que envuelve— y marcarlo externo rompía enlaces ciertos.
+            // (`with open(p) as f` ya no es firme por el camino tipado.)
+            None => absolutos.get(id).cloned(),
+        },
+        Kind::Attribute { attr, .. } => {
+            let mut segs: Vec<&str> = vec![attr.as_str()];
+            let mut cur = node.children.first()?;
+            while let Kind::Attribute { attr, .. } = &cur.kind {
+                segs.push(attr.as_str());
+                cur = cur.children.first()?;
+            }
+            match &cur.kind {
+                Kind::Name {
+                    id,
+                    ctx: Ctx::Load,
+                } => match ligado_ext(ambitos, id) {
+                    Some(spec) => spec,
+                    None => absolutos.get(id).map(|ruta| {
+                        let mut r = ruta.clone();
+                        for s in segs.iter().rev() {
+                            r.push('.');
+                            r.push_str(s);
+                        }
+                        r
+                    }),
+                },
+                _ => origen_ext(cur, ambitos, absolutos),
+            }
+        }
+        Kind::Call => {
+            // Un passthrough de iterables (`list(x)`, `sorted(x)`,
+            // `takewhile(p, x)`, `enumerate(x)`...) devuelve elementos
+            // de su argumento, no del módulo que lo define: clasificarlo
+            // por el import rompería enlaces ciertos de esos elementos
+            // (la misma idea que `MISMA_LISTA` en `py_receptores`).
+            let passthrough = node.children.first().is_some_and(|f| {
+                let nombre = match &f.kind {
+                    Kind::Name { id, .. } => Some(id.as_str()),
+                    Kind::Attribute { attr, .. } => Some(attr.as_str()),
+                    _ => None,
+                };
+                nombre.is_some_and(|n| {
+                    matches!(
+                        n,
+                        "list" | "tuple" | "set" | "frozenset" | "sorted" | "reversed"
+                            | "iter" | "filter" | "map" | "enumerate" | "zip"
+                            | "takewhile" | "chain" | "islice"
+                    )
+                })
+            });
+            if passthrough {
+                return None;
+            }
+            node.children
+                .first()
+                .and_then(|f| origen_ext(f, ambitos, absolutos))
+        }
+        Kind::Subscript { .. } | Kind::Starred { .. } => node
+            .children
+            .first()
+            .and_then(|f| origen_ext(f, ambitos, absolutos)),
+        Kind::Generic { op } if *op == "Await" => node
+            .children
+            .first()
+            .and_then(|f| origen_ext(f, ambitos, absolutos)),
+        _ => None,
+    }
+}
+
+/// T-RUST-19GE (B2): la ruta externa del receptor de un sitio
+/// `valor.nombre`, o `None` si no se sabe que venga de fuera. Un nombre
+/// pelado o una cadena de atributos con raíz importada no entra: eso ya
+/// lo marca [`marca_receptor_modulo`] como acceso a módulo. Una variable
+/// ligada antes a algo de fuera, o el resultado de una llamada a algo
+/// de fuera, sí.
+fn receptor_ext(
+    node: &PyNode,
+    ambitos: &[Vec<(String, Option<String>)>],
+    absolutos: &BTreeMap<String, String>,
+) -> Option<String> {
+    let recv = node.children.first()?;
+    match &recv.kind {
+        Kind::Name {
+            id,
+            ctx: Ctx::Load,
+        } => ligado_ext(ambitos, id).flatten(),
+        Kind::Attribute { .. } => {
+            let mut cur = recv;
+            while let Kind::Attribute { .. } = &cur.kind {
+                cur = cur.children.first()?;
+            }
+            match &cur.kind {
+                Kind::Name {
+                    id,
+                    ctx: Ctx::Load,
+                } => ligado_ext(ambitos, id).flatten(),
+                _ => origen_ext(recv, ambitos, absolutos),
+            }
+        }
+        Kind::Call | Kind::Subscript { .. } => origen_ext(recv, ambitos, absolutos),
+        _ => None,
+    }
+}
+
+fn registrar_ext(
+    ambito: &mut Vec<(String, Option<String>)>,
+    destino: &PyNode,
+    spec: Option<String>,
+) {
+    for n in walk(destino) {
+        if let Kind::Name {
+            id,
+            ctx: Ctx::Store,
+        } = &n.kind
+        {
+            ambito.push((id.clone(), spec.clone()));
+        }
+    }
+}
+
+/// T-RUST-19GE (B2): recorrido en orden del texto con la pila de ámbitos
+/// (módulo; cada función suma sus parámetros sin ruta). Anota por nodo
+/// de atributo la ruta externa de su receptor cuando la ligadura se vio
+/// antes del sitio (`r = fabrica()`, `with fabrica() as f`,
+/// `for x in fabrica()`, `x = paquete.cosa`). Una ligadura posterior o
+/// de otro ámbito no afirma nada: sin ruta el sitio queda como hoy.
+fn externos_por_nodo(
+    tree: &PyNode,
+    absolutos: &BTreeMap<String, String>,
+) -> BTreeMap<usize, String> {
+    fn visitar(
+        node: &PyNode,
+        ambitos: &mut Vec<Vec<(String, Option<String>)>>,
+        absolutos: &BTreeMap<String, String>,
+        out: &mut BTreeMap<usize, String>,
+    ) {
+        match &node.kind {
+            Kind::Function { body, decorators, .. } => {
+                for i in decorators.clone() {
+                    visitar(&node.children[i], ambitos, absolutos, out);
+                }
+                let params: Vec<(String, Option<String>)> = arguments_of(node)
+                    .map(params_of)
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|p| (p.clone(), None))
+                    .collect();
+                ambitos.push(params);
+                for i in body.clone() {
+                    visitar(&node.children[i], ambitos, absolutos, out);
+                }
+                ambitos.pop();
+                for i in decorators.end..node.children.len() {
+                    visitar(&node.children[i], ambitos, absolutos, out);
+                }
+            }
+            Kind::Lambda => {
+                let params: Vec<(String, Option<String>)> = arguments_of(node)
+                    .map(params_of)
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|p| (p.clone(), None))
+                    .collect();
+                ambitos.push(params);
+                if node.children.len() > 1 {
+                    visitar(&node.children[1], ambitos, absolutos, out);
+                }
+                ambitos.pop();
+            }
+            Kind::Generic { op } if *op == "Assign" && node.children.len() >= 2 => {
+                let valor = node.children.last().expect("assign sin valor");
+                let spec = origen_ext(valor, ambitos, absolutos);
+                visitar(valor, ambitos, absolutos, out);
+                let destinos = &node.children[..node.children.len() - 1];
+                if destinos.len() == 1
+                    && matches!(destinos[0].kind, Kind::Tuple { .. } | Kind::List { .. })
+                    && matches!(valor.kind, Kind::Tuple { .. } | Kind::List { .. })
+                    && destinos[0].children.len() == valor.children.len()
+                {
+                    let specs: Vec<Option<String>> = valor
+                        .children
+                        .iter()
+                        .map(|v| origen_ext(v, ambitos, absolutos))
+                        .collect();
+                    let ambito = ambitos.last_mut().expect("ámbito");
+                    for (d, s) in destinos[0].children.iter().zip(specs) {
+                        registrar_ext(ambito, d, s);
+                    }
+                } else {
+                    let ambito = ambitos.last_mut().expect("ámbito");
+                    for d in destinos {
+                        registrar_ext(ambito, d, spec.clone());
+                    }
+                }
+                for d in destinos {
+                    visitar(d, ambitos, absolutos, out);
+                }
+            }
+            Kind::AnnAssign { .. } => {
+                if node.children.len() >= 3 {
+                    let valor = &node.children[2];
+                    let spec = origen_ext(valor, ambitos, absolutos);
+                    visitar(&node.children[1], ambitos, absolutos, out);
+                    visitar(valor, ambitos, absolutos, out);
+                    registrar_ext(
+                        ambitos.last_mut().expect("ámbito"),
+                        &node.children[0],
+                        spec,
+                    );
+                } else if node.children.len() >= 2 {
+                    visitar(&node.children[1], ambitos, absolutos, out);
+                    if node.children.len() > 2 {
+                        visitar(&node.children[2], ambitos, absolutos, out);
+                    }
+                    registrar_ext(ambitos.last_mut().expect("ámbito"), &node.children[0], None);
+                }
+                visitar(&node.children[0], ambitos, absolutos, out);
+            }
+            Kind::Generic { op } if *op == "NamedExpr" && node.children.len() >= 2 => {
+                let spec = origen_ext(&node.children[1], ambitos, absolutos);
+                visitar(&node.children[1], ambitos, absolutos, out);
+                registrar_ext(ambitos.last_mut().expect("ámbito"), &node.children[0], spec);
+                visitar(&node.children[0], ambitos, absolutos, out);
+            }
+            Kind::For { .. } => {
+                if node.children.len() >= 2 {
+                    let spec = origen_ext(&node.children[1], ambitos, absolutos);
+                    visitar(&node.children[1], ambitos, absolutos, out);
+                    registrar_ext(ambitos.last_mut().expect("ámbito"), &node.children[0], spec);
+                }
+                for i in 0..node.children.len() {
+                    if i >= 2 || node.children.len() < 2 {
+                        visitar(&node.children[i], ambitos, absolutos, out);
+                    }
+                }
+                if node.children.len() >= 2 {
+                    visitar(&node.children[0], ambitos, absolutos, out);
+                }
+            }
+            Kind::With { body, .. } => {
+                for item in &node.children[..body.start] {
+                    if let Kind::Generic { op } = &item.kind {
+                        if *op == "withitem" && !item.children.is_empty() {
+                            let spec = origen_ext(&item.children[0], ambitos, absolutos);
+                            visitar(&item.children[0], ambitos, absolutos, out);
+                            if item.children.len() > 1 {
+                                registrar_ext(
+                                    ambitos.last_mut().expect("ámbito"),
+                                    &item.children[1],
+                                    spec,
+                                );
+                                visitar(&item.children[1], ambitos, absolutos, out);
+                            }
+                            continue;
+                        }
+                    }
+                    visitar(item, ambitos, absolutos, out);
+                }
+                for i in body.clone() {
+                    visitar(&node.children[i], ambitos, absolutos, out);
+                }
+            }
+            k if is_comp_kind(k) => {
+                ambitos.push(Vec::new());
+                for gen in generators_of(node) {
+                    if gen.children.len() >= 2 {
+                        let spec = origen_ext(&gen.children[1], ambitos, absolutos);
+                        registrar_ext(ambitos.last_mut().expect("ámbito"), &gen.children[0], spec);
+                    }
+                }
+                for child in &node.children {
+                    visitar(child, ambitos, absolutos, out);
+                }
+                ambitos.pop();
+            }
+            Kind::Attribute { ctx: Ctx::Load, .. } => {
+                if let Some(spec) = receptor_ext(node, ambitos, absolutos) {
+                    out.insert(node as *const PyNode as usize, spec);
+                }
+                for child in &node.children {
+                    visitar(child, ambitos, absolutos, out);
+                }
+            }
+            _ => {
+                for child in &node.children {
+                    visitar(child, ambitos, absolutos, out);
+                }
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    let mut ambitos: Vec<Vec<(String, Option<String>)>> = vec![Vec::new()];
+    visitar(tree, &mut ambitos, absolutos, &mut out);
+    out
+}
+
 /// The innermost function whose body holds each name or attribute, by node.
 /// The defaults and decorators of a function are evaluated outside of it.
 fn funcion_por_nodo(tree: &PyNode) -> BTreeMap<usize, (u32, String)> {
@@ -967,6 +1297,10 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         }
     }
 
+    // T-RUST-19GE (B2): receptor ligado antes del sitio a algo de un
+    // import absoluto (o un builtin), por nodo de atributo.
+    let externos_nodo = externos_por_nodo(tree, &mod_absolutos);
+
     let mut ref_sites: Vec<RefSite> = Vec::new();
     let mut decorators_map: BTreeMap<(u32, String), Vec<String>> = BTreeMap::new();
     for n in walk(tree) {
@@ -1031,6 +1365,15 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                     .get(&(n as *const PyNode as usize))
                     .cloned()
                     .unwrap_or(path)
+            } else if let Some(spec) = externos_nodo.get(&(n as *const PyNode as usize)) {
+                // T-RUST-19GE (B2): mismo prefijo de desconocido, con la
+                // ruta externa tras `ext:`; el grafo confirma si algún
+                // prefijo es módulo del proyecto antes de debilitar.
+                format!(
+                    "{}{}",
+                    mcview_facts::UNKNOWN_RECEIVER_PATH_PREFIX,
+                    format!("ext:{spec}")
+                )
             } else {
                 path
             };

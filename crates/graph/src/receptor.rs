@@ -2302,7 +2302,7 @@ impl Nombres for NombresRs<'_> {
         let modulo = if modulo.is_empty() {
             std::borrow::Cow::Borrowed(modulo)
         } else {
-            self.ctx.normalizar_ruta_en(Some(rel), modulo)
+            self.ctx.normalizar_modulo_en(Some(rel), modulo)
         };
         let aqui = en(&modulo);
         if !aqui.is_empty() {

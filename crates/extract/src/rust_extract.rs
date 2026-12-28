@@ -505,7 +505,16 @@ pub(crate) fn path_segments(node: Node, src: &str) -> Option<Vec<String>> {
             let name = node.child_by_field_name("name")?;
             let mut segs = node
                 .child_by_field_name("path")
-                .and_then(|p| path_segments(p, src))
+                .and_then(|p| match p.kind() {
+                    // T-RUST-19GF: `Gen::<u8>::nueva`: la ruta es el tipo
+                    // genérico pelado (`Gen`), como ya despliega
+                    // `trait_path_segments`; sin esto el segmento se
+                    // perdía y quedaba solo `nueva`.
+                    "generic_type" | "generic_type_with_turbofish" => p
+                        .child_by_field_name("type")
+                        .and_then(|t| path_segments(t, src)),
+                    _ => path_segments(p, src),
+                })
                 .unwrap_or_default();
             segs.push(text(name, src).to_owned());
             Some(segs)
@@ -625,8 +634,20 @@ fn expr_use_site<'a>(
     }
     let top = outermost_path(node, parents);
     let parent = parent_in(top, parents)?;
+    // T-RUST-19GF: un `generic_function` envolvente (`f::<T>`, `a::f::<T>`)
+    // no cambia el rol: como valor cuenta igual que la ruta pelada, y
+    // como función de una llamada sigue excluido (su sitio es el brazo
+    // de llamada). El rol es el del envoltorio en su padre.
+    let rol = if parent.kind() == "generic_function" {
+        match parent_in(parent, parents) {
+            Some(abuelo) => role_field(abuelo, parent),
+            None => None,
+        }
+    } else {
+        role_field(parent, top)
+    };
     if matches!(
-        role_field(parent, top),
+        rol,
         Some(
             "name" | "function"
                 | "macro"

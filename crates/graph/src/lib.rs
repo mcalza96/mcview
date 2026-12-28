@@ -1417,6 +1417,26 @@ impl RsCtx {
     /// su renombrado de dependencia (solo el suyo) manda sobre el
     /// nombre global de paquete o de `[lib]`.
     fn normalizar_ruta_en<'a>(&self, rel: Option<&str>, path: &'a str) -> Cow<'a, str> {
+        self.normalizar_con(rel, path, false)
+    }
+
+    /// T-RUST-19GF: como [`Self::normalizar_ruta_en`], pero la entrada es
+    /// un módulo (una ruta completa sin su último segmento), no un tipo:
+    /// `raiz::peer` se lee `peer`, igual que `raiz::Tipo` se lee pelada.
+    /// Sin esta variante, la guarda de dos segmentos de la vía léxica
+    /// dejaba el prefijo de la biblioteca raíz en el módulo y ningún
+    /// símbolo de la lib se encontraba desde `examples/`/`tests/`/bins
+    /// ni desde otro crate que nombra la lib raíz por su nombre.
+    fn normalizar_modulo_en<'a>(&self, rel: Option<&str>, path: &'a str) -> Cow<'a, str> {
+        self.normalizar_con(rel, path, true)
+    }
+
+    fn normalizar_con<'a>(
+        &self,
+        rel: Option<&str>,
+        path: &'a str,
+        es_modulo: bool,
+    ) -> Cow<'a, str> {
         let (first, rest) = match path.split_once("::") {
             Some((f, r)) => (f, Some(r)),
             None => (path, None),
@@ -1458,6 +1478,8 @@ impl RsCtx {
                     match rest {
                         // Solo el nombre: la raíz pelada.
                         None => Cow::Borrowed(""),
+                        // Un módulo `raiz::peer` (19GF): equivale a `peer`.
+                        Some(r) if es_modulo => Cow::Owned(r.to_string()),
                         // `raiz::mod::Tipo`: la raíz equivale a pelada.
                         // `raiz::Tipo` (dos segmentos) se deja tal cual:
                         // la vía léxica reconoce ese prefijo para
@@ -4587,7 +4609,7 @@ fn retorno_libre(
         })
         .collect();
     if !module.is_empty() {
-        let norm = ctx.normalizar_ruta_en(rel, module.split('<').next().unwrap_or(module));
+        let norm = ctx.normalizar_modulo_en(rel, module.split('<').next().unwrap_or(module));
         let hits: Vec<SymId> = cands
             .iter()
             .copied()

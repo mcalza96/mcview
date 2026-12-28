@@ -39,6 +39,7 @@ fn write(step: &ReceiverStep) -> Vec<String> {
             row("a", &[owner, owner_path, method], *unwrapped)
         }
         ReceiverStep::FreeReturn { name, module, unwrapped } => row("r", &[name, module], *unwrapped),
+        ReceiverStep::Super { owner, owner_path } => row("s", &[owner, owner_path], true),
     }
 }
 
@@ -61,6 +62,7 @@ fn read(row: Vec<String>) -> Option<ReceiverStep> {
             unwrapped: part().is_none(),
         },
         "r" => ReceiverStep::FreeReturn { name: part()?, module: part()?, unwrapped: part().is_none() },
+        "s" => ReceiverStep::Super { owner: part()?, owner_path: part()? },
         _ => return None,
     })
 }
@@ -86,6 +88,7 @@ mod tests {
                 unwrapped: false,
             },
             ReceiverStep::FreeReturn { name: t("make"), module: t("shop"), unwrapped: true },
+            ReceiverStep::Super { owner: t("Mezcla"), owner_path: t("Mezcla") },
         ];
         let row = DeferredReceiver { line: 7, method: t("keep"), receiver: t("\"x\""), steps };
         let facts = TypeFacts { deferred_receivers: vec![row], ..TypeFacts::default() };

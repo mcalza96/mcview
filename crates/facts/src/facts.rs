@@ -391,6 +391,14 @@ pub enum ReceiverStep {
         #[serde(default)]
         unwrapped: bool,
     },
+    /// T-RUST-19GA: `super()` de Python en la clase que contiene la
+    /// llamada: el método se busca después de `owner` en el orden de
+    /// la clase que corre (o, si es una mezcla, en el de quien hereda
+    /// de ella). `owner_path` es la ruta escrita del dueño.
+    Super {
+        owner: String,
+        owner_path: String,
+    },
 }
 
 /// Un método cuyo tipo de receptor se deriva en el grafo (T-RUST-19BD):

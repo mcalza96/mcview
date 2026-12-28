@@ -33,8 +33,12 @@ const ENVOLTORIOS: &[&str] = &[
     "Optional", "Annotated", "Final", "ClassVar", "Required", "NotRequired", "ReadOnly", "type",
     "Type", "Awaitable", "ContextManager", "AbstractContextManager", "AsyncContextManager",
 ];
-/// Bases que no traen métodos con nombre propio.
-const SIN_METODOS: &[&str] = &["object", "Generic", "Protocol", "ABC"];
+/// Bases que no traen métodos con nombre propio, reconocidas por el
+/// módulo de su importación (la ruta ya traducida), no por el nombre
+/// suelto: un `Generic` pelado o de otro módulo es una base más.
+fn base_sin_metodos(ruta: &str) -> bool {
+    matches!(ruta, "builtins::object" | "abc::ABC" | "typing::Generic" | "typing::Protocol")
+}
 /// Funciones del lenguaje que devuelven lo mismo que reciben.
 const MISMA_LISTA: &[&str] = &["list", "sorted", "reversed", "set", "tuple", "iter", "frozenset"];
 const UN_ELEMENTO: &[&str] = &["next", "min", "max"];
@@ -223,7 +227,19 @@ impl<'a> receptor::Visita<'a> for Pase<'a> {
         match n.kind() {
             "function_definition" => self.salir_funcion(n),
             "class_definition" => {
-                self.cuerpos.pop();
+                let cuerpo = self.cuerpos.pop();
+                // T-RUST-19GA tercera vuelta: una clase de nivel de
+                // módulo liga su nombre en el módulo al terminar, y
+                // sombrea un import de ese mismo nombre: lo que se
+                // escriba después en este archivo nombra a la clase
+                // de aquí (archivo + ruta), no a la importada.
+                if matches!(cuerpo, Some(Cuerpo::Clase(Some(_)))) && self.cuerpos.is_empty() {
+                    if let Some(nombre) =
+                        n.child_by_field_name("name").map(|x| self.texto(x))
+                    {
+                        self.importados.remove(nombre);
+                    }
+                }
             }
             "lambda" => self.ambitos.cerrar(),
             "assignment" => self.asignar(n),
@@ -554,7 +570,7 @@ impl<'a> Pase<'a> {
         }
         if !self.importados.contains_key(nombre) {
             if nombre == "super" {
-                return Some(receptor::raiz(self.bases.get(self.propia()?)?.as_ref()?));
+                return self.cadena_super(&args);
             }
             if MISMA_LISTA.contains(&nombre) && !args.is_empty() {
                 return self.expresion(args[0], hondo);
@@ -564,6 +580,32 @@ impl<'a> Pase<'a> {
             }
         }
         Some(self.global(nombre))
+    }
+
+    /// T-RUST-19GA: `super()` en la clase abierta. Viaja el dueño,
+    /// para que el grafo busque después de él: primero en su propio
+    /// orden (lo que hoy resuelve no cambia) y, si sus bases no
+    /// tienen el método, en el de quien hereda de él.
+    /// `super(Otra, self)` queda como hoy.
+    fn cadena_super(&self, args: &[Node<'a>]) -> Option<Cadena> {
+        let propia = self.propia()?.to_owned();
+        let otra = !args.is_empty()
+            && match args.first() {
+                Some(a) if a.kind() == "identifier" => {
+                    let t = self.texto(*a);
+                    t != propia && t != "__class__"
+                }
+                Some(a) if a.kind() == "attribute" => {
+                    self.ruta(self.texto(*a)).as_deref() != Some(propia.as_str())
+                }
+                Some(_) => true,
+                None => false,
+            };
+        let unica = self.bases.get(&propia).and_then(|b| b.as_ref());
+        if otra {
+            return unica.map(|u| receptor::raiz(u));
+        }
+        Some(receptor::tras_super(&propia))
     }
 
     // ── Ligar nombres ───────────────────────────────────────────────────
@@ -771,7 +813,20 @@ impl<'a> Pase<'a> {
             self.ambitos.ligar(nombre, None);
         }
         let propia = de_modulo.then(|| nombre.to_owned());
-        if let Some(propia) = &propia {
+        // T-RUST-19GA tercera vuelta: las bases también cuentan para
+        // una clase que no es de nivel de módulo (p. ej. una heredera
+        // definida dentro de una función). Su dueño viaja como
+        // `nombre@línea`: archivo + línea + nombre la identifican en
+        // el grafo sin depender de que sea un símbolo de nivel de
+        // módulo. Sus métodos y campos siguen sin emitirse, como hoy.
+        let dueno_bases = if de_modulo {
+            propia.clone()
+        } else if nombre.is_empty() {
+            None
+        } else {
+            Some(format!("{nombre}@{}", linea(n)))
+        };
+        if let Some(dueno) = &dueno_bases {
             let mut unica = None;
             let mut cuantas = 0;
             for b in n.child_by_field_name("superclasses").map(nombrados).unwrap_or_default() {
@@ -781,19 +836,28 @@ impl<'a> Pase<'a> {
                 let tipo = matches!(b.kind(), "identifier" | "attribute" | "subscript")
                     .then(|| self.texto(b.child_by_field_name("value").unwrap_or(b)));
                 let Some(escrito) = tipo else {
-                    self.out.campo(propia, receptor::ABIERTO, "", String::new());
+                    // Una base que no es un nombre cuenta como
+                    // desconocida en su posición, igual que una
+                    // externa: además de `<abierto>`, una fila `<base>`
+                    // marcada que el grafo pone ahí en el orden.
+                    // `metaclass=` y demás argumentos con nombre ya
+                    // quedaron fuera arriba: no son bases.
+                    self.out.campo(dueno, receptor::ABIERTO, "", String::new());
+                    self.out.campo(dueno, BASE, "", receptor::DESCONOCIDA.to_owned());
                     cuantas += 2;
                     continue;
                 };
-                if SIN_METODOS.contains(&escrito.rsplit('.').next().unwrap_or(escrito)) {
+                let ruta = self.ruta(escrito).unwrap_or_else(|| escrito.to_owned());
+                if base_sin_metodos(&ruta) {
                     continue;
                 }
                 cuantas += 1;
-                let ruta = self.ruta(escrito).unwrap_or_else(|| escrito.to_owned());
-                self.out.campo(propia, BASE, "", ruta.clone());
+                self.out.campo(dueno, BASE, "", ruta.clone());
                 unica = Some(ruta);
             }
-            self.bases.insert(propia.clone(), unica.filter(|_| cuantas == 1));
+            if let Some(propia) = &propia {
+                self.bases.insert(propia.clone(), unica.filter(|_| cuantas == 1));
+            }
         }
         self.cuerpos.push(Cuerpo::Clase(propia));
     }

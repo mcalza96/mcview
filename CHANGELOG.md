@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Rust: a variable taken from a tuple (`let (a, b) = f()`) or from the value of
+  a `match` or `if let` now gets its type in more cases, so `--impact` and
+  `--calls` find uses that were left as doubtful.
+
 ## [0.7.7] - 2026-12-28
 
 `--impact` and `--orient` miss fewer users in Rust and claim fewer false ones

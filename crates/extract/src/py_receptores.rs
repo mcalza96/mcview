@@ -6,8 +6,11 @@
 //! contenedor y un diccionario dos, para que recorrerlo no dé sus valores.
 
 use crate::children_of;
-use crate::receptor::{self, linea, nombrados, Ambitos, Cadena, Ligadura, Tipos, BASE, ELEMENTO};
-use mcview_facts::{DeferredReceiver, MethodOwner, TypeFacts};
+use crate::receptor::{
+    self, contar_marcas, linea, nombrados, Ambitos, Cadena, Ligadura, Tipos, BASE, DICCIONARIO,
+    ELEMENTO,
+};
+use mcview_facts::{DeferredReceiver, MethodOwner, ReceiverStep, TypeFacts};
 use std::collections::{BTreeMap, HashMap};
 use tree_sitter::Node;
 
@@ -19,6 +22,107 @@ const PROPIOS: &str = "builtins";
 const INDICE: &str = "[]";
 /// `x = None`: todavía no dice de qué tipo es.
 const NADA: &str = "None";
+/// T-RUST-19GC: tope de marcas de contenedor en un tipo escrito y de
+/// niveles de corchetes al leer una anotación. Pasado el tope no se
+/// afirma nada con esa anotación.
+const TOPE_MARCAS: usize = 8;
+const TOPE_PROFUNDIDAD: usize = 8;
+
+/// ¿Trae `t` una marca de contenedor al principio (`[]` o `{}`)?
+fn empieza_contenedor(t: &str) -> bool {
+    t.starts_with(ELEMENTO) || t.starts_with(DICCIONARIO)
+}
+
+/// Las marcas de `*xs: T` (1) o `**xs: T` (2, diccionario).
+fn prefijo_marcas(n: usize) -> String {
+    match n {
+        0 => String::new(),
+        1 => ELEMENTO.to_owned(),
+        _ => DICCIONARIO.repeat(n),
+    }
+}
+
+/// T-RUST-19GC: una anotación da un solo tipo defendible si trae un
+/// tipo y no es `Any`, `object` ni `None` solo. Lo que no lo da
+/// (`Motor | Otro`, `Callable[...]`) ya sale `None` de `anotacion`.
+fn declarable(t: &str) -> bool {
+    let core = receptor::sin_marcas(t);
+    if core.is_empty() || core == NADA || core == "..." {
+        return false;
+    }
+    let nombre = core.rsplit("::").next().unwrap_or(core);
+    nombre != "Any" && nombre != "object" && nombre != "..."
+}
+
+/// Un tipo ya escrito tal cual (`escribir`), normalizado: el
+/// constructor `T()` vale `T`; una llamada en minúscula no da tipo.
+fn normalizar_escrito(t: &str) -> Option<String> {
+    let sin_llamada = t.strip_suffix("()").unwrap_or(t);
+    if t != sin_llamada {
+        let cabeza = sin_llamada.rsplit("::").next().unwrap_or(sin_llamada);
+        if !cabeza.chars().next().is_some_and(char::is_uppercase) {
+            return None;
+        }
+    }
+    Some(sin_llamada.to_owned())
+}
+
+/// De dónde viene el tipo de una asignación: escrita por el autor,
+/// escrita pero sin un solo tipo defendible, o inferida del valor.
+#[derive(Clone, PartialEq)]
+enum Origen {
+    SinAnotacion,
+    Declarada(String),
+    Invalida,
+}
+
+/// Resuelve un campo o una variable de módulo (mismo de este pase):
+/// `actual` es su tipo efectivo hoy, `declarado` su anotación
+/// (`Some(None)`: ya no hay declaración defendible). Sin declaración
+/// vale la regla de hoy, tal cual.
+fn resolver_declarado(
+    actual: &mut Option<String>,
+    existia: bool,
+    declarado: &mut Option<String>,
+    hay_declaracion: bool,
+    origen: &Origen,
+    cadena: &Option<Cadena>,
+    conocido: Option<String>,
+) {
+    let tipo_hoy = cadena.as_deref().and_then(receptor::escribir);
+    match origen {
+        Origen::Declarada(t) => {
+            if hay_declaracion && declarado.as_deref() != Some(t.as_str()) {
+                *actual = None;
+                return;
+            }
+            *declarado = Some(t.clone());
+            *actual = Some(t.clone());
+        }
+        Origen::Invalida => {
+            if !existia {
+                *actual = tipo_hoy;
+            } else if *actual != tipo_hoy {
+                *actual = None;
+            }
+            *declarado = None;
+        }
+        Origen::SinAnotacion => {
+            if let (true, Some(d)) = (hay_declaracion, declarado.clone()) {
+                if let Some(k) = conocido {
+                    if k != NADA && k != d {
+                        *actual = None;
+                        *declarado = None;
+                    }
+                }
+            } else if !existia {
+                *actual = tipo_hoy;
+            } else if *actual != tipo_hoy {
+                *actual = None;
+            }
+        }
+    }
+}
 
 const LISTAS: &[&str] = &[
     "list", "List", "set", "Set", "frozenset", "FrozenSet", "deque", "Deque", "Sequence",
@@ -50,6 +154,7 @@ const TIPOS_PROPIOS: &[&str] = &[
 pub(crate) fn tipos_python(raiz: Node, src: &str) -> TypeFacts {
     let mut p = Pase { src, ..Pase::default() };
     p.leer_imports(raiz);
+    p.leer_retornos(raiz);
     receptor::recorrer(raiz, &mut p);
     for (nombre, (line, valor)) in std::mem::take(&mut p.variables) {
         if let Some(tipo) = valor {
@@ -126,7 +231,18 @@ struct Pase<'a> {
     estrechos: Vec<Ligaduras>,
     /// Variables de módulo: `None` si se les asignan tipos distintos.
     variables: BTreeMap<String, (u32, Option<String>)>,
+    /// T-RUST-19GC: anotación defendible de cada variable de módulo
+    /// (`None`: anotación invalidada); estar en el mapa es haberla visto.
+    variables_declaradas: BTreeMap<String, Option<String>>,
     campos: BTreeMap<(String, String), Option<String>>,
+    /// T-RUST-19GC: lo mismo, por campo.
+    campos_declarados: BTreeMap<(String, String), Option<String>>,
+    /// T-RUST-19GC: lo mismo, por nombre local; una pila por función
+    /// (o lambda/comprensión) abierta, como los ámbitos.
+    locales_declarados: Vec<HashMap<String, Option<String>>>,
+    /// T-RUST-19GC: retorno escrito de las funciones de módulo de este
+    /// archivo, para reconocer `m = fabrica()` como tipo conocido.
+    retornos_escritos: HashMap<String, String>,
     /// El primer argumento de `super()` en cada clase abierta.
     bases: HashMap<String, Option<String>>,
     metodos: Vec<MethodOwner>,
@@ -155,6 +271,7 @@ impl<'a> receptor::Visita<'a> for Pase<'a> {
             "function_definition" => self.entrar_funcion(n),
             "class_definition" => self.entrar_clase(n),
             "lambda" => {
+                self.locales_declarados.push(HashMap::new());
                 self.ambitos.abrir();
                 let recibe = self.recibe(n, padre);
                 let params = n.child_by_field_name("parameters").map(nombrados);
@@ -194,6 +311,7 @@ impl<'a> receptor::Visita<'a> for Pase<'a> {
                 }
             }
             k if es_comprension(k) => {
+                self.locales_declarados.push(HashMap::new());
                 self.ambitos.abrir();
                 for c in nombrados(n).into_iter().filter(|c| c.kind() == "for_in_clause") {
                     if let (Some(a), Some(de)) =
@@ -241,14 +359,17 @@ impl<'a> receptor::Visita<'a> for Pase<'a> {
                     }
                 }
             }
-            "lambda" => self.ambitos.cerrar(),
+            "lambda" => {
+                self.locales_declarados.pop();
+                self.ambitos.cerrar();
+            }
             "assignment" => self.asignar(n),
             "named_expression" => {
                 if let (Some(a), Some(v)) =
                     (n.child_by_field_name("name"), n.child_by_field_name("value"))
                 {
                     let valor = self.expresion(v, HONDO);
-                    self.ambitos.ligar(self.texto(a), valor);
+                    self.ligar_local(self.texto(a), valor, &Origen::SinAnotacion);
                 }
             }
             "as_pattern" if padre.is_some_and(|p| p.kind() == "with_item") => self.ligar_with(n),
@@ -259,6 +380,7 @@ impl<'a> receptor::Visita<'a> for Pase<'a> {
                 }
                 self.ligar_todas(out);
             }
+            "if_statement" => self.estrechar_tras_guarda(n),
             "yield" => {
                 if let Some(f) = self.funcion_abierta() {
                     f.escrita = true;
@@ -275,7 +397,10 @@ impl<'a> receptor::Visita<'a> for Pase<'a> {
                     f.otro |= !yo;
                 }
             }
-            k if es_comprension(k) => self.ambitos.cerrar(),
+            k if es_comprension(k) => {
+                self.locales_declarados.pop();
+                self.ambitos.cerrar();
+            }
             "block" if es_rama(n, padre) => {
                 let estrechos = self.estrechos.pop().unwrap_or_default();
                 self.ambitos.cerrar_rama(&estrechos, &receptor::raiz(NADA));
@@ -330,6 +455,62 @@ impl<'a> Pase<'a> {
         out
     }
 
+    /// T-RUST-19GC: el retorno escrito de cada función de módulo de
+    /// este archivo, se lea antes o después de su uso.
+    fn leer_retornos(&mut self, raiz: Node<'a>) {
+        let mut pila = vec![raiz];
+        while let Some(n) = pila.pop() {
+            if n.kind() == "function_definition"
+                && n.parent().is_some_and(|p| p.kind() == "module")
+            {
+                if let (Some(nombre), Some(tipo)) = (
+                    n.child_by_field_name("name").map(|x| self.texto(x)),
+                    n.child_by_field_name("return_type").and_then(|t| self.anotacion(t)),
+                ) {
+                    if declarable(&tipo) {
+                        self.retornos_escritos.insert(nombre.to_owned(), tipo);
+                    }
+                }
+            }
+            pila.extend(crate::children_of(n));
+        }
+    }
+
+    /// El tipo escrito y comparable de una asignación, si se conoce
+    /// sin mirar otros archivos: la raíz de una variable con tipo, el
+    /// constructor `T()`, el retorno anotado de una función de este
+    /// archivo, o un campo de una clase de este archivo ya visto.
+    /// Lo demás (una llamada sin retorno conocido, una cadena de un
+    /// objeto de fuera) es "no conocido" y no pisa lo declarado.
+    fn tipo_conocido(&self, cadena: &Option<Cadena>) -> Option<String> {
+        match cadena.as_deref() {
+            Some([ReceiverStep::Root { path, .. }]) => Some(path.clone()),
+            Some([ReceiverStep::FreeReturn { name, module, .. }]) => {
+                let cabeza = name.rsplit("::").next().unwrap_or(name);
+                if cabeza.chars().next().is_some_and(char::is_uppercase) {
+                    Some(if module.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{module}::{name}")
+                    })
+                } else if module.is_empty() {
+                    self.retornos_escritos.get(name).cloned()
+                } else {
+                    None
+                }
+            }
+            Some([ReceiverStep::Root { path, .. }, ReceiverStep::Field { field, .. }]) => {
+                let dueno = receptor::sin_marcas(path);
+                let dueno = dueno.rsplit("::").next().unwrap_or(dueno);
+                self.campos
+                    .get(&(dueno.to_owned(), field.clone()))
+                    .and_then(|t| t.as_deref())
+                    .and_then(normalizar_escrito)
+            }
+            _ => None,
+        }
+    }
+
     fn propia(&self) -> Option<&str> {
         self.cuerpos.iter().rev().find_map(|c| match c {
             Cuerpo::Clase(nombre) => Some(nombre.as_deref()),
@@ -359,15 +540,15 @@ impl<'a> Pase<'a> {
 
     fn anotacion(&self, n: Node) -> Option<String> {
         let mut lector = Lector { resto: self.texto(n) };
-        let tipo = self.union(&mut lector)?;
+        let tipo = self.union(&mut lector, 0)?;
         lector.pieza().is_none().then_some(tipo)
     }
 
     /// `A | None` es `A`; dos tipos distintos no son uno.
-    fn union(&self, l: &mut Lector<'a>) -> Option<String> {
+    fn union(&self, l: &mut Lector<'a>, prof: usize) -> Option<String> {
         let mut visto = Visto::Nada;
         loop {
-            match self.atomo(l) {
+            match self.atomo(l, prof) {
                 Some(t) if t == NADA => {}
                 t => visto.sumar(t),
             }
@@ -382,7 +563,10 @@ impl<'a> Pase<'a> {
         }
     }
 
-    fn atomo(&self, l: &mut Lector<'a>) -> Option<String> {
+    fn atomo(&self, l: &mut Lector<'a>, prof: usize) -> Option<String> {
+        if prof > TOPE_PROFUNDIDAD {
+            return None;
+        }
         let nombre = match l.pieza()? {
             Pieza::Nombre(n) => n,
             Pieza::Signo('[') => {
@@ -395,7 +579,7 @@ impl<'a> Pase<'a> {
         let mut args = Vec::new();
         if l.toma('[') {
             while !l.toma(']') {
-                args.push(self.union(l));
+                args.push(self.union(l, prof + 1));
                 if !l.toma(',') && !l.ve(']') {
                     l.saltar();
                     return None;
@@ -403,9 +587,12 @@ impl<'a> Pase<'a> {
             }
         }
         let corto = nombre.rsplit('.').next().unwrap_or(nombre);
+        // El elemento puede ser a su vez un contenedor (T-RUST-19GC),
+        // con el tope fijo de marcas del tipo entero.
         let en = |i: usize, marcas: &str| {
-            let t = args.get(i)?.as_ref().filter(|t| *t != NADA && !t.starts_with(ELEMENTO))?;
-            Some(format!("{marcas}{t}"))
+            let t = args.get(i)?.as_ref().filter(|t| *t != NADA)?;
+            (contar_marcas(t) + marcas.len() / ELEMENTO.len() <= TOPE_MARCAS)
+                .then(|| format!("{marcas}{t}"))
         };
         if nombre == NADA {
             return Some(NADA.to_owned());
@@ -418,7 +605,7 @@ impl<'a> Pase<'a> {
                 return en(0, ELEMENTO);
             }
             if DICCIONARIOS.contains(&corto) {
-                return en(1, &ELEMENTO.repeat(2));
+                return en(1, &DICCIONARIO.repeat(2));
             }
             match corto {
                 "Union" => {
@@ -520,7 +707,7 @@ impl<'a> Pase<'a> {
                 }
                 match visto {
                     Visto::Nada => Some(receptor::raiz(&format!("{PROPIOS}::{}", n.kind()))),
-                    Visto::Tipo(t) if !t.starts_with(ELEMENTO) => {
+                    Visto::Tipo(t) if !empieza_contenedor(&t) => {
                         Some(receptor::raiz(&format!("{ELEMENTO}{t}")))
                     }
                     _ => None,
@@ -529,7 +716,7 @@ impl<'a> Pase<'a> {
             "list_comprehension" | "set_comprehension" | "generator_expression" => {
                 let cuerpo = n.child_by_field_name("body").filter(|b| b.kind() == "call")?;
                 let t = receptor::escribir(&self.expresion(cuerpo, hondo)?)?;
-                (!t.starts_with(ELEMENTO)).then(|| receptor::raiz(&format!("{ELEMENTO}{t}")))
+                (!empieza_contenedor(&t)).then(|| receptor::raiz(&format!("{ELEMENTO}{t}")))
             }
             "string" | "concatenated_string" => Some(receptor::raiz("builtins::str")),
             "integer" => Some(receptor::raiz("builtins::int")),
@@ -694,6 +881,64 @@ impl<'a> Pase<'a> {
         }
     }
 
+    /// Devolución 1: `if not isinstance(x, T): <sale>` sin `elif` ni
+    /// `else` y con el cuerpo terminado en `return`, `raise`,
+    /// `continue` o `break` afirma `T` en el resto del bloque que
+    /// contiene el `if`. Va a la misma pila que la rama positiva: al
+    /// cerrar ese bloque `cerrar_rama` lo suelta, y una reasignación
+    /// lo pisa (ver `ligar_local`). Tupla o tipo irresoluble:
+    /// `estrechar` ya deja `None`, es decir, sin tipo en ese tramo.
+    fn estrechar_tras_guarda(&mut self, n: Node<'a>) {
+        if n.child_by_field_name("alternative").is_some() {
+            return;
+        }
+        let (Some(si), Some(cuerpo)) =
+            (n.child_by_field_name("condition"), n.child_by_field_name("consequence"))
+        else {
+            return;
+        };
+        let sale = nombrados(cuerpo).last().is_some_and(|u| {
+            matches!(
+                u.kind(),
+                "return_statement"
+                    | "raise_statement"
+                    | "continue_statement"
+                    | "break_statement"
+            )
+        });
+        if !sale {
+            return;
+        }
+        let mut cond = si;
+        while cond.kind() == "parenthesized_expression" {
+            let Some(siguiente) = nombrados(cond).into_iter().next() else { return };
+            cond = siguiente;
+        }
+        if cond.kind() != "not_operator" {
+            return;
+        }
+        let Some(mut operando) = nombrados(cond).into_iter().next() else { return };
+        while operando.kind() == "parenthesized_expression" {
+            let Some(siguiente) = nombrados(operando).into_iter().next() else { return };
+            operando = siguiente;
+        }
+        let es_isinstance = operando.kind() == "call"
+            && operando.child_by_field_name("function").map(|f| self.texto(f))
+                == Some("isinstance");
+        if !es_isinstance {
+            return;
+        }
+        let mut out = Vec::new();
+        self.estrechar(operando, &mut out);
+        if out.is_empty() {
+            return;
+        }
+        if let Some(rama) = self.estrechos.last_mut() {
+            rama.extend(out.iter().cloned());
+        }
+        self.ligar_todas(out);
+    }
+
     fn preparar_except(&mut self, n: Node<'a>) {
         let Some(como) = nombrados(n).into_iter().find(|c| c.kind() == "as_pattern") else {
             return;
@@ -734,16 +979,25 @@ impl<'a> Pase<'a> {
     fn asignar(&mut self, n: Node<'a>) {
         let Some(a) = n.child_by_field_name("left") else { return };
         let valor = n.child_by_field_name("right");
-        let cadena = match n.child_by_field_name("type") {
-            Some(t) => self.anotacion(t).map(|t| receptor::raiz(&t)),
-            None => valor.and_then(|v| {
-                // `a = b = Caja()`
-                let mut v = v;
-                while v.kind() == "assignment" {
-                    v = v.child_by_field_name("right")?;
+        let (cadena, origen) = match n.child_by_field_name("type") {
+            Some(t) => match self.anotacion(t) {
+                Some(tt) if declarable(&tt) => {
+                    (Some(receptor::raiz(&tt)), Origen::Declarada(tt))
                 }
-                self.expresion(v, HONDO)
-            }),
+                Some(tt) => (Some(receptor::raiz(&tt)), Origen::Invalida),
+                None => (None, Origen::Invalida),
+            },
+            None => (
+                valor.and_then(|v| {
+                    // `a = b = Caja()`
+                    let mut v = v;
+                    while v.kind() == "assignment" {
+                        v = v.child_by_field_name("right")?;
+                    }
+                    self.expresion(v, HONDO)
+                }),
+                Origen::SinAnotacion,
+            ),
         };
         if a.kind() == "attribute" {
             let de_self = a.child_by_field_name("object").is_some_and(|o| {
@@ -754,7 +1008,7 @@ impl<'a> Pase<'a> {
                 }
             });
             if let (true, Some(campo)) = (de_self, a.child_by_field_name("attribute")) {
-                self.anotar_campo(self.texto(campo), cadena);
+                self.anotar_campo(self.texto(campo), cadena, &origen);
             }
             return;
         }
@@ -767,41 +1021,121 @@ impl<'a> Pase<'a> {
         let nombre = self.texto(a);
         match self.cuerpos.last() {
             // Un atributo de clase no es una variable de sus métodos.
-            Some(Cuerpo::Clase(_)) => self.anotar_campo(nombre, cadena),
-            Some(Cuerpo::Funcion(_)) => self.ambitos.ligar(nombre, cadena),
+            Some(Cuerpo::Clase(_)) => self.anotar_campo(nombre, cadena, &origen),
+            Some(Cuerpo::Funcion(_)) => self.ligar_local(nombre, cadena, &origen),
             None => {
-                let nada = cadena.as_deref() == Some(&receptor::raiz(NADA)[..]);
-                let tipo = cadena.and_then(|c| receptor::escribir(&c));
-                let line = linea(n);
-                if nada {
+                if cadena.as_deref() == Some(&receptor::raiz(NADA)[..]) {
                     return;
                 }
-                self.variables
-                    .entry(nombre.to_owned())
-                    .and_modify(|(_, t)| {
-                        if *t != tipo {
-                            *t = None;
-                        }
-                    })
-                    .or_insert((line, tipo));
+                let clave = nombre.to_owned();
+                let line = linea(n);
+                let conocido = self.tipo_conocido(&cadena);
+                let existia = self.variables.contains_key(&clave);
+                let hay_declaracion = self.variables_declaradas.contains_key(&clave);
+                let entrada = self.variables.entry(clave.clone()).or_insert((line, None));
+                // Solo se deja constancia de la declaración si la
+                // asignación la trae (o ya había una).
+                if hay_declaracion || origen != Origen::SinAnotacion {
+                    let slot = self.variables_declaradas.entry(clave).or_insert(None);
+                    resolver_declarado(
+                        &mut entrada.1,
+                        existia,
+                        slot,
+                        hay_declaracion,
+                        &origen,
+                        &cadena,
+                        conocido,
+                    );
+                } else {
+                    let mut dummy = None;
+                    resolver_declarado(
+                        &mut entrada.1,
+                        existia,
+                        &mut dummy,
+                        false,
+                        &origen,
+                        &cadena,
+                        conocido,
+                    );
+                }
             }
         }
     }
 
-    fn anotar_campo(&mut self, campo: &str, cadena: Option<Cadena>) {
+    /// Liga un nombre local respetando su anotación (T-RUST-19GC):
+    /// una asignación sin anotación y sin tipo conocido no pisa lo
+    /// declarado; una de tipo conocido distinto manda, como hoy.
+    fn ligar_local(&mut self, nombre: &str, cadena: Option<Cadena>, origen: &Origen) {
+        let conocido = self.tipo_conocido(&cadena);
+        let Some(mapa) = self.locales_declarados.last_mut() else {
+            self.ambitos.ligar(nombre, cadena);
+            return;
+        };
+        match origen {
+            Origen::Declarada(t) => {
+                let invalido = match mapa.get(nombre) {
+                    Some(Some(d)) => d != t,
+                    Some(None) => true,
+                    None => false,
+                };
+                if invalido {
+                    mapa.insert(nombre.to_owned(), None);
+                    self.ambitos.ligar(nombre, None);
+                } else {
+                    mapa.insert(nombre.to_owned(), Some(t.clone()));
+                    self.ambitos.ligar(nombre, cadena);
+                }
+            }
+            Origen::Invalida => {
+                mapa.insert(nombre.to_owned(), None);
+                self.ambitos.ligar(nombre, cadena);
+            }
+            Origen::SinAnotacion => {
+                let declarado = mapa.get(nombre).cloned().flatten();
+                match (declarado, conocido) {
+                    (Some(d), Some(k)) if k == d => self.ambitos.ligar(nombre, cadena),
+                    (Some(_), Some(k)) if k != NADA => {
+                        mapa.insert(nombre.to_owned(), None);
+                        self.ambitos.ligar(nombre, cadena);
+                    }
+                    // Sin tipo conocido vale lo declarado. Si lo que
+                    // hay ligado ahora es un estrechamiento de
+                    // `isinstance` (la rama positiva o la guarda de
+                    // la devolución 1), hay que soltarlo: la
+                    // reasignación ya no es ese `T`.
+                    (Some(d), _) => {
+                        let declarada = receptor::raiz(&d);
+                        let ya = matches!(
+                            self.ambitos.de(nombre),
+                            Ligadura::Conocida(c) if *c == declarada
+                        );
+                        if !ya {
+                            self.ambitos.ligar(nombre, Some(declarada));
+                        }
+                    }
+                    _ => self.ambitos.ligar(nombre, cadena),
+                }
+            }
+        }
+    }
+
+    fn anotar_campo(&mut self, campo: &str, cadena: Option<Cadena>, origen: &Origen) {
         let Some(dueno) = self.propia().map(str::to_owned) else { return };
         if cadena.as_deref() == Some(&receptor::raiz(NADA)[..]) {
             return;
         }
-        let tipo = cadena.and_then(|c| receptor::escribir(&c));
-        self.campos
-            .entry((dueno, campo.to_owned()))
-            .and_modify(|t| {
-                if *t != tipo {
-                    *t = None;
-                }
-            })
-            .or_insert(tipo);
+        let clave = (dueno, campo.to_owned());
+        let conocido = self.tipo_conocido(&cadena);
+        let existia = self.campos.contains_key(&clave);
+        let hay_declaracion = self.campos_declarados.contains_key(&clave);
+        let actual = self.campos.entry(clave.clone()).or_insert(None);
+        if hay_declaracion || *origen != Origen::SinAnotacion {
+            let slot = self.campos_declarados.entry(clave).or_insert(None);
+            resolver_declarado(actual, existia, slot, hay_declaracion, origen, &cadena, conocido);
+        } else {
+            let mut dummy = None;
+            resolver_declarado(actual, existia, &mut dummy, false, origen, &cadena, conocido);
+        }
     }
 
     // ── Declaraciones ───────────────────────────────────────────────────
@@ -903,6 +1237,7 @@ impl<'a> Pase<'a> {
             escrita: escrito.is_some(),
             ..Funcion::default()
         }));
+        self.locales_declarados.push(HashMap::new());
         self.ambitos.abrir();
         let mut params = n.child_by_field_name("parameters").map(nombrados).unwrap_or_default();
         let duena = clase.clone();
@@ -940,7 +1275,7 @@ impl<'a> Pase<'a> {
         let mut l = Lector { resto };
         if l.toma('[') && l.toma('[') {
             while !l.toma(']') {
-                out.push(self.union(&mut l));
+                out.push(self.union(&mut l, 0));
                 if !l.toma(',') && !l.ve(']') {
                     return Vec::new();
                 }
@@ -999,11 +1334,15 @@ impl<'a> Pase<'a> {
     }
 
     fn anotar_campo_de(&mut self, dueno: &str, campo: &str, tipo: String) {
-        self.campos.insert((dueno.to_owned(), campo.to_owned()), Some(tipo));
+        let clave = (dueno.to_owned(), campo.to_owned());
+        let declarada = declarable(&tipo).then(|| tipo.clone());
+        self.campos_declarados.insert(clave.clone(), declarada);
+        self.campos.insert(clave, Some(tipo));
     }
 
     /// Sin tipo escrito, vale lo que devuelven todos sus `return`.
     fn salir_funcion(&mut self, n: Node<'a>) {
+        self.locales_declarados.pop();
         self.ambitos.cerrar();
         let Some(Cuerpo::Funcion(f)) = self.cuerpos.pop() else { return };
         let Visto::Tipo(tipo) = f.retorno else { return };
@@ -1035,9 +1374,19 @@ impl<'a> Pase<'a> {
         };
         if let Some(nombre) = nombre.filter(|x| x.kind() == "identifier") {
             let tipo = tipo
-                .filter(|t| t != NADA && (marca == 0 || !t.starts_with(ELEMENTO)))
-                .map(|t| receptor::raiz(&format!("{}{t}", ELEMENTO.repeat(marca))));
-            self.ambitos.ligar(self.texto(nombre), tipo);
+                .filter(|t| t != NADA && (marca == 0 || !empieza_contenedor(t)))
+                .map(|t| format!("{}{t}", prefijo_marcas(marca)));
+            // Una anotación de parámetro declara el local (T-RUST-19GC);
+            // si no da un tipo defendible, queda invalidada.
+            if p.child_by_field_name("type").is_some() {
+                let texto = self.texto(nombre).to_owned();
+                if let Some(mapa) = self.locales_declarados.last_mut() {
+                    let declarada = tipo.clone().filter(|t| declarable(t));
+                    mapa.insert(texto, declarada);
+                }
+            }
+            self.ambitos
+                .ligar(self.texto(nombre), tipo.map(|t| receptor::raiz(&t)));
         }
     }
 

@@ -15,6 +15,50 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Contenedor en un tipo escrito; ver `mcview-extract::receptor`.
 const ELEMENTO: &str = "[]";
+/// Marca de diccionario de Python (T-RUST-19GC), dos por diccionario.
+const DICCIONARIO: &str = "{}";
+
+/// La ruta sin marcas de contenedor del principio (`[]` o `{}`).
+fn sin_contenedores(ruta: &str) -> &str {
+    let mut resto = ruta;
+    loop {
+        if let Some(r) = resto.strip_prefix(ELEMENTO) {
+            resto = r;
+        } else if let Some(r) = resto.strip_prefix(DICCIONARIO) {
+            resto = r;
+        } else {
+            return resto;
+        }
+    }
+}
+
+/// Pone `n` contenedores de lista por fuera de la secuencia.
+fn anteponer(contenedores: &mut Vec<u8>, n: usize) {
+    if n == 0 {
+        return;
+    }
+    let mut nuevos = vec![0u8; n];
+    nuevos.extend(contenedores.drain(..));
+    *contenedores = nuevos;
+}
+
+/// La secuencia de contenedores de una ruta escrita, de fuera adentro:
+/// 0 lista (`[]`), 1 marca de diccionario (`{}`).
+fn contenedores_de(ruta: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut resto = ruta;
+    loop {
+        if let Some(r) = resto.strip_prefix(ELEMENTO) {
+            out.push(0);
+            resto = r;
+        } else if let Some(r) = resto.strip_prefix(DICCIONARIO) {
+            out.push(1);
+            resto = r;
+        } else {
+            return out;
+        }
+    }
+}
 const BASE: &str = "<base>";
 const ABIERTO: &str = "<abierto>";
 const RASGO: &str = "<rasgo>";
@@ -41,7 +85,7 @@ fn es_externa_marcada(id: &str) -> bool {
 
 /// La ruta de una base marcada, sin marcas ni parámetros.
 fn cabeza_de_base(ruta: &str) -> &str {
-    let sin = ruta.trim_start_matches(ELEMENTO);
+    let sin = sin_contenedores(ruta);
     let hasta = sin.find(|c| c == '<' || c == '[').unwrap_or(sin.len());
     &sin[..hasta]
 }
@@ -113,6 +157,14 @@ pub(crate) trait Nombres {
         None
     }
 
+    /// T-RUST-19GC: cuántos contenedores abre `metodo` según la
+    /// secuencia conocida (`0` lista, `1` marca de diccionario), cuando
+    /// el total de marcas no basta para saberlo. `None`: vale
+    /// `de_biblioteca` con el total, como hasta hoy.
+    fn abre_contenedor(&self, _metodo: &str, _contenedores: &[u8]) -> Option<usize> {
+        None
+    }
+
     /// `true` si un tipo cumple una interfaz por tener sus métodos, sin
     /// decirlo, y nunca recibe los de quien lo contiene. Entonces lo que un
     /// tipo conocido no declara no es de ningún otro tipo del proyecto.
@@ -177,6 +229,10 @@ struct Tipo {
     /// `None`: un tipo de fuera del proyecto.
     id: Option<String>,
     marcas: usize,
+    /// T-RUST-19GC: la secuencia de contenedores (0 lista, 1 dict), de
+    /// fuera adentro, en paralelo a `marcas` cuando se conoce. Los
+    /// demás lenguajes no la miran: su regla sigue siendo el total.
+    contenedores: Vec<u8>,
     /// T-RUST-19FZ devolución 2: si este tipo se obtuvo siguiendo la
     /// definición de un alias, el tipo tal como se escribió (el alias
     /// mismo, con las marcas de fuera). Lo nuevo solo agrega: si el
@@ -204,7 +260,7 @@ impl Tipo {
     /// Un tipo de fuera sin contenedor: lo que sale de un `super()`
     /// que esta vía no resuelve, para que ningún otro pase lo afirme.
     fn de_fuera() -> Tipo {
-        Tipo { id: None, marcas: 0, escrito: None, tras_super: None }
+        Tipo { id: None, marcas: 0, contenedores: Vec::new(), escrito: None, tras_super: None }
     }
 
     /// El archivo, si es un módulo usado como objeto.
@@ -216,9 +272,11 @@ impl Tipo {
     /// viene: un contenedor de fuera envuelve a los dos por igual.
     fn sumar_marcas(&mut self, n: usize) {
         self.marcas += n;
+        anteponer(&mut self.contenedores, n);
         let mut actual = self.escrito.as_deref_mut();
         while let Some(e) = actual {
             e.marcas += n;
+            anteponer(&mut e.contenedores, n);
             actual = e.escrito.as_deref_mut();
         }
     }
@@ -776,16 +834,31 @@ impl Declarado {
         let Some(id) = nombres.buscar(g, rel, modulo, nombre) else {
             // Una función de fuera devuelve algo de fuera.
             return (!modulo.is_empty() && nombres.es_externo(g, rel, modulo, nombre))
-                .then_some(Tipo { id: None, marcas: 0, escrito: None, tras_super: None });
+                .then_some(Tipo {
+                    id: None,
+                    marcas: 0,
+                    contenedores: Vec::new(),
+                    escrito: None,
+                    tras_super: None,
+                });
         };
         match self.valores.get(&id) {
             Some(escrito) => self.encontrar_hasta(g, nombres, escrito, tope),
-            None if nombres.modulo_de(&id).is_some() => {
-                Some(Tipo { id: Some(id), marcas: 0, escrito: None, tras_super: None })
-            }
+            None if nombres.modulo_de(&id).is_some() => Some(Tipo {
+                id: Some(id),
+                marcas: 0,
+                contenedores: Vec::new(),
+                escrito: None,
+                tras_super: None,
+            }),
             // `Caja(…)` construye, `Caja.guardar` nombra el tipo.
-            None => (g.symbols.get(&id)?.kind != "function")
-                .then_some(Tipo { id: Some(id), marcas: 0, escrito: None, tras_super: None }),
+            None => (g.symbols.get(&id)?.kind != "function").then_some(Tipo {
+                id: Some(id),
+                marcas: 0,
+                contenedores: Vec::new(),
+                escrito: None,
+                tras_super: None,
+            }),
         }
     }
 
@@ -800,8 +873,9 @@ impl Declarado {
         t: &Escrito,
         tope: u8,
     ) -> Option<Tipo> {
-        let ruta = t.ruta.trim_start_matches(ELEMENTO);
-        let marcas = (t.ruta.len() - ruta.len()) / ELEMENTO.len();
+        let contenedores = contenedores_de(&t.ruta);
+        let ruta = &t.ruta[contenedores.len() * ELEMENTO.len()..];
+        let marcas = contenedores.len();
         // T-RUST-19FZ: los argumentos de un alias ajeno viajan entre
         // `<…>`; la cabeza es lo que se busca, los argumentos se
         // sustituyen en la definicion mas abajo (solo si lo
@@ -819,10 +893,13 @@ impl Declarado {
         if let Some(id) = id.as_ref().filter(|id| !g.symbols.contains_key(*id)) {
             let Some(valor) = self.valores.get(id) else {
                 // Un tipo que no es un símbolo, pero tiene métodos.
-                return self
-                    .metodos
-                    .contains_key(id)
-                    .then(|| Tipo { id: Some(id.clone()), marcas, escrito: None, tras_super: None });
+                return self.metodos.contains_key(id).then(|| Tipo {
+                    id: Some(id.clone()),
+                    marcas,
+                    contenedores: contenedores.clone(),
+                    escrito: None,
+                    tras_super: None,
+                });
             };
             // `Alias = Caja`: el nombre es una variable y vale ese tipo.
             let mut tipo = self.encontrar_hasta(g, nombres, valor, tope.checked_sub(1)?)?;
@@ -848,6 +925,7 @@ impl Declarado {
                         fuera.escrito = Some(Box::new(Tipo {
                             id: Some(id_alias.clone()),
                             marcas,
+                            contenedores: contenedores.clone(),
                             escrito: previo,
                             tras_super: None,
                         }));
@@ -923,6 +1001,7 @@ impl Declarado {
                         uno.escrito = Some(Box::new(Tipo {
                             id: Some(id_alias.clone()),
                             marcas,
+                            contenedores: contenedores.clone(),
                             escrito: previo,
                             tras_super: None,
                         }));
@@ -933,20 +1012,27 @@ impl Declarado {
                 return None;
             }
         }
-        (id.is_some() || nombres.es_externo(g, &t.rel, modulo, nombre))
-            .then_some(Tipo { id, marcas, escrito: None, tras_super: None })
+        (id.is_some() || nombres.es_externo(g, &t.rel, modulo, nombre)).then_some(Tipo {
+            id,
+            marcas,
+            contenedores,
+            escrito: None,
+            tras_super: None,
+        })
     }
 
     /// El tipo de un miembro de `de`: el escrito, o `de` mismo si el miembro
     /// se declaró como «este mismo tipo» en una clase de la que hereda.
     fn miembro(&self, g: &Graph, nombres: &dyn Nombres, de: &Tipo, t: &Escrito) -> Option<Tipo> {
-        let ruta = t.ruta.trim_start_matches(ELEMENTO);
+        let contenedores = contenedores_de(&t.ruta);
+        let ruta = &t.ruta[contenedores.len() * ELEMENTO.len()..];
         if ruta != PROPIO {
             return self.encontrar(g, nombres, t);
         }
         Some(Tipo {
             id: de.id.clone(),
-            marcas: (t.ruta.len() - ruta.len()) / ELEMENTO.len(),
+            marcas: contenedores.len(),
+            contenedores,
             escrito: de.escrito.clone(),
             tras_super: None,
         })
@@ -1146,10 +1232,16 @@ impl Declarado {
             Paso::Field { field, .. } if field == ELEMENTO => {
                 let mut t = actual?;
                 t.marcas = t.marcas.checked_sub(1)?;
+                if !t.contenedores.is_empty() {
+                    t.contenedores.remove(0);
+                }
                 // Lo escrito se abre en paralelo, marca a marca.
                 let mut act = t.escrito.as_deref_mut();
                 while let Some(e) = act {
                     e.marcas = e.marcas.saturating_sub(1);
+                    if !e.contenedores.is_empty() {
+                        e.contenedores.remove(0);
+                    }
                     act = e.escrito.as_deref_mut();
                 }
                 Some(t)
@@ -1191,6 +1283,7 @@ impl Declarado {
                         let de = Tipo {
                             id: Some(clase),
                             marcas: 0,
+                            contenedores: Vec::new(),
                             escrito: None,
                             tras_super: None,
                         };
@@ -1248,15 +1341,24 @@ impl Declarado {
                         let de = Tipo {
                             id: Some(clase),
                             marcas: 0,
+                            contenedores: Vec::new(),
                             escrito: None,
                             tras_super: None,
                         };
                         return self.miembro(g, nombres, &de, self.valores.get(sid)?);
                     }
                 }
-                let abre = |t: Tipo| {
-                    let n = nombres.de_biblioteca(method, t.marcas)?;
-                    Some(Tipo { marcas: t.marcas.checked_sub(n)?, ..t })
+                // T-RUST-19GC: si el lenguaje sabe abrir según la
+                // secuencia (Python), manda eso; si no, el total de hoy.
+                let abre = |mut t: Tipo| {
+                    let n = nombres
+                        .abre_contenedor(method, &t.contenedores)
+                        .or_else(|| nombres.de_biblioteca(method, t.marcas))?;
+                    t.marcas = t.marcas.checked_sub(n)?;
+                    if t.contenedores.len() >= n {
+                        t.contenedores.drain(..n);
+                    }
+                    Some(t)
                 };
                 if t.ajeno() {
                     return Some(t);
@@ -2417,13 +2519,36 @@ impl Nombres for NombresPy<'_> {
 
     fn de_biblioteca(&self, metodo: &str, marcas: usize) -> Option<usize> {
         match (metodo, marcas) {
-            // Una lista lleva una marca y un diccionario dos.
+            // Una lista lleva una marca y un diccionario dos. Esto
+            // queda para cuando no se conoce la secuencia (T-RUST-19GC).
             ("[]" | "pop", 1 | 2) => Some(marcas),
             ("get" | "setdefault", 2) => Some(2),
             ("values", 2) => Some(1),
             ("copy", _) => Some(0),
             ("__enter__" | "__aenter__", 0 | 1) => Some(marcas),
             ("popleft", 1) => Some(1),
+            _ => None,
+        }
+    }
+
+    /// T-RUST-19GC: por el primer contenedor: una lista abre 1 marca
+    /// y un diccionario (dos marcas `{}`), 2; `values` de un dict abre
+    /// solo la primera, y recorrerla abre la que queda.
+    fn abre_contenedor(&self, metodo: &str, contenedores: &[u8]) -> Option<usize> {
+        let primero = *contenedores.first()?;
+        let es_dict = primero == 1 && contenedores.get(1) == Some(&1);
+        match metodo {
+            "[]" | "pop" => {
+                if es_dict {
+                    Some(2)
+                } else if primero == 0 {
+                    Some(1)
+                } else {
+                    None
+                }
+            }
+            "get" | "setdefault" if es_dict => Some(2),
+            "values" if es_dict => Some(1),
             _ => None,
         }
     }

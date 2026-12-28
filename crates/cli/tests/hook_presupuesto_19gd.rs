@@ -99,12 +99,12 @@ fn seen_names(dir: &Path, session: &str) -> Vec<String> {
 fn hook_budget_is_shared_and_marks_only_attempted_files() {
     let d = project("19gd-presupuesto");
     let command = "cat app/a.py app/b.py app/c.py app/d.py app/e.py app/f.py";
-    // 1 ms cannot finish a view, on any machine. How much ran before the
-    // budget ran out (none or the first file) is the machine's business;
-    // what must hold either way is that the files never attempted are not
-    // marked seen, which the old per-file budget broke for every file.
+    // Whether 1 ms is enough for the first view is the machine's business.
+    // What must hold either way is that the files never attempted are not
+    // marked seen, which a budget per file broke for every file.
+    let only_a = |out: &str| out.is_empty() || out.contains("mcview orientation for app/a.py");
     let out = pre_bash_env(&d.0, "p1", command, &[("MCVIEW_HOOK_TIMEOUT_MS", "1")]);
-    assert!(out.is_empty(), "{out}");
+    assert!(only_a(&out), "{out}");
     let seen = seen_names(&d.0, "p1");
     assert!(seen.len() <= 1, "only the attempted file may be marked: {seen:?}");
     if let Some(one) = seen.first() {
@@ -116,9 +116,7 @@ fn hook_budget_is_shared_and_marks_only_attempted_files() {
     assert!(out.contains(&format!("mcview orientation for {expected}")), "{out}");
 
     // The write attempted first spends the same budget: the read behind
-    // it is never attempted, so it is not marked seen either. A project of
-    // its own: above, `app/a.py` may already have a stored orientation,
-    // which answers even within 1 ms.
+    // it is never attempted, so it is not marked seen either.
     let d = project("19gd-presupuesto-escritura");
     let out = pre_bash_env(
         &d.0,
@@ -126,7 +124,7 @@ fn hook_budget_is_shared_and_marks_only_attempted_files() {
         "cat app/c.py | tee app/a.py",
         &[("MCVIEW_HOOK_TIMEOUT_MS", "1")],
     );
-    assert!(out.is_empty(), "{out}");
+    assert!(only_a(&out), "{out}");
     let seen = seen_names(&d.0, "p2");
     assert!(seen.len() <= 1, "{seen:?}");
     assert!(!seen.iter().any(|n| n == "c.py"), "read not attempted: {seen:?}");

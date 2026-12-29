@@ -50,7 +50,9 @@ Everything below is mcview measuring **itself**, over this very workspace.
 
 Read it against the caveat, not around it: this is structural centrality, and it is *measured*
 not to predict execution (AUC 0.506). `crates/facts/src/display.rs` holding 12% of the mass says
-that almost every command prints through it, not that it is the most important file.
+that almost every command prints through it, not that it is the most important file. Each row
+is a file, with or without declared `[modules]`; without them the text says the rows are files
+(`--modules` is the command that falls back to grouping by directory in that case).
 
 `--orient <target> --flow --mermaid map` gives the neighbourhood — who reaches a target, what
 it reaches, and what every path crosses first:

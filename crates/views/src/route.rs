@@ -221,6 +221,16 @@ pub fn report_weave(weave: &mcview_graph::weave::Weave, outcome: &RouteOutcome) 
                 display(&loc_of(s))
             ));
         }
+        // T-RUST-19GN: name the cut (the `… and N more (full list in
+        // --json)` pattern `--orient` already uses) only when the
+        // terminal list was actually shortened; `--json`/MCP carry
+        // every chokepoint.
+        if r.chokepoints.len() > 12 {
+            f.push(format!(
+                "     … and {} more chokepoints (full list in --json)",
+                r.chokepoints.len() - 12
+            ));
+        }
     } else {
         f.push(
             "  ── no chokepoints: there is no single mandatory step, so today there is \
@@ -239,11 +249,23 @@ pub fn report_weave(weave: &mcview_graph::weave::Weave, outcome: &RouteOutcome) 
                 display(&loc_of(&c.to))
             ));
         }
+        if r.seams.len() > 8 {
+            f.push(format!(
+                "     … and {} more seams (full list in --json)",
+                r.seams.len() - 8
+            ));
+        }
     }
     f.push("\n  ── ONE CONCRETE PATH ── to verify by reading ──".to_owned());
     if let Some(path) = &r.shortest_path {
         for s in path.iter().take(14) {
             f.push(format!("     {}", display(&loc_of(s))));
+        }
+        if path.len() > 14 {
+            f.push(format!(
+                "     … and {} more on the path (full list in --json)",
+                path.len() - 14
+            ));
         }
     }
     f.join("\n") + "\n"

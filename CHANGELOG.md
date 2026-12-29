@@ -13,6 +13,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `inside_loop` in JSON) now also apply to Python, Go and TypeScript/JavaScript,
   not only to Rust.
 
+### Fixed
+
+- `--map` without `[modules]` called its rows folders; the rows are files
+  and the text now says so (`--modules` keeps its directory-grouping note).
+- `--status` named the total but not the `--limit` cut: text now adds
+  `N omitted by --limit (showing X of Y symbols) — raise --limit …`, the
+  same line goes to stderr for `--json` (whose stdout stays the bare
+  array), and `mcview_status` carries it as `symbols_omitted`.
+- `--exists`: when some candidate functions were too small to compare by
+  shape, `nothing similar among the N symbols analyzed` claimed those
+  too. On stdout it now counts both (`… among the C symbols compared by
+  shape (K too small …)`); when everything was compared the sentence is
+  unchanged. `--json` and MCP add `compared`/`not_compared` in that case.
+- `--route` text cut chokepoints (12), seams (8) and the path (14)
+  silently; each cut now ends with `… and N more … (full list in --json)`.
+
 ## [0.7.8] - 2026-12-29
 
 `--orient FILE::FUNCTION` says whether its list of direct users is complete, and

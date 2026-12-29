@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.8] - 2026-12-29
+
+`--orient FILE::FUNCTION` says whether its list of direct users is complete, and
+Rust links more uses through tuples, `match` and `if let`.
+
+The new completeness note was tested with 48 agent runs on three projects. Fewer
+agents repeated the search on their own (5 of 24 with the note, 9 of 24 without
+it), but the difference may be chance (p = 0.14). Answers were as accurate either
+way, and no saving in tokens or time was shown.
+
 ### Added
 
 - `--orient <file>::<function>` says whether other analyzed files write the name

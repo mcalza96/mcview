@@ -1445,6 +1445,7 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
         ambient: Vec::new(),
         reexports: Vec::new(),
         impl_methods: Vec::new(),
+        impl_headers: Vec::new(),
         method_owners,
         cfg_conds,
         macro_uses: Vec::new(),

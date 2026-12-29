@@ -74,7 +74,7 @@
 //! all, absolute cross-crate calls included.
 
 use crate::children_of;
-use mcview_facts::{blank_strings_and_comments, BlockEntry, CfgCond, DeclField, DecoratorEntry, DeferredReceiver, FileFacts, FnReturn, ImplMethod, is_macro_noise, LocaleScope, macro_bare_calls, MacroUse, MethodOwner, PatternReceiver, ReceiverStep, RefSite, SkeletonEntry, StringLit, SymbolFact, TypeAlias};
+use mcview_facts::{blank_strings_and_comments, BlockEntry, CfgCond, DeclField, DecoratorEntry, DeferredReceiver, FileFacts, FnReturn, ImplHeader, ImplMethod, is_macro_noise, LocaleScope, macro_bare_calls, MacroUse, MethodOwner, PatternReceiver, ReceiverStep, RefSite, SkeletonEntry, StringLit, SymbolFact, TypeAlias};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::{Node, Point};
 
@@ -901,8 +901,12 @@ fn type_use_site<'a>(
     // T-RUST-18F (b): el `trait` de `dynamic_type` (`&dyn Trait`) es el
     // uso del trait; el `trait` de `impl_item` (cabecera del impl) sigue
     // excluido por el retorno de arriba.
-    let es_dinamico =
-        parent.kind() == "dynamic_type" && role_field(parent, top) == Some("trait");
+    // T-RUST-19GO (3): `impl Trait` en posición de argumento
+    // (`abstract_type`, pelado o con ruta: `impl crate::red::Tunel`)
+    // cuenta igual que el dinámico; la cabecera del impl no se toca.
+    let es_dinamico = (parent.kind() == "dynamic_type"
+        && role_field(parent, top) == Some("trait"))
+        || parent.kind() == "abstract_type";
     if !es_dinamico
         && matches!(
             role_field(parent, top),
@@ -5182,6 +5186,9 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
     // resolved paths), every `use` binding, and qualified calls inside
     // macro bodies — all in walk order.
     let mut ref_sites: Vec<RefSite> = Vec::new();
+    // T-RUST-19GO rework: cabeceras `impl Trait for Tipo` en su propio
+    // campo; nunca son `ref_sites` (declaran el impl, no usan el trait).
+    let mut impl_headers: Vec<ImplHeader> = Vec::new();
     // T-RUST-19AE retorno (M-722): invocations of macros defined in
     // ANOTHER file of the crate, in walk order (same-file invocations
     // travel as firm `ref_sites` above and are never recorded here).
@@ -5766,6 +5773,52 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                     }
                 }
             }
+            "impl_item" => {
+                // T-RUST-19GO (2) rework: la cabecera `impl Trait for Tipo`
+                // viaja en su propio campo (`impl_headers`), nunca como
+                // `ref_site`: el grafo la recoge para `--orient` — no es
+                // un uso general (no mueve viveza ni aristas) y vale
+                // también con el impl vacío, que `impl_methods` no ve.
+                if let Some(trait_node) = n.child_by_field_name("trait") {
+                    if let Some(segs) = trait_path_segments(trait_node, src) {
+                        if let Some(name) =
+                            segs.last().cloned().filter(|s| !s.is_empty())
+                        {
+                            let tipo = n
+                                .child_by_field_name("type")
+                                .and_then(|ty| {
+                                    trait_path_segments(ty, src)
+                                        .and_then(|s| s.last().cloned())
+                                        .filter(|s| !s.is_empty())
+                                        .or_else(|| {
+                                            crate::walk_nodes(ty)
+                                                .into_iter()
+                                                .find_map(|t| {
+                                                    (t.kind() == "type_identifier")
+                                                        .then(|| text(t, src).to_owned())
+                                                })
+                                                // Primitivo (`impl Trait for u32`).
+                                                .or_else(|| {
+                                                    let t = text(ty, src).trim();
+                                                    (!t.is_empty()
+                                                        && t.len() <= 40
+                                                        && !t.chars().any(char::is_whitespace))
+                                                    .then(|| t.to_owned())
+                                                })
+                                        })
+                                })
+                                .unwrap_or_default();
+                            let path = resolve_site(n, Some(segs));
+                            impl_headers.push(ImplHeader {
+                                line: line_of(n),
+                                trait_name: name,
+                                trait_path: path,
+                                for_type: tipo,
+                            });
+                        }
+                    }
+                }
+            }
             "type_identifier" | "scoped_type_identifier" => {
                 // T-RUST-04Q3 (a): a type in type position (`-> Sesion`,
                 // `sabor: Sabor`, generic arguments, pattern heads) is a
@@ -5820,8 +5873,25 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                 let is_head = top == n
                     || (parent_in(n, &parents) == Some(top)
                         && role_field(top, n) == Some("name"));
-                let in_pattern = parent_in(top, &parents)
-                    .is_some_and(|p| role_field(p, top) == Some("pattern"));
+                // T-RUST-19GO (3): la ruta puede ir dentro de un patrón
+                // tupla/struct (`Modo::Doh(..)`), no solo ser el patrón
+                // entero: se sube solo por nodos de patrón hasta el rol
+                // `pattern`. La guarda de un brazo (`if cond`) no es
+                // patrón, y no se recorre el resto de la función.
+                let mut in_pattern = false;
+                let mut cur = top;
+                while let Some(p) = parent_in(cur, &parents) {
+                    if role_field(p, cur) == Some("pattern") {
+                        in_pattern = true;
+                        break;
+                    }
+                    if !p.kind().ends_with("_pattern")
+                        || p.child_by_field_name("condition") == Some(cur)
+                    {
+                        break;
+                    }
+                    cur = p;
+                }
                 if is_head {
                     if let Some((name, segs)) = expr_use_site(n, src, &parents, &non_use) {
                         // T-RUST-19EF: un identificador pelado (`x`, `x.campo`,
@@ -6030,6 +6100,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         ambient: Vec::new(),
         reexports: Vec::new(),
         impl_methods,
+        impl_headers,
         // T-RUST-19AH: dueño del `impl` y condiciones `cfg` por función.
         method_owners,
         cfg_conds,

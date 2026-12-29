@@ -45,6 +45,16 @@ pub const FRIO: f64 = 1e-12;
 pub const COHESION_MINIMA: f64 = 0.15;
 /// Default number of rows kept per section (`orient`'s `top`).
 pub const DEFAULT_TOP: usize = 8;
+/// T-RUST-19GO (4): firm incoming files named beyond the shown rows.
+pub const MAX_INCOMING_REST: usize = 40;
+
+/// T-RUST-19GO (2): marca de los usos por implementación que el grafo
+/// guarda en `via_uses` (`via` = `impl:<tipo implementado>`): no es un
+/// uso por constante — `--orient` lo lista como uso firme del trait con
+/// motivo «implements …», `--impact` y el conteo de `--status` lo ignoran.
+fn tipo_de_impl(via: &str) -> Option<&str> {
+    via.strip_prefix("impl:")
+}
 
 /// One seam hit: where a literal appears, on which side and of which kind.
 /// Mirror of a `seams.search` tuple `(side, kind, locs)`.
@@ -356,6 +366,194 @@ fn select_qualified<'g>(
             inside
         }
     }
+}
+
+/// Normaliza un segmento escrito para comparar rutas: en Rust el
+/// nombre del crate se escribe con `_` donde el paquete usa `-`
+/// (`mcview-facts` = `mcview_facts`).
+fn norm_seg(s: &str) -> String {
+    s.replace('-', "_")
+}
+
+/// Segmentos de la ruta del archivo, sin la extensión del último
+/// (`crates/facts/src/config.rs` → `[crates, facts, src, config]`).
+fn segs_de_ruta(file: &str) -> Vec<String> {
+    let mut segs: Vec<String> = file
+        .replace('\\', "/")
+        .split('/')
+        .filter(|s| !s.is_empty() && *s != ".")
+        .map(norm_seg)
+        .collect();
+    if let Some(last) = segs.last_mut() {
+        if let Some((stem, _ext)) = last.rsplit_once('.') {
+            if !stem.is_empty() {
+                *last = stem.to_owned();
+            }
+        }
+    }
+    segs
+}
+
+/// Dónde vive un candidato para calzar el prefijo de la consulta: el
+/// directorio de su crate (`""` en el paquete raíz), los segmentos de
+/// su módulo dentro del crate y los de su ruta de archivo. El módulo
+/// definidor (`symmod`, que el grafo ya calculó) manda; sin él se
+/// reutiliza el de `reexports` (`modulo_de_rel`/`crate_dir_de_rel`),
+/// que conoce los paquetes y sus directorios.
+struct ModuloCand {
+    dir: String,
+    modulo: Vec<String>,
+    ruta: Vec<String>,
+}
+
+fn modulo_cand(graph: &Graph, cand: &crate::graph::Symbol) -> ModuloCand {
+    let ruta = segs_de_ruta(&cand.file);
+    if let Some(sm) = graph.symmod.get(&cand.id).filter(|s| !s.is_empty()) {
+        let segs: Vec<String> = sm.split("::").filter(|s| !s.is_empty()).map(norm_seg).collect();
+        let dirs: BTreeSet<String> = graph.crate_names.values().map(|d| norm_seg(d)).collect();
+        if !dirs.is_empty()
+            && segs.first().is_some_and(|f| dirs.contains(f))
+        {
+            let mut segs = segs.into_iter();
+            let dir = segs.next().unwrap_or_default();
+            return ModuloCand {
+                dir,
+                modulo: segs.collect(),
+                ruta,
+            };
+        }
+        return ModuloCand {
+            dir: String::new(),
+            modulo: segs,
+            ruta,
+        };
+    }
+    let rel = mcview_graph::reexports::modulo_de_rel(&cand.file);
+    match mcview_graph::reexports::crate_dir_de_rel(&cand.file) {
+        Some(d) => {
+            let dir = norm_seg(d);
+            let modulo: Vec<String> = match rel.first() {
+                Some(first) if norm_seg(first) == dir => rel[1..].to_vec(),
+                _ => rel,
+            };
+            ModuloCand {
+                dir,
+                modulo: modulo.into_iter().map(|s| norm_seg(&s)).collect(),
+                ruta,
+            }
+        }
+        None => ModuloCand {
+            dir: String::new(),
+            modulo: rel.into_iter().map(|s| norm_seg(&s)).collect(),
+            ruta,
+        },
+    }
+}
+
+/// ¿`r` aparece en `m` en orden, saltando segmentos? Es la omisión de
+/// módulos intermedios de una reexportación (`mcview_facts::Config`
+/// por `mcview_facts::config::Config`).
+fn es_subsecuencia(r: &[String], m: &[String]) -> bool {
+    let mut it = m.iter();
+    r.iter().all(|x| it.any(|y| y == x))
+}
+
+/// ¿El resto escrito (ya sin el primer segmento validador) calza con
+/// el candidato? Vale la ruta del módulo o del archivo, una parte
+/// final de cualquiera de las dos y, solo si `omitir`, la omisión de
+/// módulos intermedios.
+fn calza_resto(r: &[String], mc: &ModuloCand, omitir: bool) -> bool {
+    if r.is_empty() {
+        return omitir || mc.modulo.is_empty();
+    }
+    r == mc.modulo.as_slice()
+        || mc.modulo.ends_with(r)
+        || (!mc.modulo.is_empty() && r.ends_with(mc.modulo.as_slice()))
+        || r == mc.ruta.as_slice()
+        || mc.ruta.ends_with(r)
+        || r.ends_with(mc.ruta.as_slice())
+        || (omitir
+            && (es_subsecuencia(r, &mc.modulo) || es_subsecuencia(r, &mc.ruta)))
+}
+
+/// ¿`cand` es del tipo/trait `owner` según el dueño real que el
+/// extractor calculó? `dueno` (de `method_owners`) manda cuando está;
+/// sin él, el trait que lo envuelve según `impl_methods`
+/// (`impl_traits`, la declaración del propio trait). Sin dueño
+/// conocido no calza: nunca se adivina por el archivo.
+fn dueno_real_calza(graph: &Graph, cand: &crate::graph::Symbol, owner: &str) -> bool {
+    if let Some(d) = graph.dueno.get(&cand.id) {
+        return d == owner;
+    }
+    graph
+        .impl_traits
+        .get(&cand.id)
+        .is_some_and(|ts| ts.iter().any(|t| t == owner))
+}
+
+/// T-RUST-19GO (5) rework: los símbolos que nombra una consulta
+/// calificada sin archivo — `Tipo::método`, `módulo::fn`,
+/// `módulo::Tipo`, `crate::…`, `crate_nombre::…::Tipo::método`. El
+/// último segmento busca el símbolo; si el penúltimo empieza en
+/// mayúscula es el tipo dueño (validado contra el dueño real) y el
+/// resto, el prefijo de módulo. El primer segmento del prefijo debe
+/// ser `crate`, el nombre real de un crate del workspace (`-` y `_`
+/// equivalentes) o un módulo de la ruta del candidato; con el nombre
+/// del crate delante el resto calza dentro de ese crate aunque omita
+/// módulos intermedios. Vacío si nada calza (el llamador sigue al
+/// error de hoy, nunca a otro símbolo de igual nombre); si calzan
+/// varios, quedan todos.
+fn matches_por_nombre_calificado<'g>(graph: &'g Graph, obj: &str) -> Vec<&'g crate::graph::Symbol> {
+    let segs: Vec<&str> = obj.split("::").collect();
+    if segs.len() < 2 || segs.iter().any(|s| s.is_empty()) {
+        return Vec::new();
+    }
+    let (qual, last) = segs.split_at(segs.len() - 1);
+    let last = last[0];
+    let mut named: Vec<&crate::graph::Symbol> = graph
+        .symbols
+        .iter()
+        .filter(|s| s.name == last)
+        .collect();
+    let owner = qual.last().copied().filter(|q| {
+        q.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_uppercase())
+    });
+    let prefix: Vec<String> = match owner {
+        Some(_) => qual[..qual.len() - 1].iter().map(|s| norm_seg(s)).collect(),
+        None => qual.iter().map(|s| norm_seg(s)).collect(),
+    };
+    named.retain(|s| {
+        if let Some(owner) = owner {
+            if !dueno_real_calza(graph, s, owner) {
+                return false;
+            }
+        }
+        if prefix.is_empty() {
+            return true;
+        }
+        let mc = modulo_cand(graph, s);
+        let first = prefix[0].as_str();
+        if first == "crate" {
+            return calza_resto(&prefix[1..], &mc, true);
+        }
+        if let Some(dir) = graph.crate_names.get(first) {
+            return norm_seg(dir) == mc.dir && calza_resto(&prefix[1..], &mc, true);
+        }
+        // Sin nombre de crate: el primer segmento debe ser un módulo
+        // de la ruta del propio candidato.
+        if mc
+            .modulo
+            .iter()
+            .chain(mc.ruta.iter())
+            .any(|m| m == first)
+        {
+            return calza_resto(&prefix, &mc, false);
+        }
+        false
+    });
+    named
 }
 
 impl ResolvedTarget {
@@ -953,6 +1151,50 @@ fn resolve_inner(
         }
     }
 
+    // T-RUST-19GO (5): consulta calificada sin archivo (`Tipo::método`,
+    // `módulo::Tipo`, `crate::…`). `archivo::símbolo` ya tuvo su turno
+    // arriba (0.4) y conserva la prioridad; si nada calza con el
+    // calificador, se sigue el curso de hoy y nunca se responde sobre
+    // otro símbolo de igual nombre. Con varias definiciones calzando,
+    // quedan todas como choices (el nombre repetido de hoy).
+    if obj.contains("::") {
+        let selected = matches_por_nombre_calificado(graph, obj);
+        if !selected.is_empty() {
+            let mut kept: Vec<&crate::graph::Symbol> = Vec::new();
+            let mut left_out: Vec<&crate::graph::Symbol> = Vec::new();
+            for s in &selected {
+                if cfg.is_external(&s.file) {
+                    left_out.push(s);
+                } else {
+                    kept.push(s);
+                }
+            }
+            if kept.is_empty() {
+                kept = left_out;
+                left_out = Vec::new();
+            }
+            let choice = |s: &crate::graph::Symbol| SymbolChoice {
+                file: s.file.clone(),
+                name: s.name.clone(),
+                line: s.line,
+                product: !cfg.is_external(&s.file),
+            };
+            let ids: BTreeSet<String> =
+                kept.iter().map(|s| s.id.clone()).collect();
+            let files: BTreeSet<String> =
+                kept.iter().map(|s| s.file.clone()).collect();
+            return ResolveOutcome::Target(ResolvedTarget {
+                kind: "symbol".to_owned(),
+                name: obj.to_owned(),
+                files: files.into_iter().collect(),
+                symbol_ids: Some(ids.into_iter().collect()),
+                seam: None,
+                choices: kept.iter().map(|s| choice(s)).collect(),
+                excluded: left_out.iter().map(|s| choice(s)).collect(),
+            });
+        }
+    }
+
     // 1 — declared module (exact, then by prefix).
     for name in cfg.modules.keys() {
         if fold(name) == plegado {
@@ -1219,6 +1461,7 @@ where
 {
     let index: BTreeMap<&str, &crate::graph::Symbol> =
         graph.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+    let idx = graph.index();
     let mut users: BTreeSet<&str> = BTreeSet::new();
     let mut production: BTreeSet<&str> = BTreeSet::new();
     for (origin, destinations) in &graph.strong_edges {
@@ -1227,6 +1470,11 @@ where
         };
         for destination in destinations {
             if destination == origin || !targets.contains(destination) {
+                continue;
+            }
+            // T-RUST-19GO (1): un enlace de viveza sin sitio real no
+            // cuenta como uso (la ficha ya lo aparta a `linked`).
+            if only_a_link(graph, &idx, origin, destination) {
                 continue;
             }
             users.insert(so.file.as_str());
@@ -1242,6 +1490,21 @@ where
         users.insert(origin.as_str());
         if origen_es_producto(graph, &index, cfg, origin, targets, test_sym) {
             production.insert(origin.as_str());
+        }
+    }
+    // T-RUST-19GO (2): implementar el trait es uso firme en `--orient`.
+    for (target, filas) in &graph.via_uses {
+        if !targets.contains(target.as_str()) {
+            continue;
+        }
+        for f in filas {
+            if tipo_de_impl(&f.via).is_none() {
+                continue;
+            }
+            users.insert(f.file.as_str());
+            if origen_es_producto(graph, &index, cfg, &f.file, targets, test_sym) {
+                production.insert(f.file.as_str());
+            }
         }
     }
     (users.len(), production.len())
@@ -1298,6 +1561,30 @@ pub fn neighbors(
     let mut outgoing: BTreeMap<String, (f64, f64)> = BTreeMap::new();
     let mut firm_incoming: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
+    // T-RUST-19GO (1+2): el trait de cada implementación (canal
+    // `impl:` de `via_uses`) y cuántas entradas sintéticas trae cada
+    // par. El enlace trait→método que `enlazar_impl_trait_19m` crea
+    // para la viveza no cuenta como uso en ningún sentido; si entre
+    // los dos archivos hay además un uso real, su peso queda.
+    let impl_files: BTreeMap<String, BTreeSet<String>> = graph
+        .via_uses
+        .iter()
+        .filter_map(|(trait_id, filas)| {
+            let files: BTreeSet<String> = filas
+                .iter()
+                .filter(|f| tipo_de_impl(&f.via).is_some())
+                .map(|f| f.file.clone())
+                .collect();
+            (!files.is_empty()).then_some((trait_id.clone(), files))
+        })
+        .collect();
+    let mut sinteticos: BTreeMap<(String, String), usize> = BTreeMap::new();
+    for (o, es) in &graph.synthetic_call_order {
+        for (_, t) in es {
+            *sinteticos.entry((o.clone(), t.clone())).or_default() += 1;
+        }
+    }
+
     for w in &graph.weights {
         let origin = w.origin.as_str();
         let target_node = w.target.as_str();
@@ -1305,6 +1592,19 @@ pub fn neighbors(
         let d_inside = inside.contains(target_node);
         if o_dentro == d_inside {
             continue; // interno, o ajeno al target
+        }
+        let mut peso = w.weight;
+        if let Some(archivos_impl) = impl_files.get(origin) {
+            if archivos_impl.contains(&file_of(target_node)) {
+                if let Some(n) =
+                    sinteticos.get(&(origin.to_owned(), target_node.to_owned()))
+                {
+                    peso = (peso - *n as f64).max(0.0);
+                }
+            }
+        }
+        if peso <= 0.0 {
+            continue;
         }
         let unambiguous = firme(graph, origin, target_node);
         let (side, seen) = if d_inside {
@@ -1317,14 +1617,51 @@ pub fn neighbors(
             seen.push(other.clone());
             (0.0, 0.0)
         });
-        e.0 += w.weight;
+        e.0 += peso;
         if unambiguous {
-            e.1 += w.weight;
+            e.1 += peso;
             if d_inside {
                 firm_incoming
                     .entry(other.clone())
                     .or_default()
                     .insert(origin.to_owned());
+            }
+        }
+    }
+
+    // T-RUST-19GO (2) rework: implementar cuenta como uso firme entre
+    // el archivo del impl y el del trait (1.0 por archivo), en los dos
+    // sentidos según el lado del target: la fila entra cuando el trait
+    // está en `inside` (no cuando su archivo está en `files`), y el
+    // archivo del impl ve al trait en «de qué depende» cuando el impl
+    // está en el target y el trait no. No mueve la viveza.
+    for (trait_id, archivos) in &impl_files {
+        let Some(tsym) = index.get(trait_id.as_str()) else {
+            continue;
+        };
+        let trait_dentro = inside.contains(trait_id);
+        for archivo in archivos {
+            if trait_dentro {
+                if files.contains(archivo) {
+                    continue;
+                }
+                let e = incoming.entry(archivo.clone()).or_insert_with(|| {
+                    seen_in.push(archivo.clone());
+                    (0.0, 0.0)
+                });
+                e.0 += 1.0;
+                e.1 += 1.0;
+                firm_incoming
+                    .entry(archivo.clone())
+                    .or_default()
+                    .insert(archivo.clone());
+            } else if files.contains(archivo) && !files.contains(&tsym.file) {
+                let e = outgoing.entry(tsym.file.clone()).or_insert_with(|| {
+                    seen_out.push(tsym.file.clone());
+                    (0.0, 0.0)
+                });
+                e.0 += 1.0;
+                e.1 += 1.0;
             }
         }
     }
@@ -2561,6 +2898,12 @@ pub struct OrientBrief {
     pub outgoing_total: usize,
     pub incoming_ambiguous: usize,
     pub outgoing_ambiguous: usize,
+    /// T-RUST-19GO (4): rutas de los demás archivos firmes de
+    /// `incoming` tras las filas mostradas, solo la ruta, hasta
+    /// [`MAX_INCOMING_REST`] (el resto lo dice `incoming_total`).
+    /// Omitido del JSON cuando está vacío.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub incoming_rest: Vec<String>,
     pub duplicates: Vec<DuplicateRow>,
     /// Divergent homonyms touching the target (T-RUST-18N): same name
     /// in 2+ files, grouped by body shape. Empty when the caller did
@@ -2887,6 +3230,13 @@ where
             )) {
                 continue;
             }
+            // T-RUST-19GO (2): fila de implementación — solo `--orient`
+            // (con prueba); `--impact` pasa sin prueba y no la ve, así
+            // su cadena queda intacta.
+            let tipo_impl = tipo_de_impl(&vu.via);
+            if tipo_impl.is_some() && prueba.is_none() {
+                continue;
+            }
             let product = if !vu.origin.is_empty() {
                 idx.get(vu.origin.as_str())
                     .map(|o| es_producto(cfg, o, test_sym))
@@ -2911,15 +3261,26 @@ where
                 ),
                 None => (String::new(), String::new()),
             };
+            let (motivo, via_sale, symbol_sale) = match tipo_impl {
+                Some(tipo) => {
+                    let m = if tipo.is_empty() {
+                        format!("implements {}", s.name)
+                    } else {
+                        format!("implements {} for {}", s.name, tipo)
+                    };
+                    (m, String::new(), String::new())
+                }
+                None => (motivo, vu.via.clone(), vu.symbol.clone()),
+            };
             uses.push(FirmUse {
                 u: SymbolUse {
-                    symbol: vu.symbol.clone(),
+                    symbol: symbol_sale,
                     file: vu.file.clone(),
                     line: vu.line,
                     product,
                     same_file: vu.file == s.file,
                     module_ref: vu.origin.is_empty(),
-                    via: vu.via.clone(),
+                    via: via_sale,
                     text: texto,
                     why: motivo,
                 },
@@ -3331,6 +3692,11 @@ where
         };
         for vu in filas {
             if !vu.origin.is_empty() && vu.origin == *dest {
+                continue;
+            }
+            // T-RUST-19GO (2): la implementación no es prueba de
+            // `--status` (la viveza no cambia).
+            if tipo_de_impl(&vu.via).is_some() {
                 continue;
             }
             let producto = if !vu.origin.is_empty() {
@@ -4210,6 +4576,15 @@ where
         Some(ids) => firm_users_of_symbols(graph, ids, cfg, test_sym),
         None => firm_users_of_files(graph, &v, &index, &inside, cfg, test_sym),
     };
+    // T-RUST-19GO (4): tras las filas mostradas, los demás archivos
+    // firmes por su ruta (hasta el tope); `incoming` no cambia.
+    let incoming_rest: Vec<String> = v
+        .incoming
+        .iter()
+        .skip(top)
+        .take(MAX_INCOMING_REST)
+        .map(|r| r.file.clone())
+        .collect();
 
     Ok(OrientBrief {
         target: target_node.name.clone(),
@@ -4231,6 +4606,7 @@ where
         outgoing: v.outgoing.into_iter().take(top).collect(),
         incoming_ambiguous: v.incoming_ambiguous,
         outgoing_ambiguous: v.outgoing_ambiguous,
+        incoming_rest,
         duplicates: dups
             .map(|d| duplicates_of_target(d, &files, top, generated))
             .unwrap_or_default(),

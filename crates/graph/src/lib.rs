@@ -18,7 +18,10 @@ mod delta;
 mod edge_store;
 mod intern;
 mod receptor;
-mod reexports;
+/// Lectura de `use`/reexportaciones y paquetes del workspace
+/// (T-RUST-19GO rework: las vistas reutilizan de aquí el directorio de
+/// cada paquete y el módulo de cada archivo; el resto sigue crate-only).
+pub mod reexports;
 mod resolve_index;
 mod valores;
 
@@ -401,6 +404,14 @@ pub struct Graph {
     /// (since 0.7.0). Un import de `b` resuelve así a `a`, también a
     /// través de archivos que reexportan.
     pub export_aliases: BTreeMap<String, BTreeMap<String, String>>,
+    /// Nombre escrito de un crate del workspace ya normalizado
+    /// (`-`→`_`): el del paquete, el de su directorio y el de su
+    /// biblioteca `[lib]`, todos → directorio del paquete normalizado
+    /// (`""` = paquete raíz). Sale del `nombre_a_dir` que `RsCtx::load`
+    /// arma desde los `Cargo.toml` (vía `reexports`); lo consume la
+    /// vista de `--orient` para validar el primer segmento de una
+    /// consulta calificada. Vacío sin contexto Rust cargado.
+    pub crate_names: BTreeMap<String, String>,
     /// (archivo, nombre) ambientales (T-RUST-19C): `declare global` /
     /// `declare module`, visibles desde cualquier módulo.
     pub ambient: BTreeSet<(String, String)>,
@@ -2481,6 +2492,11 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     } else {
         None
     };
+    // T-RUST-19GO rework: el mapa nombre-de-crate → directorio que el
+    // contexto ya conoce viaja en el grafo para la vista.
+    if let Some(ctx) = &rs_ctx {
+        g.crate_names = ctx.nombre_a_dir.clone();
+    }
     // T-RUST-19EU: el mapa de módulos reales (`#[path]`) se carga aparte
     // de los crates del workspace: vale también sin árbol `crates/`.
     if let Some(ctx) = rs_ctx.as_mut() {
@@ -2711,6 +2727,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         if !impl_por_archivo.is_empty() {
             enlazar_impl_trait_19m(&mut g, &impl_por_archivo, cfg);
         }
+        enlazar_impl_usos_19go(&mut g, facts_by_file, cfg);
     }
     // T-RUST-19C (1): las aristas de producto a símbolos del área `test`
     // no cuentan en alcance ni peso: se podan al construir, en todos los
@@ -4383,6 +4400,54 @@ fn enlazar_impl_trait_19m(
     }
     for (src, linea, dst) in enlaces_impl {
         enlazar_sintetica(g, &src, linea, &dst);
+    }
+}
+
+/// T-RUST-19GO (2): implementar un trait cuenta en `--orient` como uso
+/// firme del trait por el archivo del `impl`, sin ser una arista: viaja
+/// en `via_uses` marcado `impl:<tipo>` (la vista lo separa de los usos
+/// por constante y no entra a viveza, masa ni `use_tally`). Solo si el
+/// trait se identifica sin ambigüedad (la misma regla de
+/// [`trait_defs_vinculados`], exigiendo un único destino); la cabecera
+/// llega en `impl_headers` del extractor (su campo propio, nunca un
+/// `ref_site`), también con el impl vacío. Los traits externos no
+/// tienen definición que nombrar.
+fn enlazar_impl_usos_19go(
+    g: &mut Graph,
+    facts_by_file: &BTreeMap<String, FileFacts>,
+    cfg: &Config,
+) {
+    let mut filas: Vec<(String, ViaUse)> = Vec::new();
+    for (rel, facts) in facts_by_file {
+        if !archivo_es_de(cfg, rel, "rust") {
+            continue;
+        }
+        for s in &facts.impl_headers {
+            if s.trait_name.is_empty() {
+                continue;
+            }
+            let defs = trait_defs_vinculados(g, rel, &s.trait_name, &s.trait_path);
+            if defs.len() != 1 {
+                continue;
+            }
+            filas.push((
+                defs[0].clone(),
+                ViaUse {
+                    origin: String::new(),
+                    symbol: String::new(),
+                    file: rel.clone(),
+                    line: s.line,
+                    via: format!("impl:{}", s.for_type),
+                },
+            ));
+        }
+    }
+    for (target, fila) in filas {
+        g.via_uses.entry(target).or_default().push(fila);
+    }
+    for rows in g.via_uses.values_mut() {
+        rows.sort();
+        rows.dedup();
     }
 }
 

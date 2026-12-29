@@ -138,6 +138,27 @@ pub struct Graph {
     /// that file names the target. Same in-memory-only rule as above.
     #[serde(skip)]
     pub const_member_lines: BTreeMap<String, BTreeMap<String, u32>>,
+    /// Mirror of `mcview_graph::Graph::dueno` (T-RUST-19GO rework):
+    /// id de método → nombre del tipo dueño que el extractor ya calculó
+    /// (`method_owners`). In-memory like `via_uses`: never serialized
+    /// into the exported graph; the derived blob carries it since v8.
+    #[serde(skip)]
+    pub dueno: BTreeMap<String, String>,
+    /// Mirror of `mcview_graph::Graph::impl_traits` (T-RUST-19GO
+    /// rework): id de método → traits de los `impl Trait for _` que lo
+    /// envuelven (`impl_methods`). Same in-memory rule as `dueno`.
+    #[serde(skip)]
+    pub impl_traits: BTreeMap<String, Vec<String>>,
+    /// Mirror of `mcview_graph::Graph::symmod` (T-RUST-19GO rework):
+    /// id de símbolo → ruta calificada de su módulo definidor. Same
+    /// in-memory rule as `dueno`.
+    #[serde(skip)]
+    pub symmod: BTreeMap<String, String>,
+    /// Mirror of `mcview_graph::Graph::crate_names` (T-RUST-19GO
+    /// rework): nombre escrito de crate normalizado → directorio del
+    /// paquete normalizado (`""` = raíz). Same in-memory rule.
+    #[serde(skip)]
+    pub crate_names: BTreeMap<String, String>,
     pub roots: Vec<String>,
     pub product_roots: Vec<String>,
     pub reasons: BTreeMap<String, i64>,

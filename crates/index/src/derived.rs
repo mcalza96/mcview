@@ -372,6 +372,17 @@ pub(crate) fn to_views_graph(g: mcview_graph::Graph) -> ViewsGraph {
             })
             .collect(),
         const_member_lines: g.const_member_lines,
+        // T-RUST-19GO rework: el dueño real de cada método, sus traits
+        // de impl, el módulo definidor y los crates del workspace se
+        // acarrean tal cual para las consultas calificadas de `--orient`.
+        dueno: g.dueno,
+        impl_traits: g
+            .impl_traits
+            .into_iter()
+            .map(|(k, v)| (k, set_to_sorted(v)))
+            .collect(),
+        symmod: g.symmod,
+        crate_names: g.crate_names,
         roots: g.roots.into_iter().collect(),
         product_roots: g.product_roots.into_iter().collect(),
         reasons: g.reasons,

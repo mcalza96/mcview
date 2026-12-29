@@ -208,8 +208,78 @@ fn a_views_graph() -> Graph {
             })
             .collect(),
         const_member_lines: g.const_member_lines.clone(),
+        dueno: g.dueno.clone(),
+        impl_traits: g
+            .impl_traits
+            .iter()
+            .map(|(k, v)| (k.clone(), set_to_vec(v)))
+            .collect(),
+        symmod: g.symmod.clone(),
+        crate_names: g.crate_names.clone(),
         pagerank: Vec::new(),
     }
+}
+
+#[test]
+fn vecino_impl_entra_por_el_trait_en_inside_no_por_su_archivo() {
+    // T-RUST-19GO rework (punto 5): la fila por implementación de
+    // `neighbors` se decide por el trait en `inside`, no por el archivo
+    // del trait en `files`.
+    let rasgo = "base.rs:1:RasgoVecino";
+    let graph = Graph {
+        symbols: vec![
+            Symbol {
+                id: rasgo.to_owned(),
+                name: "RasgoVecino".to_owned(),
+                kind: "type".to_owned(),
+                file: "base.rs".to_owned(),
+                line: 1,
+                end: 2,
+            },
+            Symbol {
+                id: "impl.rs:1:CosaVecina".to_owned(),
+                name: "CosaVecina".to_owned(),
+                kind: "type".to_owned(),
+                file: "impl.rs".to_owned(),
+                line: 1,
+                end: 4,
+            },
+        ],
+        via_uses: BTreeMap::from([(
+            rasgo.to_owned(),
+            vec![mcview_views::graph::ViaUse {
+                origin: String::new(),
+                symbol: String::new(),
+                file: "impl.rs".to_owned(),
+                line: 3,
+                via: "impl:CosaVecina".to_owned(),
+            }],
+        )]),
+        ..Graph::default()
+    };
+    let con_trait: BTreeSet<String> = [rasgo.to_owned()].into_iter().collect();
+    let n = neighbors(
+        &graph,
+        &con_trait,
+        &BTreeSet::new(),
+        &BTreeMap::new(),
+    );
+    let entrantes: Vec<&str> = n.incoming.iter().map(|r| r.file.as_str()).collect();
+    assert!(
+        entrantes.contains(&"impl.rs"),
+        "con el trait en inside entra el impl aunque su archivo no esté en files: {entrantes:?}"
+    );
+    let n = neighbors(
+        &graph,
+        &BTreeSet::new(),
+        &["base.rs".to_owned()].into_iter().collect(),
+        &BTreeMap::new(),
+    );
+    let entrantes: Vec<&str> = n.incoming.iter().map(|r| r.file.as_str()).collect();
+    assert!(
+        !entrantes.contains(&"impl.rs"),
+        "con solo el archivo en files (trait fuera de inside) no entra: {entrantes:?}"
+    );
 }
 
 #[test]

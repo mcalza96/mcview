@@ -109,8 +109,11 @@ pub const PY_IMPORT_PATH_PREFIX: &str = "<py-import>:";
 
 /// Valor de `RefSite::origin` (T-RUST-19GT) que marca, en la fila
 /// Python, la propia sentencia `import`/`from … import …` cuando vive
-/// dentro de una función (no a nivel de archivo ni de clase): el
-/// grafo la enlaza igual que hoy (la arista no cambia), pero la anota
+/// dentro de una función (no a nivel de archivo ni de clase); el
+/// extractor de Rust reutiliza la misma marca para el `use` dentro
+/// de una función desde T-RUST-19GU (no a nivel de archivo ni de
+/// `mod`). El grafo la enlaza igual que hoy (la arista no cambia),
+/// pero la anota
 /// como sitio de import, no como uso real del nombre, para que
 /// `--orient`/`--impact` no la cuenten como uso firme cuando la
 /// función nunca usa lo importado.
@@ -171,9 +174,10 @@ pub struct RefSite {
     /// o método con retorno declarado), `self`, `trait` (borde `dyn`,
     /// genérico acotado o `impl Trait`) o `field` (campo de patrón
     /// tipado en este archivo). `""` en todo lo demás (ruta escrita,
-    /// nombre pelado, otros lenguajes): el grafo decide ahí. En Python,
-    /// [`PY_IMPORT_STMT_ORIGIN`] marca la sentencia de import dentro de
-    /// una función (T-RUST-19GT). Excepción
+    /// nombre pelado, otros lenguajes): el grafo decide ahí. En Python
+    /// y en Rust, [`PY_IMPORT_STMT_ORIGIN`] marca la sentencia de
+    /// import dentro de una función (T-RUST-19GT/T-RUST-19GU).
+    /// Excepción
     /// T-RUST-19FG: en la fila TypeScript, `"object-key"` marca la clave
     /// de un par de objeto literal (`{ ok: true }`), que no es uso de
     /// ningún símbolo; el grafo omite ese sitio entero. Se omite si

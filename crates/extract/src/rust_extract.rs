@@ -74,7 +74,7 @@
 //! all, absolute cross-crate calls included.
 
 use crate::children_of;
-use mcview_facts::{blank_strings_and_comments, BlockEntry, CfgCond, DeclField, DecoratorEntry, DeferredReceiver, FileFacts, FnReturn, ImplHeader, ImplMethod, is_macro_noise, LocaleScope, macro_bare_calls, MacroUse, MethodOwner, PatternReceiver, ReceiverStep, RefSite, SkeletonEntry, StringLit, SymbolFact, TypeAlias};
+use mcview_facts::{blank_strings_and_comments, BlockEntry, CfgCond, DeclField, DecoratorEntry, DeferredReceiver, FileFacts, FnReturn, ImplHeader, ImplMethod, is_macro_noise, LocaleScope, macro_bare_calls, MacroUse, MethodOwner, PatternReceiver, PY_IMPORT_STMT_ORIGIN, ReceiverStep, RefSite, SkeletonEntry, StringLit, SymbolFact, TypeAlias};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::{Node, Point};
 
@@ -3344,6 +3344,100 @@ fn use_argument(node: Node) -> Option<Node> {
     })
 }
 
+/// T-RUST-19GU: un `use` dentro de una función, candidato a llevar la
+/// marca de sentencia de import (la misma de 19GT en Python): índice
+/// de su sitio en `ref_sites`, nombre que liga, ruta resuelta escrita,
+/// línea del `use`, rango del bloque que lo contiene y rango de la
+/// función envolvente más interna que lo contiene.
+struct UsoLocalRegistrado {
+    sitio: usize,
+    nombre: String,
+    ruta: String,
+    linea: u32,
+    ambito_linea: u32,
+    ambito_fin: u32,
+    ambito_id: usize,
+    fn_linea: u32,
+    fn_fin: u32,
+    fn_nombre: String,
+    fn_id: usize,
+}
+
+/// T-RUST-19GU: `(función envolvente, bloque del `use`)` si el `use`
+/// vive en el cuerpo de una función sin pasar por un `mod` (a nivel
+/// de archivo o de `mod` no se anota, como hoy), no es `pub use` y
+/// no lleva `#[cfg]` (esas dudas quedan firmes como hoy).
+fn uso_local_candidato<'a>(
+    node: Node<'a>,
+    src: &str,
+    parents: &HashMap<usize, Node<'a>>,
+) -> Option<(Node<'a>, Node<'a>)> {
+    if children_of(node)
+        .iter()
+        .any(|c| c.kind() == "visibility_modifier")
+    {
+        return None;
+    }
+    if preceding_attr_items(node).iter().any(|a| {
+        let t = text(*a, src);
+        t.contains("cfg(") || t.contains("cfg_attr")
+    }) {
+        return None;
+    }
+    let mut ambito: Option<Node> = None;
+    let mut cur = node;
+    while let Some(p) = parent_in(cur, parents) {
+        match p.kind() {
+            "block" if ambito.is_none() => ambito = Some(p),
+            "mod_item" | "source_file" => return None,
+            "function_item" => return ambito.map(|a| (p, a)),
+            _ => {}
+        }
+        cur = p;
+    }
+    None
+}
+
+/// T-RUST-19GU: si `node` está en posición de trait (cota genérica
+/// `<T: Marca>` o cabecera `impl Marca for …` dentro de una
+/// función): el nombre se lee ahí; la cabecera del `impl` no deja
+/// sitio propio en la pasada de lecturas.
+fn es_posicion_trait(node: Node, parents: &HashMap<usize, Node>) -> bool {
+    let mut cur = node;
+    while let Some(p) = parent_in(cur, parents) {
+        match p.kind() {
+            "trait_bounds" => return true,
+            "impl_item" if role_field(p, cur) == Some("trait") => return true,
+            "source_file" => return false,
+            _ => {}
+        }
+        cur = p;
+    }
+    false
+}
+
+/// T-RUST-19GU: si `node` desciende del bloque `ambito_id` sin cruzar
+/// a la función `fn_id` (las firmas de la propia función quedan
+/// fuera; las anidadas dentro del bloque quedan dentro).
+fn dentro_de_ambito(
+    node: Node,
+    ambito_id: usize,
+    fn_id: usize,
+    parents: &HashMap<usize, Node>,
+) -> bool {
+    let mut cur = node;
+    while let Some(p) = parent_in(cur, parents) {
+        if p.id() == ambito_id {
+            return true;
+        }
+        if p.id() == fn_id {
+            return false;
+        }
+        cur = p;
+    }
+    false
+}
+
 /// `(bound name, written segments)` pairs one `use` brings in, `as`-aware
 /// and group-aware (`use a::{b::{c, d}, e};` binds `c`, `d`, `e`). Globs
 /// (`*`) bind nothing listable and are skipped — the bridge stays
@@ -5204,6 +5298,12 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
     // `local_bindings` por función, calculado en el primer sitio que lo pide
     // y reusado por el resto de los sitios de esa misma función.
     let mut local_bindings_memo: HashMap<usize, LocalBindings> = HashMap::new();
+    // T-RUST-19GU: sitios de `use` (todos, para no contarlos como
+    // lecturas) y los candidatos dentro de una función, que al cerrar
+    // el recorrido llevan la marca de sentencia de import con las
+    // lecturas que este extractor halló, como 19GT en Python.
+    let mut sitios_use: BTreeSet<usize> = BTreeSet::new();
+    let mut usos_locales: Vec<UsoLocalRegistrado> = Vec::new();
     for &n in &nodes {
         match n.kind() {
             "call_expression" => {
@@ -5491,15 +5591,39 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                             continue;
                         }
                         let path = resolve_site(n, Some(written));
+                        let sitio = ref_sites.len();
                         ref_sites.push(RefSite {
                             is_call: false,
                             line: line_of(n),
-                            name: bound,
+                            name: bound.clone(),
                             fuerza: 1.0,
                             lexico: true,
-                            path,
+                            path: path.clone(),
                             origin: String::new(),
                         });
+                        sitios_use.insert(sitio);
+                        // T-RUST-19GU: la marca se pone al cerrar el
+                        // recorrido, cuando ya están todas las lecturas.
+                        if let Some((fn_node, ambito)) =
+                            uso_local_candidato(n, src, &parents)
+                        {
+                            usos_locales.push(UsoLocalRegistrado {
+                                sitio,
+                                nombre: bound,
+                                ruta: path,
+                                linea: line_of(n),
+                                ambito_linea: line_of(ambito),
+                                ambito_fin: end_of(ambito),
+                                ambito_id: ambito.id(),
+                                fn_linea: line_of(fn_node),
+                                fn_fin: end_of(fn_node),
+                                fn_nombre: fn_node
+                                    .child_by_field_name("name")
+                                    .map(|m| text(m, src).to_owned())
+                                    .unwrap_or_default(),
+                                fn_id: fn_node.id(),
+                            });
+                        }
                     }
                 }
             }
@@ -5966,6 +6090,192 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                 }
             }
             _ => {}
+        }
+    }
+
+    // T-RUST-19GU: marca de sentencia de import para cada `use`
+    // dentro de una función, con las lecturas del nombre que liga.
+    // Lectura: otro sitio ya calculado con el mismo nombre y la
+    // misma ruta resuelta, léxico, dentro del bloque del `use` (las
+    // llamadas por método y los nombres sombreados ya quedaron
+    // fuera o sin ruta en esa pasada), más suplementos que esa
+    // pasada no deja como sitio: un nombre en posición de trait
+    // (cota genérica o cabecera de `impl`), el nombre de una macro
+    // invocada y los nombres sueltos dentro del cuerpo de una
+    // invocación (segmentos de ruta sin llamada). Propia si el
+    // dueño por línea es la propia función;
+    // anidada si es un símbolo interior (otra función, un tipo
+    // local). Sin lectura, la marca pelada. Un nombre en mayúscula
+    // sin lectura pero con llamadas por método en el bloque es un
+    // trait usado por sus métodos sin nombrarlo: dudoso, lleva su
+    // propia sentencia como lectura propia y queda firme como hoy.
+    if !usos_locales.is_empty() {
+        let lineas_metodo: Vec<u32> = nodes
+            .iter()
+            .filter(|n| {
+                n.kind() == "call_expression"
+                    && n.child_by_field_name("function")
+                        .is_some_and(|f| f.kind() == "field_expression")
+            })
+            .map(|n| line_of(*n))
+            .collect();
+        let mut suplementos: Vec<(String, u32, Node)> = Vec::new();
+        for &n in &nodes {
+            if under_non_use(n, &non_use) {
+                continue;
+            }
+            match n.kind() {
+                "type_identifier" | "scoped_type_identifier"
+                    if es_posicion_trait(n, &parents) =>
+                {
+                    if let Some(last) =
+                        path_segments(n, src).and_then(|s| s.last().cloned())
+                    {
+                        suplementos.push((last, line_of(n), n));
+                    }
+                }
+                // La invocación misma lee el nombre de la macro
+                // traída (`hashmap!(…)` tras `use …::hashmap;`):
+                // sin macro definida en este archivo no hay sitio
+                // de lectura en `ref_sites`, solo el canal de macros.
+                // Y un nombre dentro del cuerpo de la invocación
+                // que los escáneres de siempre no ven (un segmento
+                // de ruta sin llamada, `Mode::Insert` dentro de
+                // `hashmap!{…}`) también se lee ahí: queda firme,
+                // como hoy, con la línea del token.
+                "macro_invocation" => {
+                    if let Some(last) = n
+                        .child_by_field_name("macro")
+                        .and_then(|m| path_segments(m, src))
+                        .and_then(|s| s.last().cloned())
+                    {
+                        suplementos.push((last, line_of(n), n));
+                    }
+                    if let Some(token) = children_of(n)
+                        .into_iter()
+                        .find(|c| c.is_named() && c.kind() == "token_tree")
+                    {
+                        let token_text = text(token, src);
+                        let clean = blank_strings_and_comments(token_text);
+                        let bytes = clean.as_bytes();
+                        let mut nl_prefix: Vec<u32> =
+                            Vec::with_capacity(token_text.len() + 1);
+                        let mut nl = 0u32;
+                        nl_prefix.push(0);
+                        for b in token_text.bytes() {
+                            if b == b'\n' {
+                                nl += 1;
+                            }
+                            nl_prefix.push(nl);
+                        }
+                        let base = (token.start_position().row + 1) as u32;
+                        let mut i = 0usize;
+                        while i < bytes.len() {
+                            if !(bytes[i].is_ascii_alphabetic() || bytes[i] == b'_') {
+                                i += 1;
+                                continue;
+                            }
+                            let mut j = i;
+                            while j < bytes.len()
+                                && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_')
+                            {
+                                j += 1;
+                            }
+                            let prev = if i == 0 { b'\0' } else { bytes[i - 1] };
+                            let word = &clean[i..j];
+                            if prev != b'.'
+                                && prev != b'\''
+                                && prev != b'$'
+                                && !is_macro_noise(word)
+                            {
+                                let linea = base
+                                    + nl_prefix[i.min(token_text.len())];
+                                suplementos
+                                    .push((word.to_owned(), linea, n));
+                            }
+                            i = j.max(i + 1);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Toma de `usos_locales` por índice: marcar un sitio no mueve
+        // los demás índices de `ref_sites`.
+        for ci in 0..usos_locales.len() {
+            let cand = &usos_locales[ci];
+            let mut propia: u32 = 0;
+            let mut anidadas: BTreeSet<u32> = BTreeSet::new();
+            let registrar = |linea: u32,
+                                 propia: &mut u32,
+                                 anidadas: &mut BTreeSet<u32>| {
+                let dueno = symbols
+                    .iter()
+                    .filter(|s| s.line <= linea && linea <= s.end)
+                    .min_by_key(|s| {
+                        (
+                            s.end.saturating_sub(s.line),
+                            std::cmp::Reverse(s.line),
+                        )
+                    });
+                match dueno {
+                    Some(s) if s.line == cand.fn_linea && s.name == cand.fn_nombre => {
+                        if *propia == 0 || linea < *propia {
+                            *propia = linea;
+                        }
+                    }
+                    Some(s)
+                        if s.line >= cand.fn_linea && s.end <= cand.fn_fin =>
+                    {
+                        anidadas.insert(linea);
+                    }
+                    _ => {}
+                }
+            };
+            for (i, s) in ref_sites.iter().enumerate() {
+                if sitios_use.contains(&i)
+                    || s.name != cand.nombre
+                    || !s.lexico
+                    || s.path != cand.ruta
+                    || s.line < cand.ambito_linea
+                    || s.line > cand.ambito_fin
+                {
+                    continue;
+                }
+                registrar(s.line, &mut propia, &mut anidadas);
+            }
+            for (nombre, linea_lectura, nodo) in &suplementos {
+                if *nombre != cand.nombre {
+                    continue;
+                }
+                if !dentro_de_ambito(*nodo, cand.ambito_id, cand.fn_id, &parents) {
+                    continue;
+                }
+                registrar(*linea_lectura, &mut propia, &mut anidadas);
+            }
+            // Dudosos que quedan firmes como hoy: el trait traído
+            // anónimo (`as _`, nunca nombrable) y el trait en
+            // mayúscula usado por sus métodos sin nombrarlo.
+            if propia == 0
+                && anidadas.is_empty()
+                && (cand.nombre == "_"
+                    || (starts_upper(&cand.nombre)
+                        && lineas_metodo.iter().any(|l| {
+                            *l >= cand.ambito_linea && *l <= cand.ambito_fin
+                        })))
+            {
+                propia = cand.linea;
+            }
+            let origin = if propia > 0 {
+                format!("{PY_IMPORT_STMT_ORIGIN}+{propia}")
+            } else if !anidadas.is_empty() {
+                let lista: Vec<String> =
+                    anidadas.iter().map(|l| l.to_string()).collect();
+                format!("{PY_IMPORT_STMT_ORIGIN}~{}", lista.join(","))
+            } else {
+                PY_IMPORT_STMT_ORIGIN.to_owned()
+            };
+            ref_sites[cand.sitio].origin = origin;
         }
     }
 

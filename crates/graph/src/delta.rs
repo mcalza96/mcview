@@ -27,9 +27,10 @@ pub(crate) struct SiteCtx {
     pub import_site: bool,
     /// T-RUST-19GT (devolución): the site carries the extractor's
     /// import-statement mark (`PY_IMPORT_STMT_ORIGIN` with its reading
-    /// suffix), as opposed to the legacy module-level condition above.
-    /// Only these sites fill `import_sites`; the other condition keeps
-    /// exactly its previous effect on marked rows.
+    /// suffix; Python `import` and Rust `use` share it since
+    /// T-RUST-19GU), as opposed to the legacy module-level condition
+    /// above. Only these sites fill `import_sites`; the other
+    /// condition keeps exactly its previous effect on marked rows.
     pub import_stmt: bool,
     /// T-RUST-19GT (devolución): first own-body reading line the
     /// extractor recorded in that mark (0 when none).

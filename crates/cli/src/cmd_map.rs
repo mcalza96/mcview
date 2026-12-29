@@ -1,5 +1,5 @@
 use super::Ctx;
-use super::cmd_common::{json_for_display, print_no_modules};
+use super::cmd_common::json_for_display;
 use mcview_views::display::display;
 use mcview_views::heatmap::{Concentration, FileMass};
 
@@ -36,7 +36,12 @@ fn print_map(name: &str, rows: &[FileMass], conc: &Concentration, has_modules: b
         return;
     }
     if !has_modules {
-        print_no_modules();
+        // T-RUST-19GN: `--map` rows are files (`by_file`), unlike
+        // `--modules`, where `print_no_modules` (grouping by directory)
+        // is true. Say what these rows are instead of calling them folders.
+        println!("\n  ⚠ no [modules] in the .toml: --map lists files, not lines of work.");
+        println!("    Every row below is a file, so this measures where usage mass");
+        println!("    falls per file. Declaring [modules] does not change this table.");
     }
     println!("\n  HEAT MAP — {}", display(name));
     println!("  expected usage mass, derived from structure (without executing anything)");

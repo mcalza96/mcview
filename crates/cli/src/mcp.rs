@@ -452,6 +452,9 @@ fn tool_exists(cfg_path: &str, args: &Map<String, Value>) -> Result<Value, CallE
     let r = Index::exists_from_config(Path::new(cfg_path), &content, &rel, lang)
         .map_err(CallErr::Fail)?;
     let mut v = serde_json::to_value(&r).map_err(|e| CallErr::Fail(e.to_string()))?;
+    // T-RUST-19GN: same compared/not-compared datum as `--exists --json`,
+    // as fields only — no prose notice is repeated here.
+    crate::cmd_exists::add_compared_counts(&mut v, r.new, r.too_small.len());
     if let Value::Object(m) = &mut v {
         m.insert("language".to_owned(), Value::String(lang.to_owned()));
         if r.new == 0 {
@@ -595,6 +598,7 @@ fn tool_status(
         .take(usize::try_from(lim.max(0)).unwrap_or(usize::MAX))
         .map(|f| Value::Object(f.json(level_name)))
         .collect();
+    let mostrados = symbols.len();
     let mut v = obj(vec![
         ("level", Value::String(level_name.to_owned())),
         ("total", serde_json::json!(filas.len())),
@@ -602,6 +606,12 @@ fn tool_status(
         ("omitidos_generado", serde_json::json!(omitidos_generado)),
         ("caveat", Value::String(CAVEAT_DEAD.to_owned())),
     ]);
+    // T-RUST-19GN: the MCP object can carry the cut the CLI text names
+    // and the bare `--json` array cannot: `symbols_omitted`, only when
+    // `limit` actually dropped rows (the `<key>_omitted` pattern).
+    if filas.len() > mostrados {
+        v["symbols_omitted"] = serde_json::json!(filas.len() - mostrados);
+    }
     // T-RUST-19FI (since 0.7.0): la consulta viaja con sus dos grupos y
     // el aviso de que no es un nivel; cada fila ya trae `group`/`reason`.
     if level_name == crate::cmd_common::CONSULTA {

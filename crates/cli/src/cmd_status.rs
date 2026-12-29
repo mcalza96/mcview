@@ -844,6 +844,16 @@ pub(crate) fn run(ctx: &mut Ctx) {
                     );
                 }
             }
+        } else if filas.len() > rows.len() {
+            // T-RUST-19GN: the stdout array keeps its shape (a list has
+            // nowhere to put the total); the cut is named on stderr,
+            // like the generated count above and the CONSULTA groups.
+            eprintln!(
+                "  {} omitted by --limit (showing {} of {} symbols) — raise --limit to see the rest",
+                filas.len() - rows.len(),
+                rows.len(),
+                filas.len()
+            );
         }
         println!(
             "{}",
@@ -931,6 +941,17 @@ pub(crate) fn run(ctx: &mut Ctx) {
             if let Some(p) = procedencia.get(&f.id) {
                 println!("    procedencia: {}", resume_dead(p));
             }
+        }
+        // T-RUST-19GN: name the cut (same line as the `--json` stderr
+        // notice) only when `--limit` actually dropped rows.
+        let mostrados = filas.iter().take(limit).count();
+        if filas.len() > mostrados {
+            println!(
+                "  {} omitted by --limit (showing {} of {} symbols) — raise --limit to see the rest",
+                filas.len() - mostrados,
+                mostrados,
+                filas.len()
+            );
         }
         if omitidos_generado > 0 {
             println!("  {omitidos_generado} en código generado (omitidos)");

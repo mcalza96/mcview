@@ -168,6 +168,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         reexports: Vec::new(),
         // T-RUST-19M: el fixture solo tiene `impl` inherente (sin trait).
         impl_methods: Vec::new(),
+        impl_headers: Vec::new(),
         // T-RUST-19AH: `nuevo` e `incrementar` viven en `impl Contador`.
         method_owners: vec![
             MethodOwner {
@@ -256,6 +257,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         reexports: Vec::new(),
         // T-RUST-19M: sin `impl Trait` en el fixture.
         impl_methods: Vec::new(),
+        impl_headers: Vec::new(),
         // T-RUST-19AH: `doble` es función libre; sin `cfg`.
         method_owners: Vec::new(),
         cfg_conds: Vec::new(),

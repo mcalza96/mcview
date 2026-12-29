@@ -1819,7 +1819,7 @@ pub(crate) fn mods_declarados(
 
 /// The directory name of the package `rel` belongs to, with the extractor's
 /// own rule.
-pub(crate) fn crate_dir_de_rel(rel: &str) -> Option<&str> {
+pub fn crate_dir_de_rel(rel: &str) -> Option<&str> {
     package_dir_of_rel(rel).and_then(|dir| dir.rsplit('/').next())
 }
 
@@ -1827,7 +1827,7 @@ pub(crate) fn crate_dir_de_rel(rel: &str) -> Option<&str> {
 /// hay) + segmentos de archivo, sobre `modulo_de_archivo` para el resto
 /// de la ruta (espejo de `file_base`/`file_mods` del extractor, con su
 /// raíz extra de `tests/`/`benches/`/`examples/`).
-pub(crate) fn modulo_de_rel(rel: &str) -> Vec<String> {
+pub fn modulo_de_rel(rel: &str) -> Vec<String> {
     let mut out: Vec<String> = crate_dir_de_rel(rel)
         .map(|d| d.replace('-', "_"))
         .into_iter()

@@ -1487,6 +1487,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         ambient: Vec::new(),
         reexports: Vec::new(),
         impl_methods: Vec::new(),
+        impl_headers: Vec::new(),
         method_owners: Vec::new(),
         cfg_conds: Vec::new(),
         // T-RUST-19AE retorno M-722: solo la fila Rust registra usos de

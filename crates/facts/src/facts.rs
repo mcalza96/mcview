@@ -490,6 +490,27 @@ pub struct ImplMethod {
     pub trait_path: String,
 }
 
+/// La cabecera de un `impl Trait for Tipo` de este archivo (T-RUST-19GO
+/// rework): `line` es la del `impl`; `trait_name` el último segmento del
+/// trait y `trait_path` su ruta tal como el extractor la resolvió en el
+/// sitio (la misma que antes viajaba en el `path` del sitio marcado);
+/// `for_type` el tipo implementado (su último segmento escrito, o el
+/// primitivo suelto, `""` si no se pudo leer). NO es un `ref_site`: la
+/// cabecera declara el impl, no usa el trait. El grafo la recoge para
+/// `--orient` (implementar cuenta como uso firme del trait) sin que
+/// entre a aristas ni a viveza. Vacío en las demás filas; se omite
+/// cuando está vacío para que los dorados sin la clave lean como antes
+/// y el round-trip del caché sea byte-idéntico.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ImplHeader {
+    pub line: u32,
+    pub trait_name: String,
+    #[serde(default)]
+    pub trait_path: String,
+    #[serde(default)]
+    pub for_type: String,
+}
+
 /// Una invocación `nombre!(...)` / `nombre!{...}` / `nombre![...]` cuya
 /// macro define OTRO archivo del crate (T-RUST-19AE retorno M-722):
 /// `line`/`name` localizan la invocación. La invocación cuya macro define
@@ -646,6 +667,12 @@ pub struct FileFacts {
     /// los dorados sin la clave lean como antes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub impl_methods: Vec<ImplMethod>,
+    /// Cabeceras `impl Trait for Tipo` de este archivo (T-RUST-19GO
+    /// rework), en orden de walk; también las de impls vacíos, que
+    /// `impl_methods` no ve. Vacío en las demás filas; se omite cuando
+    /// está vacío para que los dorados sin la clave lean como antes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub impl_headers: Vec<ImplHeader>,
     /// Invocaciones de macro definidas en otro archivo (T-RUST-19AE
     /// retorno M-722), en orden de walk. Vacío en las demás filas; se
     /// omite cuando está vacío para que los dorados sin la clave lean

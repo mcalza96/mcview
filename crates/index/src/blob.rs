@@ -33,7 +33,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 /// v7 (T-RUST-19EY): the brief's indirect constant uses (`via_uses`) and
 /// the real member lines (`const_member_lines`) ride at the end of the
 /// main blob, before the duplicates section.
-pub(crate) const VERSION: u32 = 7;
+/// v8 (T-RUST-19GO rework): after `const_member_lines`, the real method
+/// owners (`dueno`), the traits of each impl method (`impl_traits`),
+/// each symbol's defining module (`symmod`) and the workspace crate
+/// names (`crate_names`) — `--orient` reads them for qualified queries,
+/// cold and warm alike. A v7 blob decodes as a miss here.
+pub(crate) const VERSION: u32 = 8;
 
 /// Version of the separate `call_sites` entry alone (T-RUST-19GB
 /// enmienda 1): v8 adds each row's `proof`. The main blob keeps
@@ -407,6 +412,20 @@ pub(crate) fn encode(
         seen.insert(k.as_str());
         seen.extend(mapa.keys().map(String::as_str));
     }
+    // T-RUST-19GO rework (v8): every string the owner/module/crate maps name.
+    for (k, v) in &views.dueno {
+        seen.extend([k.as_str(), v.as_str()]);
+    }
+    for (k, vs) in &views.impl_traits {
+        seen.insert(k.as_str());
+        seen.extend(vs.iter().map(String::as_str));
+    }
+    for (k, v) in &views.symmod {
+        seen.extend([k.as_str(), v.as_str()]);
+    }
+    for (k, v) in &views.crate_names {
+        seen.extend([k.as_str(), v.as_str()]);
+    }
     seen.extend(views.roots.iter().map(String::as_str));
     seen.extend(views.product_roots.iter().map(String::as_str));
     seen.extend(views.reasons.keys().map(String::as_str));
@@ -571,6 +590,29 @@ pub(crate) fn encode(
             w.uvar(t.ix(target) as u64);
             w.uvar(*linea as u64);
         }
+    }
+
+    // T-RUST-19GO rework (v8): dueno, impl_traits, symmod, crate_names,
+    // plain string indices in map order.
+    w.uvar(views.dueno.len() as u64);
+    for (id, owner) in &views.dueno {
+        w.uvar(t.ix(id) as u64);
+        w.uvar(t.ix(owner) as u64);
+    }
+    w.uvar(views.impl_traits.len() as u64);
+    for (id, traits) in &views.impl_traits {
+        w.uvar(t.ix(id) as u64);
+        w.list(&traits.iter().map(|s| t.ix(s)).collect::<Vec<_>>());
+    }
+    w.uvar(views.symmod.len() as u64);
+    for (id, module) in &views.symmod {
+        w.uvar(t.ix(id) as u64);
+        w.uvar(t.ix(module) as u64);
+    }
+    w.uvar(views.crate_names.len() as u64);
+    for (name, dir) in &views.crate_names {
+        w.uvar(t.ix(name) as u64);
+        w.uvar(t.ix(dir) as u64);
     }
 
     match duplicates {
@@ -868,6 +910,56 @@ pub(crate) fn decode(
         }
     }
 
+    // T-RUST-19GO rework (v8): dueno, impl_traits, symmod, crate_names.
+    let mut dueno: BTreeMap<String, String> = BTreeMap::new();
+    {
+        let n = usize::try_from(r.uvar()?).ok()?;
+        if n > r.remaining() {
+            return None;
+        }
+        for _ in 0..n {
+            let id = own(u32::try_from(r.uvar()?).ok()?)?;
+            let owner = own(u32::try_from(r.uvar()?).ok()?)?;
+            dueno.insert(id, owner);
+        }
+    }
+    let mut impl_traits: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    {
+        let n = usize::try_from(r.uvar()?).ok()?;
+        if n > r.remaining() {
+            return None;
+        }
+        for _ in 0..n {
+            let id = own(u32::try_from(r.uvar()?).ok()?)?;
+            let traits = list(&r.list()?)?;
+            impl_traits.insert(id, traits);
+        }
+    }
+    let mut symmod: BTreeMap<String, String> = BTreeMap::new();
+    {
+        let n = usize::try_from(r.uvar()?).ok()?;
+        if n > r.remaining() {
+            return None;
+        }
+        for _ in 0..n {
+            let id = own(u32::try_from(r.uvar()?).ok()?)?;
+            let module = own(u32::try_from(r.uvar()?).ok()?)?;
+            symmod.insert(id, module);
+        }
+    }
+    let mut crate_names: BTreeMap<String, String> = BTreeMap::new();
+    {
+        let n = usize::try_from(r.uvar()?).ok()?;
+        if n > r.remaining() {
+            return None;
+        }
+        for _ in 0..n {
+            let name = own(u32::try_from(r.uvar()?).ok()?)?;
+            let dir = own(u32::try_from(r.uvar()?).ok()?)?;
+            crate_names.insert(name, dir);
+        }
+    }
+
     let duplicates = match r.u8()? {
         0 => None,
         1 => Some(serde_json::from_slice(r.bytes()?).ok()?),
@@ -920,6 +1012,10 @@ pub(crate) fn decode(
         strong_module_refs,
         via_uses,
         const_member_lines,
+        dueno,
+        impl_traits,
+        symmod,
+        crate_names,
         roots,
         product_roots,
         reasons,
@@ -1201,6 +1297,14 @@ mod tests {
                 "a.rs".to_owned(),
                 BTreeMap::from([(a.clone(), 5u32)]),
             )]),
+            // T-RUST-19GO rework (v8): owners, impl traits, modules, crates.
+            dueno: BTreeMap::from([(a.clone(), "Store".to_owned())]),
+            impl_traits: BTreeMap::from([(a.clone(), vec!["Rasgo".to_owned()])]),
+            symmod: BTreeMap::from([(a.clone(), "facts::config".to_owned())]),
+            crate_names: BTreeMap::from([
+                ("mcview_facts".to_owned(), "facts".to_owned()),
+                ("raiz19".to_owned(), String::new()),
+            ]),
             roots: vec![main.clone()],
             product_roots: vec![main.clone()],
             reasons: BTreeMap::from([("product".to_owned(), 1i64)]),
@@ -1249,6 +1353,10 @@ mod tests {
             && x.strong_module_refs == y.strong_module_refs
             && x.via_uses == y.via_uses
             && x.const_member_lines == y.const_member_lines
+            && x.dueno == y.dueno
+            && x.impl_traits == y.impl_traits
+            && x.symmod == y.symmod
+            && x.crate_names == y.crate_names
             && x.roots == y.roots
             && x.product_roots == y.product_roots
             && x.reasons == y.reasons

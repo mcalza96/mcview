@@ -145,6 +145,7 @@ fn brief_full() -> OrientBrief {
         incoming_total: 0,
         outgoing_total: 0,
         incoming_ambiguous: 0,
+        incoming_rest: vec![],
         outgoing_ambiguous: 0,
         duplicates: vec![DuplicateRow {
             kind: "casi".to_owned(),
@@ -182,6 +183,7 @@ fn brief_min() -> OrientBrief {
         incoming_total: 0,
         outgoing_total: 0,
         incoming_ambiguous: 0,
+        incoming_rest: vec![],
         outgoing_ambiguous: 0,
         duplicates: vec![],
         homonyms: vec![],

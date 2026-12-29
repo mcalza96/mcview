@@ -409,6 +409,17 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
         for f in key {
             println!("    {:6.2}%  {:52} {:6.1} refs", f.mass_pct, display(&f.file), f.refs);
         }
+        // T-RUST-19GO (4): los demás usuarios firmes van debajo, solo
+        // la ruta (hasta 40 en el campo), y el resto como +N more.
+        if etq == "WHO USES IT" && !r.incoming_rest.is_empty() {
+            for f in &r.incoming_rest {
+                println!("    {}", display(f));
+            }
+            let omitidos = total.saturating_sub(key.len() + r.incoming_rest.len());
+            if omitidos > 0 {
+                println!("    +{omitidos} more");
+            }
+        }
         if ambiguous > 0 {
             println!(
                 "    (+{ambiguous} files linked ONLY by an ambiguous name — weak evidence, not listed)"

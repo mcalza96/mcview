@@ -33,6 +33,7 @@ fn brief_demo() -> OrientBrief {
         incoming_total: 0,
         outgoing_total: 0,
         incoming_ambiguous: 0,
+        incoming_rest: vec![],
         outgoing_ambiguous: 0,
         duplicates: vec![],
         homonyms: vec![],

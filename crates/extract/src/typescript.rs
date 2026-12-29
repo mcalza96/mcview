@@ -4436,6 +4436,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         ambient: ambiente,
         reexports: reexps,
         impl_methods: Vec::new(),
+        impl_headers: Vec::new(),
         method_owners,
         cfg_conds: Vec::new(),
         // T-RUST-19AE retorno M-722: solo la fila Rust registra usos de
@@ -4592,6 +4593,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         ambient: ambiente.into_iter().collect(),
         reexports: reexps,
         impl_methods: Vec::new(),
+        impl_headers: Vec::new(),
         method_owners: tipado.0,
         cfg_conds: Vec::new(),
         // T-RUST-19AE retorno M-722: solo la fila Rust registra usos de

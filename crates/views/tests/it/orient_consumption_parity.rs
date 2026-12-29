@@ -153,8 +153,24 @@ fn collect_diffs(
     }
 }
 
+/// The oracle predates `incoming_rest` (T-RUST-19GO): it is checked here
+/// against the totals and the shown rows, then left out so every other
+/// field is still compared exactly.
 fn brief_value(brief: &OrientBrief) -> Value {
-    serde_json::to_value(brief).expect("brief serializes")
+    let faltan = brief.incoming_total.saturating_sub(brief.incoming.len());
+    assert_eq!(
+        brief.incoming_rest.len(),
+        faltan.min(mcview_views::orient::MAX_INCOMING_REST),
+        "incoming_rest names exactly the users past the shown rows"
+    );
+    let mut vistos: std::collections::BTreeSet<&str> =
+        brief.incoming.iter().map(|r| r.file.as_str()).collect();
+    for f in &brief.incoming_rest {
+        assert!(vistos.insert(f), "incoming_rest repeats {f}");
+    }
+    let mut v = serde_json::to_value(brief).expect("brief serializes");
+    v.as_object_mut().expect("brief is an object").remove("incoming_rest");
+    v
 }
 
 #[test]

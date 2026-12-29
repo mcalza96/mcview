@@ -1,7 +1,7 @@
 //! T-RUST-19FY: `--sequence` marca `loop` (la función tiene un bucle
 //! propio) y `loop, inside a loop` (además, la llamada directa corre
 //! dentro de un bucle de quien llama), en texto y en JSON (CLI y MCP).
-//! Solo `.rs`: un proyecto Python y uno TypeScript no cambian.
+//! Las mismas marcas salen en un proyecto Python y uno TypeScript.
 
 mod common;
 use common::*;
@@ -225,7 +225,7 @@ fn vale_con_destino_y_por_mcp() {
 }
 
 #[test]
-fn python_y_typescript_no_cambian() {
+fn python_y_typescript_tambien_marcan() {
     let py = fixture("bucles-19fy-py");
     write(
         &py.0,
@@ -240,9 +240,10 @@ fn python_y_typescript_no_cambian() {
     );
     let v = secuencia(&py.0, "recargar");
     let pel = buscar_paso(&v, "guardar");
-    assert!(pel.get("has_loop").is_none() && pel.get("inside_loop").is_none(), "{v}");
+    assert_eq!(pel["has_loop"], json!(true), "{v}");
+    assert_eq!(pel["inside_loop"], json!(true), "{v}");
     let (_, text, _) = run(&py.0, &["--sequence", "recargar"]);
-    assert!(!text.contains("loop, inside a loop"), "{text}");
+    assert!(text.contains("loop, inside a loop"), "{text}");
 
     let ts = fixture("bucles-19fy-ts");
     write(
@@ -259,7 +260,8 @@ fn python_y_typescript_no_cambian() {
     );
     let v = secuencia(&ts.0, "recargar");
     let pel = buscar_paso(&v, "guardar");
-    assert!(pel.get("has_loop").is_none() && pel.get("inside_loop").is_none(), "{v}");
+    assert_eq!(pel["has_loop"], json!(true), "{v}");
+    assert_eq!(pel["inside_loop"], json!(true), "{v}");
 }
 
 #[test]

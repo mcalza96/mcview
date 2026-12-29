@@ -133,7 +133,7 @@ fn parse_frag(frag: &str) -> Option<tree_sitter::Tree> {
     })
 }
 
-fn mark_loop(fn_line: u32, out: &mut LoopMarks) {
+pub(crate) fn mark_loop(fn_line: u32, out: &mut LoopMarks) {
     if fn_line != 0 {
         out.fns_with_loop.insert(fn_line);
     }
@@ -250,7 +250,7 @@ fn traversal_args(call: Node<'_>, src: &str) -> Option<BTreeSet<usize>> {
 
 /// Cada hijo de `node`, con un cursor: sin asignar un vector por nodo
 /// (el árbol entero pasa por acá y `--sequence` no puede demorarse).
-fn each<'a>(node: Node<'a>, mut f: impl FnMut(Node<'a>)) {
+pub(crate) fn each<'a>(node: Node<'a>, mut f: impl FnMut(Node<'a>)) {
     let mut cur = node.walk();
     if cur.goto_first_child() {
         loop {

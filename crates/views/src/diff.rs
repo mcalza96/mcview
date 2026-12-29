@@ -141,6 +141,12 @@ pub struct SnapshotEdge {
     pub target_file: String,
     pub target_name: String,
     pub target_line: u32,
+    /// Every origin merged into this edge is test code: its area is `test`
+    /// or that very definition (file, line and name) sits in test scope. A
+    /// production function that shares its name with a test is not one.
+    /// Default keeps the goldens and old snapshots readable.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub origin_test: bool,
 }
 
 /// One direct, firm use of `target` from product code, at the call site
@@ -988,19 +994,74 @@ pub fn compare_with_fan_in(before: &Snapshot, after: &Snapshot, fan_in: usize) -
 
 /// The `NEW EDGES INTO SHARED SYMBOLS` section, or `None` when the report
 /// has no new edge (then the section does not appear at all).
-pub fn new_edges_section(edges: &[NewEdge]) -> Option<String> {
+///
+/// One row per destination, in the order the edges already carry (most
+/// base callers first): the destination, its base callers, and every
+/// product origin grouped by file with its lines. Test origins collapse
+/// to a count (`N in tests`), read from [`SnapshotEdge::origin_test`]. No destination and no product origin line is dropped; the JSON
+/// `new_edges` keeps every row (T-RUST-19GQ). `after` only classifies
+/// origins; it changes no edge.
+pub fn new_edges_section(edges: &[NewEdge], after: &Snapshot) -> Option<String> {
     if edges.is_empty() {
         return None;
     }
-    let mut out = String::from("  NEW EDGES INTO SHARED SYMBOLS");
+    // A line can hold two definitions: it is test code only if all are.
+    let mut by_line: BTreeMap<(&str, u32), bool> = BTreeMap::new();
+    for e in &after.edges {
+        by_line
+            .entry((e.origin_file.as_str(), e.origin_line))
+            .and_modify(|t| *t &= e.origin_test)
+            .or_insert(e.origin_test);
+    }
+    let es_test = |origin: &str| -> bool {
+        origin
+            .rsplit_once(':')
+            .and_then(|(file, line)| Some((file, line.parse::<u32>().ok()?)))
+            .and_then(|key| by_line.get(&key).copied())
+            .unwrap_or(false)
+    };
+
+    // Group by destination, keeping the edges' order for the rows.
+    let mut orden: Vec<&str> = Vec::new();
+    let mut por_destino: BTreeMap<&str, (usize, Vec<&str>, usize)> = BTreeMap::new();
     for e in edges {
-        let caller = if e.callers == 1 { "caller" } else { "callers" };
-        out.push_str(&format!(
-            "\n    {} → {}  ({} {caller})",
-            display(&e.origin),
-            display(&e.target),
-            e.callers
-        ));
+        let slot = por_destino.entry(e.target.as_str()).or_insert_with(|| {
+            orden.push(e.target.as_str());
+            (e.callers, Vec::new(), 0)
+        });
+        if es_test(&e.origin) {
+            slot.2 += 1;
+        } else {
+            slot.1.push(e.origin.as_str());
+        }
+    }
+
+    let mut out = String::from("  NEW EDGES INTO SHARED SYMBOLS");
+    for target in orden {
+        let (callers, product, n_tests) = por_destino.remove(target).expect("grouped");
+        // Grouped by file, with each file's lines in numeric order.
+        let mut por_archivo: BTreeMap<&str, BTreeSet<u32>> = BTreeMap::new();
+        for o in product {
+            let (file, line) = o.rsplit_once(':').unwrap_or((o, "0"));
+            por_archivo.entry(file).or_default().insert(line.parse().unwrap_or(0));
+        }
+        let caller = if callers == 1 { "caller" } else { "callers" };
+        let mut fila = format!("\n    {}  ({callers} {caller})", display(target));
+        if !por_archivo.is_empty() {
+            let origenes: Vec<String> = por_archivo
+                .iter()
+                .map(|(file, lines)| {
+                    let lines: Vec<String> = lines.iter().map(u32::to_string).collect();
+                    format!("{}:{}", display(file), lines.join(","))
+                })
+                .collect();
+            fila.push_str(" ← ");
+            fila.push_str(&origenes.join(", "));
+        }
+        if n_tests > 0 {
+            fila.push_str(&format!(" · {n_tests} in tests"));
+        }
+        out.push_str(&fila);
     }
     Some(out)
 }
@@ -1043,8 +1104,9 @@ pub fn best_twins(dups: &[DupIntroducida]) -> Vec<&DupIntroducida> {
 /// `clean` is not "no signals": a report with any orphan, any lost product
 /// reachability or any lost last product use is `review` even if the label
 /// would otherwise be clean (T-RUST-19DM). New core surface in a cold zone
-/// also forces review (its signal starts with `adds`); NET-REDUCE and moved
-/// twins stay informative.
+/// is informative only (T-RUST-19GQ): its signal says so and never forces
+/// review; NET-REDUCE and moved twins stay informative too. Which signals
+/// decide is tracked explicitly (`revisar`), never read off their wording.
 pub fn verdict(d: &DiffReport) -> Verdict {
     let mut signals: Vec<String> = Vec::new();
     let mut revisar = false;
@@ -1102,7 +1164,7 @@ pub fn verdict(d: &DiffReport) -> Verdict {
             .map(|p| format!("{} ({})", p.name, p.file))
             .collect();
         signals.push(format!(
-            "{} símbolo(s) quedaron vivos solo por tests o por nombre ambiguo: {}",
+            "{} symbol(s) stayed alive only through tests or an ambiguous name: {}",
             d.perdieron_produccion.len(),
             names.iter().map(|n| display(n)).collect::<Vec<_>>().join(", ")
         ));
@@ -1131,13 +1193,17 @@ pub fn verdict(d: &DiffReport) -> Verdict {
             })
             .collect();
         signals.push(format!(
-            "{} subcomando(s) del proyecto sin invocación de producción: {}",
+            "{} project subcommand(s) with no production invocation: {}",
             d.invocaciones_perdidas.len(),
             few_names(&rows)
         ));
     }
     if d.net_symbols.get("core").copied().unwrap_or(0) > 0 && d.change_heat_pct < 0.05 {
-        signals.push("adds surface to the core in a cold zone (mass < 0.05%)".to_owned());
+        // T-RUST-19GQ: a datum, not a decision — `revisar` stays as it was.
+        signals.push(
+            "adds surface to the core in a cold zone (mass < 0.05%): informative only"
+                .to_owned(),
+        );
     }
     if d.net_total < 0 {
         signals.push(format!("NET-REDUCE: {} fewer symbols", d.net_total.abs()));
@@ -1149,11 +1215,7 @@ pub fn verdict(d: &DiffReport) -> Verdict {
             signals,
         };
     }
-    if revisar
-        || signals
-            .iter()
-            .any(|s| s.starts_with("introduces") || s.starts_with("adds"))
-    {
+    if revisar {
         return Verdict {
             label: "review".to_owned(),
             signals,

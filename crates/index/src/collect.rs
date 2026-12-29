@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 pub(crate) const JS_MAX_BYTES: u64 = 256 * 1024;
 
 /// T-RUST-19FS (punto 3): `true` si `rel` es un `.js` mayor del tope.
-pub(crate) fn js_grande(rel: &str, len: u64) -> bool {
+pub fn js_grande(rel: &str, len: u64) -> bool {
     mcview_extract::is_javascript_path(rel) && len > JS_MAX_BYTES
 }
 
@@ -38,7 +38,7 @@ pub(crate) fn js_grande(rel: &str, len: u64) -> bool {
 /// de `mcview-extract` para el resto. Verbatim from the old CLI `wanted`.
 /// T-RUST-19FS (punto 1): la fila TypeScript también lee `.js`, `.jsx`,
 /// `.mjs` y `.cjs`; `.d.ts` sigue fuera.
-pub(crate) fn wanted(rel: &str, language: &str) -> bool {
+pub fn wanted(rel: &str, language: &str) -> bool {
     match language {
         "python" => rel.ends_with(".py"),
         "typescript" => {

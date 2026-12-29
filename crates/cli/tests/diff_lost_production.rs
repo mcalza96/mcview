@@ -111,6 +111,6 @@ fn a_retirement_that_leaves_code_alive_only_by_tests_is_listed() {
     );
     let (code, out, err) = run(&dir, &["--diff", "HEAD~1"]);
     assert_eq!(code, 0, "stderr: {err}");
-    assert!(out.contains("quedaron vivos solo por tests"), "{out}");
+    assert!(out.contains("stayed alive only through tests"), "{out}");
     assert!(out.contains("usada"), "{out}");
 }

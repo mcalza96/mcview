@@ -2189,11 +2189,25 @@ pub(crate) fn snapshot_from(
     }
     // Firm edges between resolved symbols, deduplicated by symbol pair and
     // carrying the smallest line of each end (a line shift is not a new edge).
-    let mut edge_map: BTreeMap<(String, String, String, String), (u32, u32)> = BTreeMap::new();
+    // The third value: every origin merged into the edge is test code, read
+    // by line, so a production function named like a test is not one.
+    let test_defs: BTreeSet<(&str, u32, &str)> = facts
+        .iter()
+        .flat_map(|(file, ff)| {
+            ff.decorators
+                .iter()
+                .filter(|d| d.decorators.iter().any(|a| a == "test"))
+                .map(move |d| (file.as_str(), d.line, d.name.as_str()))
+        })
+        .collect();
+    let mut edge_map: BTreeMap<(String, String, String, String), (u32, u32, bool)> =
+        BTreeMap::new();
     for (origin, targets) in &views.strong_edges {
         let Some(so) = by_id.get(origin.as_str()) else {
             continue;
         };
+        let en_prueba = cfg.area_of(&so.file) == "test"
+            || test_defs.contains(&(so.file.as_str(), so.line, so.name.as_str()));
         for target in targets {
             let Some(st) = by_id.get(target.as_str()) else {
                 continue;
@@ -2204,20 +2218,22 @@ pub(crate) fn snapshot_from(
                 st.file.clone(),
                 st.name.clone(),
             );
-            let entry = edge_map.entry(key).or_insert((so.line, st.line));
+            let entry = edge_map.entry(key).or_insert((so.line, st.line, true));
             entry.0 = entry.0.min(so.line);
             entry.1 = entry.1.min(st.line);
+            entry.2 &= en_prueba;
         }
     }
     let edges: Vec<SnapshotEdge> = edge_map
         .into_iter()
-        .map(|((of, on, tf, tn), (ol, tl))| SnapshotEdge {
+        .map(|((of, on, tf, tn), (ol, tl, origin_test))| SnapshotEdge {
             origin_file: of,
             origin_name: on,
             origin_line: ol,
             target_file: tf,
             target_name: tn,
             target_line: tl,
+            origin_test,
         })
         .collect();
     Snapshot {

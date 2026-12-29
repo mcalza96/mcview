@@ -570,13 +570,13 @@ fn verdict_review_branches_on_synthetic_snapshots() {
     assert_eq!(d2.change_heat_pct, 0.0);
     let v2 = verdict(&d2);
     assert_eq!(
-        v2.label, "review",
-        "cold-core signal starts with 'adds': {:?}",
+        v2.label, "clean",
+        "cold-core signal is informative only: {:?}",
         v2.signals
     );
     assert_eq!(
         v2.signals,
-        ["adds surface to the core in a cold zone (mass < 0.05%)"]
+        ["adds surface to the core in a cold zone (mass < 0.05%): informative only"]
     );
 
     // Identical snapshots: clean, no signals.

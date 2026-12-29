@@ -42,6 +42,8 @@ fn brief_demo() -> OrientBrief {
         candidates: vec![],
         excluded: vec![],
         symbol_targets: vec![],
+        sin_definiciones: false,
+        users_note: String::new(),
     }
 }
 

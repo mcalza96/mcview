@@ -471,6 +471,14 @@ pub struct Graph {
     /// `DEAD_CANDIDATE`. Sin entrada (o con la entrada borrada a mano) el
     /// conjunto queda vacío y todo cuenta como propio.
     pub external_files: BTreeSet<String>,
+    /// Todos los archivos analizados, con símbolos o no.
+    pub analyzed_files: BTreeSet<String>,
+    /// Import destino por archivo; solo para la ficha sin definiciones.
+    pub file_refs: BTreeMap<String, BTreeSet<String>>,
+    /// Destino reexportado por archivo; solo para la nota de esa ficha.
+    pub file_reexports: BTreeMap<String, BTreeSet<String>>,
+    /// `import * as local` → spec, por archivo.
+    pub ns_imports: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// T-RUST-19EC: ¿la declaración que empieza en `linea` (1-based) lleva
@@ -2334,6 +2342,10 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
                     .collect(),
             );
         }
+        if !facts.ns_imports.is_empty() {
+            g.ns_imports.insert(rel.clone(), facts.ns_imports.clone());
+        }
+        g.analyzed_files.insert(rel.clone());
         for nm in &facts.ambient {
             if !nm.is_empty() {
                 g.ambient.insert((rel.clone(), nm.clone()));
@@ -2681,6 +2693,8 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // the edges: it adds none.
     if ts_ctx.is_some() {
         valores_ts(&g, &idx, facts_by_file, &mut ts_ctx.as_mut()).enlazar(&mut g, &idx);
+        // T-RUST-19GP (D): tipos `NS.Tipo` como uso firme indirecto.
+        enlazar_tipos_ns_19gp(&mut g, &idx, facts_by_file, cfg, &mut ts_ctx.as_mut());
     }
     if !modulos_py.is_empty() {
         valores::valores_py(&g, &idx, facts_by_file, &py_enlaces, &modulos_py)
@@ -2722,6 +2736,8 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         enlazar_metodos_ts(&mut g, &es_ts);
     }
     enlazar_init_py(&mut g, &inits_py, &module_call_sites);
+    // T-RUST-19GP (A): importadores de archivos sin definiciones.
+    enlazar_file_refs_19gp(&mut g, facts_by_file, cfg, &mut ts_ctx.as_mut(), &modulos_py);
     if rs_ctx.is_some() {
         enlazar_impl_externa(&mut g);
         if !impl_por_archivo.is_empty() {
@@ -3313,6 +3329,10 @@ fn resolve(
                 miembro_ajeno = true;
             }
         }
+        // Tipo `NS.Tipo`: nunca arista; lo enlaza su pasada.
+        if solo_ts && path.starts_with(mcview_facts::NS_TYPE_PATH_PREFIX) {
+            continue;
+        }
         // T-RUST-19FA: un sitio marcado (`TS_SPEC_PATH_PREFIX` + spec)
         // no resuelve por módulo: entra por la rama de `path` vacío de
         // abajo, con `spec_marcado` para el filtro de externo.
@@ -3550,7 +3570,7 @@ fn resolve(
             ) {
                 (Some(m), Some(x)) => {
                     resolver_spec_ts(rel, m, g, &mut ts_ctx.as_deref_mut(), Some(x)).and_then(
-                        |a| espacio_por_cadena(g, &mut ts_ctx.as_deref_mut(), &a, x),
+                        |a| espacio_por_cadena(g, &mut ts_ctx.as_deref_mut(), &a, x, false),
                     )
                 }
                 _ => None,
@@ -4448,6 +4468,208 @@ fn enlazar_impl_usos_19go(
     for rows in g.via_uses.values_mut() {
         rows.sort();
         rows.dedup();
+    }
+}
+
+/// Sitios `<ns-type>` → `via_uses` (`ns:<NS>`), solo destino único; sin arista.
+fn enlazar_tipos_ns_19gp(
+    g: &mut Graph,
+    idx: &ResolveIndex,
+    facts_by_file: &BTreeMap<String, FileFacts>,
+    cfg: &Config,
+    ts_ctx: &mut Option<&mut TsCtx>,
+) {
+    let mut filas: Vec<(String, ViaUse)> = Vec::new();
+    for (rel, facts) in facts_by_file {
+        if !archivo_es_de(cfg, rel, "typescript") {
+            continue;
+        }
+        for sitio in &facts.ref_sites {
+            let Some(resto) = sitio.path.strip_prefix(mcview_facts::NS_TYPE_PATH_PREFIX)
+            else {
+                continue;
+            };
+            let partes: Vec<&str> = resto.split('|').collect();
+            if partes.len() != 4 {
+                continue;
+            }
+            let (spec, importado, clase, ns) = (partes[0], partes[1], partes[2], partes[3]);
+            let tipo = sitio.name.as_str();
+            let espacio = if clase == "direct" {
+                resolver_spec_ts(rel, spec, g, &mut ts_ctx.as_deref_mut(), Some("*"))
+            } else if clase == "named" {
+                let barril =
+                    resolver_spec_ts(rel, spec, g, &mut ts_ctx.as_deref_mut(), Some(importado));
+                barril.and_then(|b| espacio_por_cadena(g, ts_ctx, &b, importado, true))
+            } else {
+                None
+            };
+            let Some(espacio) = espacio else {
+                continue;
+            };
+            let destinos =
+                destinos_por_cadena(g, idx, &mut ts_ctx.as_deref_mut(), &espacio, tipo);
+            if destinos.len() != 1 {
+                continue;
+            }
+            let dueno = idx.owner(rel, sitio.line as i64);
+            if let Some(o) = dueno {
+                if idx.locales(o).is_some_and(|b| b.contains(ns)) {
+                    continue;
+                }
+            }
+            let (origin, symbol) = match dueno {
+                Some(o) => {
+                    let id = idx.intern.resolve(o).to_owned();
+                    let nombre = g
+                        .symbols
+                        .get(&id)
+                        .map(|s| s.name.clone())
+                        .unwrap_or_default();
+                    (id, nombre)
+                }
+                None => (String::new(), String::new()),
+            };
+            filas.push((
+                destinos[0].clone(),
+                ViaUse {
+                    origin,
+                    symbol,
+                    file: rel.clone(),
+                    line: sitio.line,
+                    via: format!("ns:{ns}"),
+                },
+            ));
+        }
+    }
+    for (target, fila) in filas {
+        g.via_uses.entry(target).or_default().push(fila);
+    }
+    for rows in g.via_uses.values_mut() {
+        rows.sort();
+        rows.dedup();
+    }
+}
+
+/// Destino de cada import resuelto a un archivo analizado; no es arista.
+fn enlazar_file_refs_19gp(
+    g: &mut Graph,
+    facts_by_file: &BTreeMap<String, FileFacts>,
+    cfg: &Config,
+    ts_ctx: &mut Option<&mut TsCtx>,
+    modulos_py: &BTreeMap<String, Vec<String>>,
+) {
+    let archivos_todos: BTreeMap<String, Vec<String>> = g
+        .analyzed_files
+        .iter()
+        .map(|f| (f.clone(), Vec::new()))
+        .collect();
+    for (rel, facts) in facts_by_file {
+        let mut destinos: BTreeSet<String> = BTreeSet::new();
+        let mut re_destinos: BTreeSet<String> = BTreeSet::new();
+        if archivo_es_de(cfg, rel, "typescript") {
+            let mut specs: BTreeSet<String> = BTreeSet::new();
+            for b in facts.imports.values() {
+                specs.insert(b.spec.clone());
+            }
+            for r in &facts.reexports {
+                specs.insert(r.spec.clone());
+            }
+            for s in facts.ns_imports.values() {
+                specs.insert(s.clone());
+            }
+            specs.extend(facts.file_imports.iter().map(|i| i.spec.clone()));
+            for spec in &specs {
+                if let Some(dest) =
+                    resolver_espec(rel, spec, &archivos_todos, ts_ctx.as_deref_mut())
+                {
+                    destinos.insert(dest);
+                }
+            }
+            // Reexporta: `export … from` o un import que luego se exporta.
+            let mut specs_re: BTreeSet<String> = facts
+                .reexports
+                .iter()
+                .map(|r| r.spec.clone())
+                .collect();
+            let mut exportados: BTreeSet<&str> = facts
+                .named_exports
+                .iter()
+                .map(String::as_str)
+                .collect();
+            exportados.extend(facts.export_aliases.values().map(String::as_str));
+            exportados.extend(facts.default_exports.iter().map(String::as_str));
+            for (local, b) in &facts.imports {
+                if exportados.contains(local.as_str()) {
+                    specs_re.insert(b.spec.clone());
+                }
+            }
+            for local in &exportados {
+                if let Some(spec) = facts.ns_imports.get(*local) {
+                    specs_re.insert(spec.clone());
+                }
+            }
+            for spec in &specs_re {
+                if let Some(dest) =
+                    resolver_espec(rel, spec, &archivos_todos, ts_ctx.as_deref_mut())
+                {
+                    re_destinos.insert(dest);
+                }
+            }
+        } else if archivo_es_de(cfg, rel, "python") {
+            let analizados = &g.analyzed_files;
+            let destino_py = |pi: &mcview_facts::PyImport| -> Option<String> {
+                // `from pk import ajustes`: el submódulo manda si existe.
+                let mut candidatos: Vec<String> = Vec::new();
+                if !pi.imported.is_empty() && pi.imported != "*" {
+                    let sub = if pi.spec.is_empty() {
+                        pi.imported.clone()
+                    } else if pi.spec.ends_with('.') {
+                        format!("{}{}", pi.spec, pi.imported)
+                    } else {
+                        format!("{}.{}", pi.spec, pi.imported)
+                    };
+                    candidatos.push(sub);
+                }
+                candidatos.push(pi.spec.clone());
+                for (i, spec) in candidatos.iter().enumerate() {
+                    let mut ds =
+                        archivos_modulo_py(spec, rel, modulos_py, &|a: &str| {
+                            analizados.contains(a)
+                        });
+                    ds.sort();
+                    ds.dedup();
+                    if ds.len() == 1 {
+                        return ds.pop();
+                    }
+                    if i == 0 && candidatos.len() > 1 && !ds.is_empty() {
+                        return None;
+                    }
+                }
+                None
+            };
+            for pi in facts.py_imports.iter().chain(&facts.file_imports) {
+                if let Some(dest) = destino_py(pi) {
+                    destinos.insert(dest);
+                }
+            }
+            // Reexporta solo un `__init__.py` con from-import de módulo.
+            if rel == "__init__.py" || rel.ends_with("/__init__.py") {
+                for pi in &facts.py_imports {
+                    if let Some(dest) = destino_py(pi) {
+                        re_destinos.insert(dest);
+                    }
+                }
+            }
+        }
+        destinos.remove(rel);
+        re_destinos.remove(rel);
+        if !destinos.is_empty() {
+            g.file_refs.insert(rel.clone(), destinos);
+        }
+        if !re_destinos.is_empty() {
+            g.file_reexports.insert(rel.clone(), re_destinos);
+        }
     }
 }
 
@@ -8272,12 +8494,14 @@ fn seguir_cadena(
 
 /// The file `buscado` stands for when the chain from `primero` exports it as
 /// a whole module (`export * as buscado from "./x"`). `None` when it is
-/// anything else, or defined on the way.
+/// anything else, or defined on the way. `importados` also follows
+/// `import * as x` that the file exports later.
 fn espacio_por_cadena(
     g: &Graph,
     ts: &mut Option<&mut TsCtx>,
     primero: &str,
     buscado: &str,
+    importados: bool,
 ) -> Option<String> {
     let mut vistos: BTreeSet<(String, String)> = BTreeSet::new();
     let mut pila = vec![(primero.to_owned(), buscado.to_owned(), 0)];
@@ -8287,6 +8511,15 @@ fn espacio_por_cadena(
         }
         if !directos_por_nombre(g, &arch, &nombre).is_empty() {
             return None;
+        }
+        if importados {
+            let local = g.export_aliases.get(&arch).and_then(|m| m.get(&nombre));
+            let local = local.unwrap_or(&nombre);
+            if let Some(spec) = g.ns_imports.get(&arch).and_then(|m| m.get(local)) {
+                if let Some(sig) = resolver_spec_ts(&arch, spec, g, ts, Some("*")) {
+                    return Some(sig);
+                }
+            }
         }
         for (exp, orig, spec) in g.reexports.get(&arch).cloned().unwrap_or_default() {
             let espacio = exp == nombre && orig == "*";

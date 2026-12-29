@@ -36,6 +36,7 @@ mod orient_impact_19ez;
 mod orient_impact_19fc;
 mod orient_impact_19gm;
 mod orient_impact_type_only_073;
+mod orient_sin_definiciones_19gp;
 mod orient_symbol_19ev;
 mod page_parity;
 mod pagina_dom;

@@ -968,7 +968,13 @@ fn explicar_fuera_o_excluido(
                     causa
                 ));
             }
-            continue;
+            // Existe pero no se analiza: sin sugerir otro archivo.
+            let raiz = root_rel.as_deref().unwrap_or(".");
+            return Some(format!(
+                "{} exists under the configured root (`{}`) but is not analyzed by mcview and was not measured",
+                display(&rel),
+                display(raiz)
+            ));
         }
         if let (Some(project), Some(raiz)) = (&project_real, &root_rel) {
             if *project != index_real {
@@ -1023,7 +1029,9 @@ fn resolve_inner(
 
     let index: BTreeMap<&str, &crate::graph::Symbol> =
         graph.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
-    let files_all: BTreeSet<&str> = graph.symbols.iter().map(|s| s.file.as_str()).collect();
+    let mut files_all: BTreeSet<&str> = graph.symbols.iter().map(|s| s.file.as_str()).collect();
+    // Un archivo sin símbolos también es una ruta que resuelve.
+    files_all.extend(graph.analyzed_files.iter().map(String::as_str));
 
     // 0 — declared surface, the most specific thing anybody said.
     for (name, targets) in &cfg.surfaces {
@@ -1320,8 +1328,18 @@ fn resolve_inner(
         }
     }
 
+    // Con aviso de fuera: sin sugerencias.
+    let linea_fuera = if explicar_fuera {
+        explicar_fuera_o_excluido(cfg, &files_all, obj)
+    } else {
+        None
+    };
     let mut error = format!("did not resolve: {}", display(target));
-    let similares = similar_names(graph, cfg, obj);
+    let similares = if linea_fuera.is_none() {
+        similar_names(graph, cfg, obj)
+    } else {
+        Vec::new()
+    };
     if !similares.is_empty() {
         let nombres: Vec<String> = similares.iter().map(|s| display(s)).collect();
         error.push_str(&format!("\n  did you mean: {}", nombres.join(", ")));
@@ -1347,10 +1365,8 @@ fn resolve_inner(
     // measured tree does not hold says why — outside the configured
     // root, or under it but excluded. Only `orient` asks for this line:
     // `--impact` keeps its own error shape (T-RUST-19FB territory).
-    if explicar_fuera {
-        if let Some(linea) = explicar_fuera_o_excluido(cfg, &files_all, obj) {
-            error.push_str(&format!("\n  {linea}"));
-        }
+    if let Some(linea) = &linea_fuera {
+        error.push_str(&format!("\n  {linea}"));
     }
     ResolveOutcome::Error(ResolveError {
         error,
@@ -1499,6 +1515,21 @@ where
         }
         for f in filas {
             if tipo_de_impl(&f.via).is_none() {
+                continue;
+            }
+            users.insert(f.file.as_str());
+            if origen_es_producto(graph, &index, cfg, &f.file, targets, test_sym) {
+                production.insert(f.file.as_str());
+            }
+        }
+    }
+    // T-RUST-19GP (D): un tipo `NS.Tipo` también es uso firme del tipo.
+    for (target, filas) in &graph.via_uses {
+        if !targets.contains(target.as_str()) {
+            continue;
+        }
+        for f in filas {
+            if !f.via.starts_with("ns:") {
                 continue;
             }
             users.insert(f.file.as_str());
@@ -1662,6 +1693,91 @@ pub fn neighbors(
                 });
                 e.0 += 1.0;
                 e.1 += 1.0;
+            }
+        }
+    }
+
+    // Tipo `NS.Tipo`: solo destinos de `inside`, sin copiar el mapa.
+    for dest_id in inside {
+        let Some(filas) = graph.via_uses.get(dest_id) else {
+            continue;
+        };
+        let mut vistos: BTreeSet<&str> = BTreeSet::new();
+        for f in filas.iter().filter(|f| f.via.starts_with("ns:")) {
+            if !vistos.insert(f.file.as_str()) || files.contains(&f.file) {
+                continue;
+            }
+            if incoming.get(&f.file).is_some_and(|e| e.1 > 0.0) {
+                continue;
+            }
+            let e = incoming.entry(f.file.clone()).or_insert_with(|| {
+                seen_in.push(f.file.clone());
+                (0.0, 0.0)
+            });
+            if e.1 == 0.0 {
+                e.0 = 0.0;
+            }
+            e.0 += 1.0;
+            e.1 += 1.0;
+            firm_incoming
+                .entry(f.file.clone())
+                .or_default()
+                .insert(f.file.clone());
+        }
+    }
+
+    // El otro sentido: el archivo que escribe `NS.Tipo` depende del que lo define.
+    for (dest_id, filas) in &graph.via_uses {
+        if inside.contains(dest_id)
+            || !filas.iter().any(|f| f.via.starts_with("ns:") && files.contains(&f.file))
+        {
+            continue;
+        }
+        let Some(tsym) = index.get(dest_id.as_str()) else {
+            continue;
+        };
+        if files.contains(&tsym.file) || outgoing.get(&tsym.file).is_some_and(|e| e.1 > 0.0) {
+            continue;
+        }
+        let e = outgoing.entry(tsym.file.clone()).or_insert_with(|| {
+            seen_out.push(tsym.file.clone());
+            (0.0, 0.0)
+        });
+        *e = (1.0, 1.0);
+    }
+
+    // Sin símbolos: vecinos desde `file_refs`.
+    if inside.is_empty() {
+        for (origen, destinos) in &graph.file_refs {
+            if files.contains(origen) {
+                continue;
+            }
+            if destinos.iter().any(|d| files.contains(d)) && !incoming.contains_key(origen) {
+                let e = incoming.entry(origen.clone()).or_insert_with(|| {
+                    seen_in.push(origen.clone());
+                    (0.0, 0.0)
+                });
+                e.0 += 1.0;
+                e.1 += 1.0;
+                firm_incoming
+                    .entry(origen.clone())
+                    .or_default()
+                    .insert(origen.clone());
+            }
+        }
+        for objetivo in files {
+            if let Some(destinos) = graph.file_refs.get(objetivo) {
+                for dest in destinos {
+                    if files.contains(dest) || outgoing.contains_key(dest) {
+                        continue;
+                    }
+                    let e = outgoing.entry(dest.clone()).or_insert_with(|| {
+                        seen_out.push(dest.clone());
+                        (0.0, 0.0)
+                    });
+                    e.0 += 1.0;
+                    e.1 += 1.0;
+                }
             }
         }
     }
@@ -2938,6 +3054,12 @@ pub struct OrientBrief {
     /// sections below keep describing the file or module as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub symbol_targets: Vec<SymbolTarget>,
+    /// Archivo analizado con 0 símbolos.
+    #[serde(default, skip_serializing_if = "es_falso", rename = "no_definitions")]
+    pub sin_definiciones: bool,
+    /// Rust/Go sin definiciones: usuarios no seguidos (ver texto).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub users_note: String,
 }
 
 /// Liveness state of one symbol id: the first level in the priority
@@ -3261,16 +3383,27 @@ where
                 ),
                 None => (String::new(), String::new()),
             };
-            let (motivo, via_sale, symbol_sale) = match tipo_impl {
-                Some(tipo) => {
-                    let m = if tipo.is_empty() {
-                        format!("implements {}", s.name)
-                    } else {
-                        format!("implements {} for {}", s.name, tipo)
-                    };
-                    (m, String::new(), String::new())
+            // `ns:` es firme también sin prueba.
+            let ns_tipo = vu.via.strip_prefix("ns:");
+            let (motivo, via_sale, symbol_sale) = if let Some(ns) = ns_tipo {
+                let m = if prueba.is_some() {
+                    format!("type {} through namespace {}", s.name, ns)
+                } else {
+                    String::new()
+                };
+                (m, String::new(), vu.symbol.clone())
+            } else {
+                match tipo_impl {
+                    Some(tipo) => {
+                        let m = if tipo.is_empty() {
+                            format!("implements {}", s.name)
+                        } else {
+                            format!("implements {} for {}", s.name, tipo)
+                        };
+                        (m, String::new(), String::new())
+                    }
+                    None => (motivo, vu.via.clone(), vu.symbol.clone()),
                 }
-                None => (motivo, vu.via.clone(), vu.symbol.clone()),
             };
             uses.push(FirmUse {
                 u: SymbolUse {
@@ -3505,6 +3638,37 @@ where
         sin_imports_uses(uses);
         ordena_uses(uses);
     }
+    // Lo ya firme por `ns:` no queda dudoso.
+    let firmes_ns: BTreeSet<(String, String, u32, String)> = graph
+        .via_uses
+        .iter()
+        .flat_map(|(dest, filas)| {
+            filas
+                .iter()
+                .filter(|f| f.via.starts_with("ns:"))
+                .map(move |f| {
+                    (
+                        dest.clone(),
+                        f.file.clone(),
+                        f.line,
+                        f.symbol.clone(),
+                    )
+                })
+        })
+        .collect();
+    if !firmes_ns.is_empty() {
+        out.retain(|dest, uses| {
+            uses.retain(|x| {
+                !firmes_ns.contains(&(
+                    dest.clone(),
+                    x.u.file.clone(),
+                    x.u.line,
+                    x.u.symbol.clone(),
+                ))
+            });
+            !uses.is_empty()
+        });
+    }
     out
 }
 
@@ -3697,6 +3861,10 @@ where
             // T-RUST-19GO (2): la implementación no es prueba de
             // `--status` (la viveza no cambia).
             if tipo_de_impl(&vu.via).is_some() {
+                continue;
+            }
+            // `ns:` no crea prueba de status.
+            if vu.via.starts_with("ns:") {
                 continue;
             }
             let producto = if !vu.origin.is_empty() {
@@ -4382,6 +4550,48 @@ where
     Ok(out)
 }
 
+/// Nota de reexporte por índice: nombra hasta 3 y el resto lo cuenta.
+fn nota_reexportes_19gp(graph: &Graph, files: &BTreeSet<String>) -> String {
+    let indices: Vec<&String> = graph
+        .file_reexports
+        .iter()
+        .filter(|(_, ds)| ds.iter().any(|d| files.contains(d)))
+        .map(|(origen, _)| origen)
+        .collect();
+    if indices.is_empty() {
+        return String::new();
+    }
+    let mut partes: Vec<String> = indices
+        .iter()
+        .take(3)
+        .map(|ind| {
+            let n = graph
+                .file_refs
+                .iter()
+                .filter(|(origen, ds)| {
+                    *origen != *ind
+                        && !files.contains(*origen)
+                        && ds.iter().any(|d| d == *ind)
+                })
+                .count();
+            if n == 1 {
+                format!("{ind} re-exports this file; the 1 file that imports {ind} is not counted here")
+            } else {
+                format!("{ind} re-exports this file; the {n} files that import {ind} are not counted here")
+            }
+        })
+        .collect();
+    let resto = indices.len().saturating_sub(3);
+    if resto == 1 {
+        partes.push("and 1 more file re-exports this file, not counted here".to_owned());
+    } else if resto > 1 {
+        partes.push(format!(
+            "and {resto} more files re-export this file, not counted here"
+        ));
+    }
+    partes.join("; ")
+}
+
 /// The complete brief for a target. Everything expensive (rank, levels,
 /// duplicates) arrives precomputed: this view composes, it does not
 /// recompute. An unresolved target returns `resolve`'s error untouched.
@@ -4504,7 +4714,8 @@ where
         .filter(|s| files.contains(&s.file))
         .map(|s| s.id.clone())
         .collect();
-    if inside.is_empty() && target_node.seam.is_none() {
+    // Sin símbolos hay ficha si el archivo está analizado.
+    if inside.is_empty() && target_node.seam.is_none() && files.is_empty() {
         return Err(OrientError::Message {
             error: format!(
                 "{} has no analyzable symbols",
@@ -4512,6 +4723,22 @@ where
             ),
         });
     }
+    let sin_definiciones = inside.is_empty() && target_node.seam.is_none();
+    let users_note = if sin_definiciones
+        && !files.is_empty()
+        && files.iter().all(|f| f.ends_with(".rs"))
+    {
+        "mcview does not follow users through pub use or mod".to_owned()
+    } else if sin_definiciones
+        && !files.is_empty()
+        && files.iter().all(|f| f.ends_with(".go"))
+    {
+        "mcview does not follow users through the same package".to_owned()
+    } else if sin_definiciones && !files.is_empty() {
+        nota_reexportes_19gp(graph, &files)
+    } else {
+        String::new()
+    };
 
     let index: BTreeMap<&str, &crate::graph::Symbol> =
         graph.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
@@ -4639,6 +4866,8 @@ where
             ),
             None => Vec::new(),
         },
+        sin_definiciones,
+        users_note,
     })
 }
 

@@ -38,7 +38,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 /// each symbol's defining module (`symmod`) and the workspace crate
 /// names (`crate_names`) — `--orient` reads them for qualified queries,
 /// cold and warm alike. A v7 blob decodes as a miss here.
-pub(crate) const VERSION: u32 = 8;
+/// v9: analyzed files and file refs for briefs without definitions.
+/// v10: file re-exports for the users note of those briefs.
+pub(crate) const VERSION: u32 = 10;
 
 /// Version of the separate `call_sites` entry alone (T-RUST-19GB
 /// enmienda 1): v8 adds each row's `proof`. The main blob keeps
@@ -426,6 +428,16 @@ pub(crate) fn encode(
     for (k, v) in &views.crate_names {
         seen.extend([k.as_str(), v.as_str()]);
     }
+
+    seen.extend(views.analyzed_files.iter().map(String::as_str));
+    for (k, vs) in &views.file_refs {
+        seen.insert(k.as_str());
+        seen.extend(vs.iter().map(String::as_str));
+    }
+    for (k, vs) in &views.file_reexports {
+        seen.insert(k.as_str());
+        seen.extend(vs.iter().map(String::as_str));
+    }
     seen.extend(views.roots.iter().map(String::as_str));
     seen.extend(views.product_roots.iter().map(String::as_str));
     seen.extend(views.reasons.keys().map(String::as_str));
@@ -622,6 +634,22 @@ pub(crate) fn encode(
             let json = serde_json::to_vec(d).expect("duplicates serializes");
             w.bytes(&json);
         }
+    }
+
+
+    w.uvar(views.analyzed_files.len() as u64);
+    for f in &views.analyzed_files {
+        w.uvar(t.ix(f) as u64);
+    }
+    w.uvar(views.file_refs.len() as u64);
+    for (file, ds) in &views.file_refs {
+        w.uvar(t.ix(file) as u64);
+        w.list(&ds.iter().map(|d| t.ix(d)).collect::<Vec<_>>());
+    }
+    w.uvar(views.file_reexports.len() as u64);
+    for (file, ds) in &views.file_reexports {
+        w.uvar(t.ix(file) as u64);
+        w.list(&ds.iter().map(|d| t.ix(d)).collect::<Vec<_>>());
     }
     w.buf
 }
@@ -965,6 +993,42 @@ pub(crate) fn decode(
         1 => Some(serde_json::from_slice(r.bytes()?).ok()?),
         _ => return None,
     };
+
+
+    let mut analyzed_files: Vec<String> = Vec::new();
+    {
+        let n = usize::try_from(r.uvar()?).ok()?;
+        if n > r.remaining() {
+            return None;
+        }
+        for _ in 0..n {
+            analyzed_files.push(own(u32::try_from(r.uvar()?).ok()?)?);
+        }
+    }
+    let mut file_refs: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    {
+        let n = usize::try_from(r.uvar()?).ok()?;
+        if n > r.remaining() {
+            return None;
+        }
+        for _ in 0..n {
+            let file = own(u32::try_from(r.uvar()?).ok()?)?;
+            let ds = list(&r.list()?)?;
+            file_refs.insert(file, ds);
+        }
+    }
+    let mut file_reexports: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    {
+        let n = usize::try_from(r.uvar()?).ok()?;
+        if n > r.remaining() {
+            return None;
+        }
+        for _ in 0..n {
+            let file = own(u32::try_from(r.uvar()?).ok()?)?;
+            let ds = list(&r.list()?)?;
+            file_reexports.insert(file, ds);
+        }
+    }
     if r.remaining() != 0 {
         return None;
     }
@@ -1016,6 +1080,9 @@ pub(crate) fn decode(
         impl_traits,
         symmod,
         crate_names,
+        analyzed_files,
+        file_refs,
+        file_reexports,
         roots,
         product_roots,
         reasons,
@@ -1305,6 +1372,9 @@ mod tests {
                 ("mcview_facts".to_owned(), "facts".to_owned()),
                 ("raiz19".to_owned(), String::new()),
             ]),
+            analyzed_files: vec!["a.rs".to_owned(), "vacio.rs".to_owned()],
+            file_refs: BTreeMap::from([("a.rs".to_owned(), vec!["vacio.rs".to_owned()])]),
+            file_reexports: BTreeMap::from([("a.rs".to_owned(), vec!["vacio.rs".to_owned()])]),
             roots: vec![main.clone()],
             product_roots: vec![main.clone()],
             reasons: BTreeMap::from([("product".to_owned(), 1i64)]),
@@ -1357,6 +1427,9 @@ mod tests {
             && x.impl_traits == y.impl_traits
             && x.symmod == y.symmod
             && x.crate_names == y.crate_names
+            && x.analyzed_files == y.analyzed_files
+            && x.file_refs == y.file_refs
+            && x.file_reexports == y.file_reexports
             && x.roots == y.roots
             && x.product_roots == y.product_roots
             && x.reasons == y.reasons

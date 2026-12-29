@@ -159,6 +159,15 @@ pub struct Graph {
     /// paquete normalizado (`""` = raíz). Same in-memory rule.
     #[serde(skip)]
     pub crate_names: BTreeMap<String, String>,
+    /// Mirror of `mcview_graph::Graph::analyzed_files`; derived blob v9.
+    #[serde(skip)]
+    pub analyzed_files: Vec<String>,
+    /// Mirror of `mcview_graph::Graph::file_refs`; derived blob v9.
+    #[serde(skip)]
+    pub file_refs: BTreeMap<String, Vec<String>>,
+    /// Mirror of `mcview_graph::Graph::file_reexports`; derived blob v10.
+    #[serde(skip)]
+    pub file_reexports: BTreeMap<String, Vec<String>>,
     pub roots: Vec<String>,
     pub product_roots: Vec<String>,
     pub reasons: BTreeMap<String, i64>,

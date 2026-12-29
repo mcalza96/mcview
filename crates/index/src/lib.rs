@@ -1189,6 +1189,10 @@ impl Index {
             }
         };
         if !ids.is_empty() {
+            // T-RUST-19GK: the rows of its namesakes too, which tell the
+            // files that use a different function of that name.
+            let d = self.derived.as_ref().expect("derived ensured");
+            let ids = mentions::con_homonimos(&d.views, ids);
             self.load_call_sites_to(&ids);
         }
         // The same proof-line reader `--impact` uses (one read per file).

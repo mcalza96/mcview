@@ -331,6 +331,16 @@ pub enum IdentifierLine {
     Unreadable,
 }
 
+/// The outcome of [`identifier_lines`]: every line where the name is
+/// written as an identifier (one entry per occurrence, in order), no
+/// such line, or no tree could be built (see [`IdentifierLine`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IdentifierLines {
+    Found(Vec<u32>),
+    Absent,
+    Unreadable,
+}
+
 /// The first line of `src` where `name` is written as an identifier
 /// (T-RUST-19GI): a leaf node whose kind names an identifier — plain,
 /// property, type, field, shorthand, nested or statement alike, in
@@ -344,11 +354,25 @@ pub enum IdentifierLine {
 /// inside an `ERROR` node counts as a mention — when in doubt, list
 /// it, never hide it.
 pub fn first_identifier_line(path: &str, src: &str, name: &str) -> IdentifierLine {
+    match identifier_lines(path, src, name) {
+        IdentifierLines::Found(mut lineas) => IdentifierLine::Found(lineas.remove(0)),
+        IdentifierLines::Absent => IdentifierLine::Absent,
+        IdentifierLines::Unreadable => IdentifierLine::Unreadable,
+    }
+}
+
+/// Every line of `src` where `name` is written as an identifier, one
+/// entry per occurrence (T-RUST-19GK): the same visit as
+/// [`first_identifier_line`], collecting instead of stopping at the
+/// first — the tree is built once either way, so a caller that needs
+/// all the occurrences never parses the file twice. A position inside
+/// an `ERROR` node counts as an occurrence, as there.
+pub fn identifier_lines(path: &str, src: &str, name: &str) -> IdentifierLines {
     if name.is_empty() {
-        return IdentifierLine::Absent;
+        return IdentifierLines::Absent;
     }
     let Some(entry) = entry_for_path(path) else {
-        return IdentifierLine::Unreadable;
+        return IdentifierLines::Unreadable;
     };
     // Only inside longer words: no parse can find it as an identifier.
     let sigue = |c: char| c.is_alphanumeric() || c == '_';
@@ -356,19 +380,20 @@ pub fn first_identifier_line(path: &str, src: &str, name: &str) -> IdentifierLin
         !src[..i].chars().next_back().is_some_and(sigue)
             && !src[i + name.len()..].chars().next().is_some_and(sigue)
     }) {
-        return IdentifierLine::Absent;
+        return IdentifierLines::Absent;
     }
     let tree = match entry.id {
         "typescript" => typescript::parse_para_rel(path, src),
         "python" => parse_with(tree_sitter_python::LANGUAGE.into(), src),
         "rust" => parse_with(tree_sitter_rust::LANGUAGE.into(), src),
         "go" => parse_with(tree_sitter_go::LANGUAGE.into(), src),
-        _ => return IdentifierLine::Unreadable,
+        _ => return IdentifierLines::Unreadable,
     };
     let Some(tree) = tree else {
-        return IdentifierLine::Unreadable;
+        return IdentifierLines::Unreadable;
     };
     let root = tree.root_node();
+    let mut lineas: Vec<u32> = Vec::new();
     let mut linea = 1u32;
     let mut hasta = 0usize;
     for (inicio, _) in src.match_indices(name) {
@@ -376,7 +401,8 @@ pub fn first_identifier_line(path: &str, src: &str, name: &str) -> IdentifierLin
         linea += src[hasta..inicio].bytes().filter(|b| *b == b'\n').count() as u32;
         hasta = fin;
         let Some(nodo) = root.descendant_for_byte_range(inicio, fin) else {
-            return IdentifierLine::Found(linea);
+            lineas.push(linea);
+            continue;
         };
         let mut ancestro = nodo;
         let en_error = loop {
@@ -389,16 +415,21 @@ pub fn first_identifier_line(path: &str, src: &str, name: &str) -> IdentifierLin
             }
         };
         if en_error {
-            return IdentifierLine::Found(linea);
+            lineas.push(linea);
+            continue;
         }
         if nodo.child_count() == 0
             && nodo.kind().contains("identifier")
             && nodo.utf8_text(src.as_bytes()).ok() == Some(name)
         {
-            return IdentifierLine::Found(linea);
+            lineas.push(linea);
         }
     }
-    IdentifierLine::Absent
+    if lineas.is_empty() {
+        IdentifierLines::Absent
+    } else {
+        IdentifierLines::Found(lineas)
+    }
 }
 
 fn parse_with(language: tree_sitter::Language, src: &str) -> Option<tree_sitter::Tree> {

@@ -201,7 +201,7 @@ fn mcp_con_otra_mencion_no_dice_complete() {
     let nota = nota_de(&v).to_owned();
     assert!(
         nota.contains(
-            "1 more production file writes usada19gj, not confirmed as users"
+            "1 remaining production file uses a different function named usada19gj; none left to check"
         ),
         "{nota}"
     );

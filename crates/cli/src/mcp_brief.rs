@@ -110,6 +110,7 @@ pub(crate) fn add_name_mentions_notes(v: &mut Value) {
                 .to_owned(),
             product_total: numero("product_total"),
             test_total: numero("test_total"),
+            other_symbol_total: numero("other_symbol_total"),
             // La frase no usa la lista de archivos: solo totales.
             files: Vec::new(),
             unread_files: numero("unread_files"),

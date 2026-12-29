@@ -1750,6 +1750,11 @@ pub struct SymbolUse {
 pub struct NameMentionFile {
     pub file: String,
     pub line: u32,
+    /// T-RUST-19GK: `archivo::nombre` of the other symbol every
+    /// written occurrence in this file was explained by; omitted
+    /// (empty) when the file is still to be checked.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub other_symbol: String,
 }
 
 /// Product files kept in [`NameMentions::files`], sorted by path; the
@@ -1759,9 +1764,14 @@ pub const MAX_NAME_MENTION_FILES: usize = 20;
 /// Files that write a function's name as an identifier without being
 /// confirmed as its users (T-RUST-19GI): neither the symbol's own
 /// file, nor a firm-use file, nor a listed ambiguous-use file. Test
-/// files are counted apart and never listed; a file that defines
-/// another function of the same name counts like any other. Computed
-/// by the index over the analyzed files; this view only carries it.
+/// files are counted apart and never listed. T-RUST-19GK: a product
+/// file whose every written occurrence the graph explains by another
+/// symbol of the same written name (its definition, a resolved
+/// import, or a firm use on that line) is counted apart in
+/// `other_symbol_total` and marked in its `files` entry; anything
+/// unexplained — ambiguous, by-name or unresolved included — stays
+/// to be checked. Computed by the index over the analyzed files;
+/// this view only carries it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NameMentions {
     /// The written name that was searched for.
@@ -1770,7 +1780,13 @@ pub struct NameMentions {
     pub product_total: usize,
     /// Non-production (test) files that write `name`, counted apart.
     pub test_total: usize,
-    /// The first [`MAX_NAME_MENTION_FILES`] production files, sorted.
+    /// T-RUST-19GK: of `product_total`, the files explained by another
+    /// symbol of the same name. Omitted from JSON when zero.
+    #[serde(default, skip_serializing_if = "es_cero_usize")]
+    pub other_symbol_total: usize,
+    /// The first [`MAX_NAME_MENTION_FILES`] production files: those
+    /// still to be checked first, then the other-symbol ones, each
+    /// group sorted by path (T-RUST-19GK).
     pub files: Vec<NameMentionFile>,
     /// Files not checked — unreadable, unanalyzable, or omitted for
     /// size (T-RUST-19GI retorno B): while any is missing,

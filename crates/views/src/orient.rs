@@ -1744,6 +1744,41 @@ pub struct SymbolUse {
     pub why: String,
 }
 
+/// One analyzed file that writes a symbol's name as an identifier,
+/// with the first line where it does (T-RUST-19GI).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NameMentionFile {
+    pub file: String,
+    pub line: u32,
+}
+
+/// Product files kept in [`NameMentions::files`], sorted by path; the
+/// totals are always exact (T-RUST-19GI).
+pub const MAX_NAME_MENTION_FILES: usize = 20;
+
+/// Files that write a function's name as an identifier without being
+/// confirmed as its users (T-RUST-19GI): neither the symbol's own
+/// file, nor a firm-use file, nor a listed ambiguous-use file. Test
+/// files are counted apart and never listed; a file that defines
+/// another function of the same name counts like any other. Computed
+/// by the index over the analyzed files; this view only carries it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NameMentions {
+    /// The written name that was searched for.
+    pub name: String,
+    /// Production files that write `name`, not confirmed as users.
+    pub product_total: usize,
+    /// Non-production (test) files that write `name`, counted apart.
+    pub test_total: usize,
+    /// The first [`MAX_NAME_MENTION_FILES`] production files, sorted.
+    pub files: Vec<NameMentionFile>,
+    /// Files not checked — unreadable, unanalyzable, or omitted for
+    /// size (T-RUST-19GI retorno B): while any is missing,
+    /// completeness is not claimed. Omitted from JSON when zero.
+    #[serde(default, skip_serializing_if = "es_cero_usize")]
+    pub unread_files: usize,
+}
+
 /// The brief of ONE symbol target (T-RUST-19EV): the symbol itself, its
 /// liveness state and who uses it — firm uses first and complete here,
 /// ambiguous ones apart. One entry per symbol when the name matches
@@ -1771,6 +1806,13 @@ pub struct SymbolTarget {
     /// belongs to and, in Rust, the other methods of its `impl`. Not uses.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked: Vec<SymbolUse>,
+    /// T-RUST-19GI: analyzed files that write this function's name
+    /// without being confirmed as users. `None` (and omitted from
+    /// JSON) when the caller did not compute it — the pure view
+    /// composition and every non-function/method target keep their
+    /// previous shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_mentions: Option<NameMentions>,
 }
 
 /// One file reached by the impact chain of a symbol (T-RUST-19EZ,
@@ -2892,6 +2934,7 @@ where
                 uses,
                 ambiguous_uses,
                 linked: part(true),
+                name_mentions: None,
             })
         })
         .collect()

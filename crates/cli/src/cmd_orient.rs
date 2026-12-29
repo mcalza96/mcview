@@ -129,6 +129,55 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
                     st.linked.len()
                 );
             }
+            // T-RUST-19GI: tras los usos, si puede haber usuarios
+            // directos que la lista no muestra. Sin archivos sin
+            // revisar se afirma la lista completa salvo otro nombre o
+            // llamadas dinámicas; con ellos, nunca.
+            if let Some(m) = &st.name_mentions {
+                let suffix_pruebas = if m.test_total == 0 {
+                    String::new()
+                } else if m.test_total == 1 {
+                    " (+ 1 test file)".to_owned()
+                } else {
+                    format!(" (+ {} test files)", m.test_total)
+                };
+                let nombre = display(&m.name);
+                if m.product_total == 0 && m.unread_files == 0 {
+                    println!(
+                        "    no other production file writes {nombre}: the direct users \
+                         listed above are complete apart from calls under another name \
+                         or dynamic calls{suffix_pruebas}"
+                    );
+                } else if m.product_total == 0 {
+                    println!(
+                        "    could not check whether any other production file writes \
+                         {nombre}: {} file(s) were not checked{suffix_pruebas}",
+                        m.unread_files
+                    );
+                } else {
+                    let cuantos = if m.unread_files > 0 {
+                        format!(" ({} file(s) were not checked)", m.unread_files)
+                    } else {
+                        String::new()
+                    };
+                    let (uno, escribe) = if m.product_total == 1 {
+                        ("file", "writes")
+                    } else {
+                        ("files", "write")
+                    };
+                    println!(
+                        "    {} more production {uno} {escribe} {nombre}, not confirmed \
+                         as users{cuantos}{suffix_pruebas}:",
+                        m.product_total
+                    );
+                    for f in m.files.iter().take(TOPE_USOS) {
+                        println!("      {}:{}", display(&f.file), f.line);
+                    }
+                    if m.product_total > TOPE_USOS {
+                        println!("      … and {} more", m.product_total - TOPE_USOS);
+                    }
+                }
+            }
         }
         println!("\n  (the rest of this brief describes the file, not only this symbol)");
     }

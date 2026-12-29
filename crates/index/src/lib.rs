@@ -38,6 +38,7 @@
 
 mod blob;
 pub mod collect;
+mod mentions;
 pub mod derived;
 mod seams;
 #[cfg(test)]
@@ -1260,6 +1261,25 @@ impl Index {
                 }
             });
             brief.public_functions = fns;
+        }
+        // T-RUST-19GI: a function/method target also says whether
+        // files that write its name without being confirmed as users
+        // may exist. A file, module or seam brief carries no
+        // `symbol_targets` and is left exactly as it was; `--impact`
+        // has its own path above and never pays this scan.
+        if !brief.symbol_targets.is_empty() {
+            let analyzed: Vec<String> = self.file_hashes.keys().cloned().collect();
+            let root = self.cfg.root.clone();
+            let d = self.derived.as_ref().expect("derived ensured");
+            let js_omitted = self.js_omitted;
+            mentions::rellenar_menciones(
+                &mut brief,
+                &d.views,
+                &self.pcfg,
+                &root,
+                &analyzed,
+                js_omitted,
+            );
         }
         Ok(brief)
     }

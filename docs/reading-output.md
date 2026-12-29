@@ -87,6 +87,21 @@ first, same-file ones apart, ambiguous ones counted apart, with the full lists u
 Everything after that block still describes the file, and the brief says so; a name
 shared by several symbols gets one such block per symbol, never mixed.
 
+For a function or method, that block also says whether users the lists above do not
+show may exist: analyzed files that write the name as an identifier —
+outside comments and strings, interpolations included — and appear neither as the
+symbol's file nor among its firm or listed ambiguous uses. A file that defines another
+function of the same name counts like any other. In text: when no other production file
+does, it says so (`no other production file writes Push…`) and the direct-user list is
+complete apart from calls under another name or dynamic calls; otherwise it counts them
+(`N more production files write Push, not confirmed as users:`) and names up to eight,
+with test files counted apart on the same line and never listed. In `--json` and MCP
+each `symbol_targets[]` entry carries `name_mentions` (exact product and test totals,
+plus up to twenty product files with their first writing line). If some files were
+not checked — unreadable, unanalyzable or, for a JavaScript or TypeScript function,
+`.js` files omitted for size — the brief says how many and claims no completeness.
+File, module and `--impact` answers are unchanged.
+
 Functions are often stored in a module-level constant — a registry object, a list, a
 `Map` — and called from there, so the brief also lists who uses such a constant: those
 rows carry a `via` field with the constant's name (since 0.7.0) and print as

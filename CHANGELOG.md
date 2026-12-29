@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `--orient <file>::<function>` says whether other analyzed files write the name
+  without being confirmed as users (`name_mentions` in JSON and MCP), and claims the
+  direct-user list complete only when none do.
 - Opencode plugin: a `grep` search whose `path` is a single file gets the same
   orientation as a first read, once per file and session.
 

@@ -320,6 +320,87 @@ pub fn unread_line(path: &str, src: &str) -> Option<usize> {
     Some(node.start_position().row + 1)
 }
 
+/// The outcome of [`first_identifier_line`]: the first line where the
+/// name is written as an identifier, no such line, or no tree could be
+/// built for the path (no grammar claims it, Astro included, or the
+/// parser failed) — the caller counts the last as not checked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IdentifierLine {
+    Found(u32),
+    Absent,
+    Unreadable,
+}
+
+/// The first line of `src` where `name` is written as an identifier
+/// (T-RUST-19GI): a leaf node whose kind names an identifier — plain,
+/// property, type, field, shorthand, nested or statement alike, in
+/// interpolations and in Rust macro token trees too — whose text is
+/// exactly `name`. Comments, strings and JSX text never count, by
+/// their node kind. Occurrences are visited in order straight from
+/// the byte positions of `name` in `src` (the caller has already
+/// discarded the files that do not contain it at all), asking the
+/// tree for the smallest node covering each one and stopping at the
+/// first that serves: the tree is never walked whole. A position
+/// inside an `ERROR` node counts as a mention — when in doubt, list
+/// it, never hide it.
+pub fn first_identifier_line(path: &str, src: &str, name: &str) -> IdentifierLine {
+    if name.is_empty() {
+        return IdentifierLine::Absent;
+    }
+    let Some(entry) = entry_for_path(path) else {
+        return IdentifierLine::Unreadable;
+    };
+    // Only inside longer words: no parse can find it as an identifier.
+    let sigue = |c: char| c.is_alphanumeric() || c == '_';
+    if !src.match_indices(name).any(|(i, _)| {
+        !src[..i].chars().next_back().is_some_and(sigue)
+            && !src[i + name.len()..].chars().next().is_some_and(sigue)
+    }) {
+        return IdentifierLine::Absent;
+    }
+    let tree = match entry.id {
+        "typescript" => typescript::parse_para_rel(path, src),
+        "python" => parse_with(tree_sitter_python::LANGUAGE.into(), src),
+        "rust" => parse_with(tree_sitter_rust::LANGUAGE.into(), src),
+        "go" => parse_with(tree_sitter_go::LANGUAGE.into(), src),
+        _ => return IdentifierLine::Unreadable,
+    };
+    let Some(tree) = tree else {
+        return IdentifierLine::Unreadable;
+    };
+    let root = tree.root_node();
+    let mut linea = 1u32;
+    let mut hasta = 0usize;
+    for (inicio, _) in src.match_indices(name) {
+        let fin = inicio + name.len();
+        linea += src[hasta..inicio].bytes().filter(|b| *b == b'\n').count() as u32;
+        hasta = fin;
+        let Some(nodo) = root.descendant_for_byte_range(inicio, fin) else {
+            return IdentifierLine::Found(linea);
+        };
+        let mut ancestro = nodo;
+        let en_error = loop {
+            if ancestro.is_error() {
+                break true;
+            }
+            match ancestro.parent() {
+                Some(padre) => ancestro = padre,
+                None => break false,
+            }
+        };
+        if en_error {
+            return IdentifierLine::Found(linea);
+        }
+        if nodo.child_count() == 0
+            && nodo.kind().contains("identifier")
+            && nodo.utf8_text(src.as_bytes()).ok() == Some(name)
+        {
+            return IdentifierLine::Found(linea);
+        }
+    }
+    IdentifierLine::Absent
+}
+
 fn parse_with(language: tree_sitter::Language, src: &str) -> Option<tree_sitter::Tree> {
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&language).ok()?;
@@ -375,5 +456,60 @@ mod aislamiento {
         }
         assert!(!super::is_javascript_path("src/a.ts"));
         assert!(!super::is_javascript_path("src/a.mts"));
+    }
+
+    #[test]
+    fn la_primera_mencion_es_un_identificador_exacto() {
+        // T-RUST-19GI retorno A: por clase de nodo, sin recorrer el árbol.
+        use super::{first_identifier_line, IdentifierLine};
+        let busca = |rel: &str, src: &str, nombre: &str| {
+            first_identifier_line(rel, src, nombre)
+        };
+        // Propiedad tras una regex con backtick; la regex no esconde.
+        assert_eq!(
+            busca("src/a.ts", "const r = /`/g;\nexport const z = { envia: 1 };\n", "envia"),
+            IdentifierLine::Found(2)
+        );
+        // Solo en cadena, comentario, texto JSX o palabra más larga: nada.
+        assert_eq!(
+            busca("src/a.ts", "const s = \"envia\"; // envia\nconst t = enviaExtra;\n", "envia"),
+            IdentifierLine::Absent
+        );
+        assert_eq!(
+            busca("src/a.tsx", "export const u = <p>envia</p>;\n", "envia"),
+            IdentifierLine::Absent
+        );
+        // Interpolados: plantilla TS y f-string de Python.
+        assert_eq!(
+            busca("src/a.ts", "const s = `x ${f({ envia: 1 })}`;\n", "envia"),
+            IdentifierLine::Found(1)
+        );
+        assert_eq!(
+            busca("src/a.py", "x = f\"valor {envia}\"\n", "envia"),
+            IdentifierLine::Found(1)
+        );
+        // Campo en Go y dentro de una macro de Rust.
+        assert_eq!(
+            busca("src/a.go", "package a\n\nvar _ = c.envia\n", "envia"),
+            IdentifierLine::Found(3)
+        );
+        assert_eq!(
+            busca(
+                "src/a.rs",
+                "macro_rules! marca { ($e:expr) => {}; }\nfn f() { marca!(envia); }\n",
+                "envia"
+            ),
+            IdentifierLine::Found(2)
+        );
+        // Zona de error: ante la duda cuenta como mención.
+        assert_eq!(
+            busca("src/a.ts", "@@@ envia @@@\n", "envia"),
+            IdentifierLine::Found(1)
+        );
+        // Sin analizador para la ruta: no leído, nunca «ausente».
+        assert_eq!(
+            busca("src/a.astro", "envia\n", "envia"),
+            IdentifierLine::Unreadable
+        );
     }
 }

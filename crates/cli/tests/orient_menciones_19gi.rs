@@ -111,14 +111,14 @@ fn python_menciones_no_confirmadas_comentario_cadena_interp_y_pruebas() {
     assert_eq!(
         archivos_mencionados(&m),
         vec![
-            ("src/homonimo19gi.py".to_owned(), 1),
             ("src/interp19gi.py".to_owned(), 2),
+            ("src/homonimo19gi.py".to_owned(), 1),
         ],
         "{v}"
     );
     let s = seccion(&dir.0, "src/base19gi.py::empuja19gi");
     assert!(
-        s.contains("2 more production files write empuja19gi, not confirmed as users (+ 1 test file):"),
+        s.contains("1 more production file writes empuja19gi, not confirmed as users; another 1 uses a different function with that name (+ 1 test file):"),
         "{s}"
     );
     assert!(s.contains("src/homonimo19gi.py:1"), "{s}");
@@ -189,14 +189,14 @@ fn typescript_menciones_no_confirmadas_comentario_cadena_interp_y_pruebas() {
     assert_eq!(
         archivos_mencionados(&m),
         vec![
-            ("src/homonimo19gi.ts".to_owned(), 1),
             ("src/interp19gi.ts".to_owned(), 2),
+            ("src/homonimo19gi.ts".to_owned(), 1),
         ],
         "{v}"
     );
     let s = seccion(&dir.0, "src/base19gi.ts::empuja19gi");
     assert!(
-        s.contains("2 more production files write empuja19gi, not confirmed as users (+ 1 test file):"),
+        s.contains("1 more production file writes empuja19gi, not confirmed as users; another 1 uses a different function with that name (+ 1 test file):"),
         "{s}"
     );
     assert!(!s.contains("comentario19gi.ts"), "{s}");
@@ -257,7 +257,7 @@ fn go_menciones_no_confirmadas_comentario_cadena_y_pruebas() {
     );
     let s = seccion(&dir.0, "src/base19gi.go::Empuja19gi");
     assert!(
-        s.contains("1 more production file writes Empuja19gi, not confirmed as users (+ 1 test file):"),
+        s.contains("1 remaining production file uses a different function named Empuja19gi; none left to check (+ 1 test file):"),
         "{s}"
     );
     assert!(!s.contains("comentario19gi.go"), "{s}");
@@ -322,7 +322,7 @@ fn rust_menciones_no_confirmadas_comentario_cadena_y_pruebas() {
     );
     let s = seccion(&dir.0, "src/base19gi.rs::empuja19gi");
     assert!(
-        s.contains("1 more production file writes empuja19gi, not confirmed as users (+ 1 test file):"),
+        s.contains("1 remaining production file uses a different function named empuja19gi; none left to check (+ 1 test file):"),
         "{s}"
     );
     assert!(!s.contains("comentario19gi.rs"), "{s}");
@@ -360,7 +360,7 @@ fn mas_de_ocho_en_texto_y_tope_de_veinte_en_json_con_total_exacto() {
     assert_eq!(archivos_mencionados(&m).len(), 20, "{v}");
     let s = seccion(&dir.0, "src/base19gi.py::sobran19gi");
     assert!(
-        s.contains("25 more production files write sobran19gi, not confirmed as users:"),
+        s.contains("25 remaining production files use a different function named sobran19gi; none left to check:"),
         "{s}"
     );
     assert!(s.contains("… and 17 more"), "{s}");

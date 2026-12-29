@@ -157,7 +157,15 @@ ride as direct steps, and the proof line is what shows which one it was. A modul
 chain cannot assure comes last, only when there is something to say, and only about
 files the list does not already hold: ambiguous uses found on the way (never followed)
 and files where a branch ended at a module-level use while other files import that
-file. Those two warnings name the first few files and always give the total. It follows executing code,
+file. Those two warnings name the first few files and always give the total. Each doubtful file
+names the line of the use to look at: the recorded use site when the graph kept one, and otherwise
+the calling symbol's definition line — said in JSON and MCP with `line_is_definition: true` and in
+text as "line is the definition of the caller, not the use", never dressed up as the use itself.
+Each doubtful file also names `may_use`: the destination function the shown line may be a use of,
+which may be an intermediate on the chain rather than the target; text prints it short on the same
+line as `may use NAME`. The doubtful list shows the first 10 files by default and counts the rest
+in `files_omitted`;
+`--impact --full` on the CLI and `full: true` in MCP list every doubtful file. It follows executing code,
 so a file that only uses a derived type does not appear: no firm use carries it
 there. The warning that travels with the MCP answer now says only what the blocks above
 cannot count: names built at runtime and plugins loaded by name never reach the graph,

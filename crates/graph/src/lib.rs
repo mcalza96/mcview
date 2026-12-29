@@ -321,14 +321,16 @@ pub struct CallSite {
     pub weak_targets: Vec<String>,
 }
 
-/// T-RUST-19GT (devolución): una sentencia `import` dentro de una
-/// función Python que el grafo enlazó en firme a `target`, con lo que
-/// el extractor decidió sobre el nombre que liga: `line` es la
-/// sentencia; `own_read` la primera lectura en el cuerpo propio de
-/// la función (0 si no hay; la propia sentencia en los casos dudosos
-/// `import a.b` sin alias e `import *`); `nested_reads` las lecturas
-/// en funciones o clases anidadas. No es arista ni fila de sitio:
-/// solo `--orient`/`--impact` la leen.
+/// T-RUST-19GT (devolución): una sentencia de import dentro de una
+/// función (Python `import`, Rust `use` desde T-RUST-19GU) que el
+/// grafo enlazó en firme a `target`, con lo que el extractor decidió
+/// sobre el nombre que liga: `line` es la sentencia; `own_read` la
+/// primera lectura en el cuerpo propio de la función (0 si no hay;
+/// la propia sentencia en los casos dudosos `import a.b` sin alias
+/// e `import *` en Python, el método de un trait sin nombrarlo en
+/// Rust); `nested_reads` las lecturas en funciones o clases
+/// anidadas. No es arista ni fila de sitio: solo
+/// `--orient`/`--impact` la leen.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ImportSite {
     pub target: String,
@@ -378,9 +380,9 @@ pub struct Graph {
     /// índice los fusiona en su entrada `call_sites` al convertir.
     pub marked_sites: BTreeMap<String, Vec<CallSite>>,
     /// T-RUST-19GT: sentencias de import dentro de una función
-    /// Python, por símbolo dueño → filas en orden de aparición. No
-    /// suma aristas, masa ni filas de `--calls`: solo alimenta
-    /// `import_only` y la elección del primer uso real en
+    /// (Python/Rust), por símbolo dueño → filas en orden de
+    /// aparición. No suma aristas, masa ni filas de `--calls`: solo
+    /// alimenta `import_only` y la elección del primer uso real en
     /// `--orient`/`--impact`.
     pub import_sites: BTreeMap<String, Vec<ImportSite>>,
     pub branches: BTreeMap<String, String>,
@@ -2883,8 +2885,9 @@ fn recortar_test(g: &mut Graph, cfg: &Config, multi: bool) {
 
 /// T-RUST-19GT (devolución): `origin` es la marca de la propia
 /// sentencia de import dentro de una función (con o sin el sufijo
-/// de lecturas que el extractor decidió por ámbito).
-fn es_stmt_import_py(origin: &str) -> bool {
+/// de lecturas que el extractor decidió por ámbito). La comparten
+/// Python (`import`) y Rust (`use`, T-RUST-19GU).
+fn es_stmt_import(origin: &str) -> bool {
     origin == mcview_facts::PY_IMPORT_STMT_ORIGIN
         || origin.starts_with("import+")
         || origin.starts_with("import~")
@@ -2893,7 +2896,7 @@ fn es_stmt_import_py(origin: &str) -> bool {
 /// T-RUST-19GT (devolución): `(primera lectura propia, lecturas
 /// anidadas)` que el extractor llevó en la marca de la sentencia de
 /// import; `(0, [])` si la marca o el sufijo no traen ninguna.
-fn lecturas_stmt_import_py(origin: &str) -> (u32, Vec<u32>) {
+fn lecturas_stmt_import(origin: &str) -> (u32, Vec<u32>) {
     if let Some(sufijo) = origin.strip_prefix("import+") {
         return (sufijo.parse().unwrap_or(0), Vec::new());
     }
@@ -3278,20 +3281,25 @@ fn resolve(
         // es lo único que llena `import_sites`; la condición de los
         // enlaces de módulo conserva exactamente su efecto anterior
         // sobre las filas marcadas (`site_es_import`).
-        let es_stmt_py = lang_es("python")
-            && path.is_empty()
+        // T-RUST-19GU: en Rust la misma marca (el `use` ya trae su
+        // ruta resuelta, por eso no se exige `path` vacío) llena
+        // `import_sites` igual, pero `site_es_import` queda solo en
+        // Python: la fila marcada del `use` en Rust se conserva
+        // como hoy (es el respaldo del motivo en la línea del
+        // import cuando la lectura no enlaza).
+        let es_stmt_import = (lang_es("python") && path.is_empty() || lang_es("rust"))
             && *lexico
             && !es_llamada
-            && es_stmt_import_py(origin);
-        out.site_import_stmt = es_stmt_py;
-        let (propia_py, anidadas_py) = lecturas_stmt_import_py(origin);
-        out.site_import_own_read = propia_py;
-        out.site_import_nested_reads = anidadas_py;
+            && es_stmt_import(origin);
+        out.site_import_stmt = es_stmt_import;
+        let (propia_imp, anidadas_imp) = lecturas_stmt_import(origin);
+        out.site_import_own_read = propia_imp;
+        out.site_import_nested_reads = anidadas_imp;
         out.site_es_import = lang_es("python")
             && path.is_empty()
             && *lexico
             && !es_llamada
-            && (es_stmt_py
+            && (es_stmt_import
                 || py_enlaces.get(rel).is_some_and(|enlaces| {
                     enlaces
                         .iter()

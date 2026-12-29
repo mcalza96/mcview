@@ -123,7 +123,7 @@ pub struct Graph {
     #[serde(skip)]
     pub call_sites: BTreeMap<String, Vec<CallSite>>,
     /// Mirror of `mcview_graph::Graph::import_sites` (T-RUST-19GT):
-    /// import statements inside a Python function, by owner. The row
+    /// import statements inside a function (Python/Rust), by owner. The row
     /// type is the graph crate's own (`ImportSite`), as with the
     /// graph helpers this crate consumes. In-memory like
     /// `call_sites`, but carried in the derived blob (v12) unlike it,

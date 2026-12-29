@@ -513,7 +513,7 @@ fn tool_diff(cfg_path: &str, args: &Map<String, Value>) -> Result<Value, CallErr
         }
     }
     let limit = non_negative_int(args, "limit", 25)?;
-    let (d, v) = crate::cmd_diff::compute(
+    let (d, v, _after) = crate::cmd_diff::compute(
         Path::new(&repo),
         cfg_path,
         &reference,

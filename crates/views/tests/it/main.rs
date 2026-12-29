@@ -16,6 +16,7 @@ mod diff_confidence_19dg;
 mod diff_lost_product_use;
 mod diff_lost_production;
 mod diff_parity;
+mod diff_zona_19gq;
 mod duplicates_espejo;
 mod duplicates_list;
 mod duplicates_tamano;

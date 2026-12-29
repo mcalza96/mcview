@@ -1,7 +1,7 @@
 use super::Args;
 use super::cmd_common::{
     config_dir_abs, git_bytes, json_for_display, nul_names, py_float, py_slice_len, repo_of,
-    RepoPaths,
+    round2, RepoPaths,
 };
 use mcview_index::Index;
 use mcview_views::diff::{
@@ -26,7 +26,7 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
             std::process::exit(1);
         }
     };
-    let (d, v) = match compute(
+    let (d, v, after) = match compute(
         &repo,
         cfg_path,
         reference,
@@ -70,7 +70,7 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
     if let Some(note) = mcview_views::duplicates::too_small_note(&small) {
         println!("    ({note})");
     }
-    if let Some(section) = mcview_views::diff::new_edges_section(&d.new_edges) {
+    if let Some(section) = mcview_views::diff::new_edges_section(&d.new_edges, &after) {
         println!("\n{section}");
     }
     if !d.invocaciones_perdidas.is_empty() {
@@ -169,8 +169,10 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
     return;
 }
 
-/// Both snapshots and their comparison: the one computation `--diff` and
-/// the MCP `mcview_diff` share (T-RUST-19CJ).
+/// Both snapshots, their comparison and the head snapshot: the one
+/// computation `--diff` and the MCP `mcview_diff` share (T-RUST-19CJ).
+/// The head snapshot rides along only so the text section can classify
+/// new-edge origins (T-RUST-19GQ); JSON and MCP do not read it.
 pub(crate) fn compute(
     repo: &Path,
     cfg_path: &str,
@@ -178,9 +180,27 @@ pub(crate) fn compute(
     fan_in: usize,
     froms: &[String],
     limit: i64,
-) -> Result<(mcview_views::diff::DiffReport, mcview_views::diff::Verdict), String> {
-    let before = Index::snapshot_of(repo, Some(reference), Path::new(cfg_path))?;
-    let after = Index::snapshot_of(repo, None, Path::new(cfg_path))?;
+) -> Result<
+    (
+        mcview_views::diff::DiffReport,
+        mcview_views::diff::Verdict,
+        Snapshot,
+    ),
+    String,
+> {
+    let cfg = mcview_facts::Config::load(Path::new(cfg_path))?;
+    // The git listing waits on other processes: it runs beside the
+    // snapshots, so it adds no time of its own.
+    let (snapshots, gt) = std::thread::scope(|s| {
+        let gt = s.spawn(|| git_touched(repo, &cfg, reference));
+        let snapshots = Index::snapshot_of(repo, Some(reference), Path::new(cfg_path))
+            .and_then(|before| {
+                Ok((before, Index::snapshot_of(repo, None, Path::new(cfg_path))?))
+            });
+        (snapshots, gt.join())
+    });
+    let (before, after) = snapshots?;
+    let gt = gt.map_err(|_| "reading the changed files from git failed".to_owned())??;
     let mut d = mcview_views::diff::compare_with_fan_in(&before, &after, fan_in);
     // T-RUST-19CV: el escaneo de invocaciones lee el repositorio (git), no las
     // instantáneas; el veredicto se calcula después de llenarlo.
@@ -191,8 +211,140 @@ pub(crate) fn compute(
     if !froms.is_empty() {
         d.alcance_perdido = alcance_perdido(&before, &after, cfg_path, froms, limit)?;
     }
+    // T-RUST-19GQ (A): `compare` only sees symbols appearing or
+    // disappearing, so a body-only edit never counted as touched. The
+    // git layer corrects `files_touched` / `change_heat_pct` here —
+    // every analyzed file whose content changed against the reference,
+    // weighed by the head snapshot (a deleted file weighs zero) —
+    // before the verdict reads the heat. `compare` itself is untouched.
+    d.files_touched = gt.touched.len();
+    let mass_after: BTreeMap<&str, f64> =
+        after.rows.iter().map(|f| (f.file.as_str(), f.pct)).collect();
+    let heat: f64 = gt
+        .touched
+        .iter()
+        .map(|f| mass_after.get(f.as_str()).copied().unwrap_or(0.0))
+        .sum();
+    d.change_heat_pct = round2(heat);
     let v = mcview_views::diff::verdict(&d);
-    Ok((d, v))
+    Ok((d, v, after))
+}
+
+/// What git says changed between `reference` and the working tree,
+/// inside the configured root: every analyzed file (modified, added,
+/// deleted, the new path of a rename, untracked), project-relative.
+/// `modified` keeps the reference's repo-relative paths for
+/// [`changed_symbols`]; `present` is the touched set without deletions,
+/// which is what its outside-the-change callers are measured against.
+struct GitTouched {
+    modified: Vec<String>,
+    present: BTreeSet<String>,
+    touched: BTreeSet<String>,
+}
+
+/// `true` when the walk would collect `rel`: the index's own `wanted`
+/// for the configured language, outside the excluded dirs and patterns.
+/// One rule for every language, shared by the count and by
+/// [`changed_symbols`] through [`git_touched`].
+fn es_analizado(
+    rel: &str,
+    cfg: &mcview_facts::Config,
+    excludes: &mut mcview_facts::DirExcludes,
+    patterns: &[regex::Regex],
+) -> bool {
+    if !mcview_index::collect::wanted(rel, &cfg.language) {
+        return false;
+    }
+    if patterns.iter().any(|p| p.is_match(rel)) {
+        return false;
+    }
+    // Bundled JavaScript the walk leaves out; a deleted file has no size.
+    let largo = std::fs::metadata(cfg.root.join(rel)).map_or(0, |m| m.len());
+    if mcview_index::collect::js_grande(rel, largo) {
+        return false;
+    }
+    let mut dir = String::new();
+    let parts: Vec<&str> = rel.split('/').collect();
+    for seg in &parts[..parts.len().saturating_sub(1)] {
+        if !dir.is_empty() {
+            dir.push('/');
+        }
+        dir.push_str(seg);
+        if excludes.is_excluded(&dir) {
+            return false;
+        }
+    }
+    excludes.allows_file(rel)
+}
+
+/// The one git listing behind both the touched count and
+/// [`changed_symbols`] (T-RUST-19GQ): a single `--name-status` diff
+/// (renames paired by `-M`, so the new path counts once and the old
+/// never does) plus the untracked files. No further project analysis.
+fn git_touched(
+    repo: &Path,
+    cfg: &mcview_facts::Config,
+    reference: &str,
+) -> Result<GitTouched, String> {
+    let rutas = RepoPaths::new(&cfg.root, repo);
+    let scope = rutas.scope.clone();
+    let mut excludes = cfg.dir_excludes();
+    let patterns: Vec<regex::Regex> = cfg
+        .excluded_patterns
+        .iter()
+        .filter_map(|p| regex::Regex::new(p).ok())
+        .collect();
+    let mut gt = GitTouched {
+        modified: Vec::new(),
+        present: BTreeSet::new(),
+        touched: BTreeSet::new(),
+    };
+    let tokens = nul_names(git_bytes(
+        repo,
+        &["diff", "-z", "--name-status", "-M", reference, "--", &scope],
+    )?);
+    let mut i = 0;
+    while i < tokens.len() {
+        let status = &tokens[i];
+        let kind = status.chars().next().unwrap_or(' ');
+        if kind == 'R' || kind == 'C' {
+            let Some(dest) = tokens.get(i + 2) else { break };
+            if let Some(rel) = rutas.rel(dest) {
+                if es_analizado(&rel, cfg, &mut excludes, &patterns) {
+                    gt.touched.insert(rel.clone());
+                    gt.present.insert(rel);
+                }
+            }
+            i += 3;
+            continue;
+        }
+        let Some(path) = tokens.get(i + 1) else { break };
+        if kind == 'M' {
+            gt.modified.push(path.clone());
+        }
+        if let Some(rel) = rutas.rel(path) {
+            if es_analizado(&rel, cfg, &mut excludes, &patterns) {
+                gt.touched.insert(rel.clone());
+                if kind != 'D' {
+                    gt.present.insert(rel);
+                }
+            }
+        }
+        i += 2;
+    }
+    // Untracked files are new files the diff cannot see.
+    for p in nul_names(git_bytes(
+        repo,
+        &["ls-files", "-z", "--others", "--exclude-standard", "--", &scope],
+    )?) {
+        if let Some(rel) = rutas.rel(&p) {
+            if es_analizado(&rel, cfg, &mut excludes, &patterns) {
+                gt.touched.insert(rel.clone());
+                gt.present.insert(rel);
+            }
+        }
+    }
+    Ok(gt)
 }
 
 /// El grafo de vistas de un snapshot: un símbolo por clave del diff
@@ -499,22 +651,12 @@ pub(crate) fn changed_symbols(
     let root = idx.config().root.clone();
     let rutas = RepoPaths::new(&root, repo);
     let git = |args: &[&str]| git_bytes(repo, args);
-    let scope = rutas.scope.clone();
-    let modified =
-        nul_names(git(&["diff", "-z", "--name-only", "--diff-filter=M", reference, "--", &scope])?);
-    // Every file the change touches, new and untracked ones included: a
-    // caller there is part of the change, not outside it.
-    let mut touched: std::collections::BTreeSet<String> = nul_names(git(&[
-        "diff", "-z", "--name-only", "--diff-filter=AMR", reference, "--", &scope,
-    ])?)
-    .iter()
-    .filter_map(|p| rutas.rel(p))
-    .collect();
-    touched.extend(
-        nul_names(git(&["ls-files", "-z", "--others", "--exclude-standard", "--", &scope])?)
-            .iter()
-            .filter_map(|p| rutas.rel(p)),
-    );
+    // T-RUST-19GQ: the one git listing shared with the touched count.
+    // Every present file the change touches, new and untracked ones
+    // included: a caller there is part of the change, not outside it.
+    let gt = git_touched(repo, idx.config(), reference)?;
+    let modified = gt.modified;
+    let touched = gt.present;
 
     let graph = idx.views_graph().clone();
     let sym_idx = graph.index();

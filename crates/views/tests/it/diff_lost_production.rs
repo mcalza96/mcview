@@ -90,9 +90,9 @@ fn losing_product_use_is_listed_and_never_duplicates_an_orphan() {
     let signal = v
         .signals
         .iter()
-        .find(|s| s.contains("quedaron vivos solo por tests"))
+        .find(|s| s.contains("stayed alive only through tests"))
         .unwrap_or_else(|| panic!("señal ausente: {:?}", v.signals));
-    assert!(signal.starts_with("2 símbolo(s)"), "{signal}");
+    assert!(signal.starts_with("2 symbol(s)"), "{signal}");
     assert!(signal.contains("usada (app/a.py)"), "{signal}");
     assert!(signal.contains("ambigua (app/a.py)"), "{signal}");
 }

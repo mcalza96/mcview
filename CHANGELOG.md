@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.9] - 2026-12-29
+
+Answers now show more of what mcview cannot confirm, and say when a list was cut.
+`--sequence` marks loops in Python, Go and TypeScript as it already did in Rust.
+
+These changes were checked against real projects and with tests, not with agents:
+no saving in tokens or time is claimed. `--impact` takes about 7% longer with a warm
+cache, and `--sequence` adds 1 to 5 ms.
+
 ### Added
 
 - `--sequence` loop marks (`loop` / `loop, inside a loop` in text, `has_loop` /

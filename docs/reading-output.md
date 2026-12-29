@@ -100,6 +100,9 @@ each `symbol_targets[]` entry carries `name_mentions` (exact product and test to
 plus up to twenty product files with their first writing line). If some files were
 not checked — unreadable, unanalyzable or, for a JavaScript or TypeScript function,
 `.js` files omitted for size — the brief says how many and claims no completeness.
+`name_mentions.note` gives that conclusion in words, in JSON and MCP. When the answer
+shows only part of the uses, the note says how many of how many and how to get the
+rest; ambiguous uses are never presented as confirmed users.
 File, module and `--impact` answers are unchanged.
 
 Functions are often stored in a module-level constant — a registry object, a list, a

@@ -3,6 +3,101 @@ use super::cmd_common::{json_for_display, ORDEN, config_dir_abs, print_orient_er
 use mcview_views::display::display;
 use std::collections::BTreeSet;
 
+/// T-RUST-19GJ: la conclusión sobre usuarios directos, en palabras,
+/// armada una sola vez para la terminal y para MCP (`name_mentions.note`).
+/// `full_hint` dice cómo pedir el resto en cada salida («full list in
+/// --json» en la terminal, «repeat with `full: true`» en MCP). Sin otras
+/// menciones, sin archivos sin revisar, sin ambiguos y sin recorte, el
+/// texto es el de siempre, palabra por palabra; con recorte nunca dice
+/// «listed above», y con menciones o sin revisar nunca dice «complete».
+pub(crate) fn name_mentions_note(
+    m: &mcview_views::orient::NameMentions,
+    firm_total: usize,
+    firm_shown: usize,
+    ambiguous_total: usize,
+    ambiguous_shown: usize,
+    full_hint: &str,
+) -> String {
+    let suffix_pruebas = if m.test_total == 0 {
+        String::new()
+    } else if m.test_total == 1 {
+        " (+ 1 test file)".to_owned()
+    } else {
+        format!(" (+ {} test files)", m.test_total)
+    };
+    let nombre = display(&m.name);
+    if m.product_total > 0 {
+        let cuantos = if m.unread_files > 0 {
+            format!(" ({} file(s) were not checked)", m.unread_files)
+        } else {
+            String::new()
+        };
+        let (uno, escribe) = if m.product_total == 1 {
+            ("file", "writes")
+        } else {
+            ("files", "write")
+        };
+        return format!(
+            "{total} more production {uno} {escribe} {nombre}, not confirmed \
+             as users{cuantos}{suffix_pruebas}",
+            total = m.product_total
+        );
+    }
+    if m.unread_files > 0 {
+        return format!(
+            "could not check whether any other production file writes \
+             {nombre}: {} file(s) were not checked{suffix_pruebas}",
+            m.unread_files
+        );
+    }
+    if ambiguous_total > 0 {
+        let (uso, necesitan) = if ambiguous_total == 1 {
+            ("use", "needs")
+        } else {
+            ("uses", "need")
+        };
+        let firmes = if firm_total > 0 {
+            "the firm uses are confirmed"
+        } else {
+            "there are no firm uses"
+        };
+        let mut nota = format!(
+            "no other production file writes {nombre}: {firmes}, but the \
+             {ambiguous_total} ambiguous {uso} still {necesitan} \
+             checking{suffix_pruebas}."
+        );
+        let mut partes: Vec<String> = Vec::new();
+        if firm_shown < firm_total {
+            partes.push(format!("{firm_shown} of {firm_total} firm uses"));
+        }
+        if ambiguous_shown < ambiguous_total {
+            partes.push(format!(
+                "{ambiguous_shown} of {ambiguous_total} ambiguous uses"
+            ));
+        }
+        if !partes.is_empty() {
+            nota.push_str(&format!(
+                " Showing {} here; {full_hint}.",
+                partes.join(" and ")
+            ));
+        }
+        return nota;
+    }
+    if firm_shown < firm_total {
+        return format!(
+            "no other production file writes {nombre}: the direct-user list \
+             is complete apart from calls under another name or dynamic \
+             calls{suffix_pruebas}; showing {firm_shown} of {firm_total} \
+             firm uses here — {full_hint}"
+        );
+    }
+    format!(
+        "no other production file writes {nombre}: the direct users \
+         listed above are complete apart from calls under another name \
+         or dynamic calls{suffix_pruebas}"
+    )
+}
+
 /// `views/orient.py:print_rows` en el CLI (presentación, T-RUST-07). La
 /// composición (`orient`) vive en `mcview-views`; aquí solo el formato.
 fn print_orient(r: &mcview_views::orient::OrientBrief) {
@@ -132,50 +227,28 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
             // T-RUST-19GI: tras los usos, si puede haber usuarios
             // directos que la lista no muestra. Sin archivos sin
             // revisar se afirma la lista completa salvo otro nombre o
-            // llamadas dinámicas; con ellos, nunca.
+            // llamadas dinámicas; con ellos, nunca. T-RUST-19GJ: la
+            // frase la arma `name_mentions_note`, la misma de MCP,
+            // con lo que de verdad se muestra aquí (tope por grupo).
             if let Some(m) = &st.name_mentions {
-                let suffix_pruebas = if m.test_total == 0 {
-                    String::new()
-                } else if m.test_total == 1 {
-                    " (+ 1 test file)".to_owned()
-                } else {
-                    format!(" (+ {} test files)", m.test_total)
-                };
-                let nombre = display(&m.name);
-                if m.product_total == 0 && m.unread_files == 0 {
-                    println!(
-                        "    no other production file writes {nombre}: the direct users \
-                         listed above are complete apart from calls under another name \
-                         or dynamic calls{suffix_pruebas}"
-                    );
-                } else if m.product_total == 0 {
-                    println!(
-                        "    could not check whether any other production file writes \
-                         {nombre}: {} file(s) were not checked{suffix_pruebas}",
-                        m.unread_files
-                    );
-                } else {
-                    let cuantos = if m.unread_files > 0 {
-                        format!(" ({} file(s) were not checked)", m.unread_files)
-                    } else {
-                        String::new()
-                    };
-                    let (uno, escribe) = if m.product_total == 1 {
-                        ("file", "writes")
-                    } else {
-                        ("files", "write")
-                    };
-                    println!(
-                        "    {} more production {uno} {escribe} {nombre}, not confirmed \
-                         as users{cuantos}{suffix_pruebas}:",
-                        m.product_total
-                    );
+                let nota = name_mentions_note(
+                    m,
+                    st.uses.len(),
+                    external.len().min(TOPE_USOS) + same.len().min(TOPE_USOS),
+                    st.ambiguous_uses.len(),
+                    st.ambiguous_uses.len().min(TOPE_USOS),
+                    "full list in --json",
+                );
+                if m.product_total > 0 {
+                    println!("    {nota}:");
                     for f in m.files.iter().take(TOPE_USOS) {
                         println!("      {}:{}", display(&f.file), f.line);
                     }
                     if m.product_total > TOPE_USOS {
                         println!("      … and {} more", m.product_total - TOPE_USOS);
                     }
+                } else {
+                    println!("    {nota}");
                 }
             }
         }
@@ -1043,6 +1116,8 @@ pub(crate) fn run(ctx: &mut Ctx) {
             }
             if args.json {
                 let mut v = serde_json::to_value(&brief).unwrap();
+                // The same words MCP gives: `--json` is never trimmed.
+                crate::mcp_brief::add_name_mentions_notes(&mut v);
                 if let Some(fd) = &flow_data {
                     if let serde_json::Value::Object(obj) = &mut v {
                         obj.insert(

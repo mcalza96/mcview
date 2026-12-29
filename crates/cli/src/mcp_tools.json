@@ -1,7 +1,7 @@
 [
   {
     "name": "mcview_orient",
-    "description": "PRIMARY TOOL. Who uses this file, module or symbol, what it depends on, and what breaks if it changes. Call it before your first edit of code you did not write. For a symbol, each use carries its code line as `text` and how the graph resolved it as `why`, when known.",
+    "description": "PRIMARY TOOL. Who uses this file, module or symbol, what it depends on, and what breaks if it changes. Call it before your first edit of code you did not write. For a symbol, each use carries its code line as `text` and how the graph resolved it as `why`, when known. For a function or method, `name_mentions.note` says whether the direct-user list is complete.",
     "inputSchema": {
       "type": "object",
       "properties": {

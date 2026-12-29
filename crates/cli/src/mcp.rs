@@ -741,6 +741,10 @@ fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
     }
     if !want("full") {
         crate::mcp_brief::orient(&mut v);
+    } else {
+        // T-RUST-19GJ: con `full: true` no hay recorte, pero la nota
+        // de `name_mentions` va igual (con lo mostrado, que es todo).
+        crate::mcp_brief::add_name_mentions_notes(&mut v);
     }
     Ok(v)
 }

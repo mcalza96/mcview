@@ -11,7 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `--orient <file>::<function>` says whether other analyzed files write the name
   without being confirmed as users (`name_mentions` in JSON and MCP), and claims the
-  direct-user list complete only when none do.
+  direct-user list complete only when none do. `name_mentions.note` carries that
+  conclusion in words: a shortened list says how many uses it shows out of how many,
+  and ambiguous uses are never presented as confirmed users.
 - Opencode plugin: a `grep` search whose `path` is a single file gets the same
   orientation as a first read, once per file and session.
 

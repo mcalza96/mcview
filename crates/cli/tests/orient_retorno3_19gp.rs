@@ -76,7 +76,7 @@ fn ts_reexporte_por_indice_avisa_en_texto_json_y_mcp() {
 }
 
 #[test]
-fn py_import_local_no_cambia_el_motivo() {
+fn py_import_local_muestra_el_motivo_real() {
     let dir = fixture("gp3-py-limpia");
     write(
         &dir.0,
@@ -112,9 +112,11 @@ fn py_import_local_no_cambia_el_motivo() {
             .find(|u| u["symbol"] == simbolo)
             .unwrap_or_else(|| panic!("uso de {simbolo}: {v}"))
     };
+    // T-RUST-19GT: la fila es la llamada real tras el import local,
+    // con su motivo, no la línea del import.
     assert_eq!(
-        uso("envoltura")["why"], "only definition with this name",
-        "el import local no cambia el motivo: {v}"
+        uso("envoltura")["why"], "imported from pk.util",
+        "el import local muestra el motivo del uso real: {v}"
     );
     assert_eq!(
         uso("marca_plana")["why"],

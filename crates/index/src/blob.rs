@@ -40,7 +40,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 /// cold and warm alike. A v7 blob decodes as a miss here.
 /// v9: analyzed files and file refs for briefs without definitions.
 /// v10: file re-exports for the users note of those briefs.
-pub(crate) const VERSION: u32 = 10;
+/// v11 (T-RUST-19GT): after `file_reexports`, the local import sites
+/// (`import_sites`: owner → `(target, line)`), so `--impact` separates
+/// import-only functions cold and warm without loading `call_sites`.
+/// v12 (T-RUST-19GT devolución): each import-site row also carries the
+/// extractor's own-body and nested reading lines.
+pub(crate) const VERSION: u32 = 12;
 
 /// Version of the separate `call_sites` entry alone (T-RUST-19GB
 /// enmienda 1): v8 adds each row's `proof`. The main blob keeps
@@ -438,6 +443,11 @@ pub(crate) fn encode(
         seen.insert(k.as_str());
         seen.extend(vs.iter().map(String::as_str));
     }
+    // T-RUST-19GT (v11): every string the local import sites name.
+    for (k, filas) in &views.import_sites {
+        seen.insert(k.as_str());
+        seen.extend(filas.iter().map(|f| f.target.as_str()));
+    }
     seen.extend(views.roots.iter().map(String::as_str));
     seen.extend(views.product_roots.iter().map(String::as_str));
     seen.extend(views.reasons.keys().map(String::as_str));
@@ -650,6 +660,23 @@ pub(crate) fn encode(
     for (file, ds) in &views.file_reexports {
         w.uvar(t.ix(file) as u64);
         w.list(&ds.iter().map(|d| t.ix(d)).collect::<Vec<_>>());
+    }
+
+    // T-RUST-19GT (v11, v12): import_sites (owner → rows of
+    // (target, line, own_read, nested_reads)).
+    w.uvar(views.import_sites.len() as u64);
+    for (origin, filas) in &views.import_sites {
+        w.uvar(t.ix(origin) as u64);
+        w.uvar(filas.len() as u64);
+        for f in filas {
+            w.uvar(t.ix(&f.target) as u64);
+            w.uvar(f.line as u64);
+            w.uvar(f.own_read as u64);
+            w.uvar(f.nested_reads.len() as u64);
+            for l in &f.nested_reads {
+                w.uvar(*l as u64);
+            }
+        }
     }
     w.buf
 }
@@ -1029,6 +1056,42 @@ pub(crate) fn decode(
             file_reexports.insert(file, ds);
         }
     }
+    // T-RUST-19GT (v11, v12): import_sites (owner → rows).
+    let mut import_sites: BTreeMap<String, Vec<mcview_graph::ImportSite>> = BTreeMap::new();
+    {
+        let n = usize::try_from(r.uvar()?).ok()?;
+        if n > r.remaining() {
+            return None;
+        }
+        for _ in 0..n {
+            let origin = own(u32::try_from(r.uvar()?).ok()?)?;
+            let m = usize::try_from(r.uvar()?).ok()?;
+            if m > r.remaining() {
+                return None;
+            }
+            let mut filas = Vec::with_capacity(m);
+            for _ in 0..m {
+                let dest = own(u32::try_from(r.uvar()?).ok()?)?;
+                let linea = u32::try_from(r.uvar()?).ok()?;
+                let propia = u32::try_from(r.uvar()?).ok()?;
+                let k = usize::try_from(r.uvar()?).ok()?;
+                if k > r.remaining() {
+                    return None;
+                }
+                let mut anidadas = Vec::with_capacity(k);
+                for _ in 0..k {
+                    anidadas.push(u32::try_from(r.uvar()?).ok()?);
+                }
+                filas.push(mcview_graph::ImportSite {
+                    target: dest,
+                    line: linea,
+                    own_read: propia,
+                    nested_reads: anidadas,
+                });
+            }
+            import_sites.insert(origin, filas);
+        }
+    }
     if r.remaining() != 0 {
         return None;
     }
@@ -1071,6 +1134,7 @@ pub(crate) fn decode(
         call_order,
         synthetic_call_order,
         call_sites: BTreeMap::new(),
+        import_sites,
         branches,
         module_refs: map_from_packed(module_refs, &strings)?,
         strong_module_refs,
@@ -1346,6 +1410,16 @@ mod tests {
                     },
                 ],
             )]),
+            // T-RUST-19GT (v11, v12): one local import site rides too.
+            import_sites: BTreeMap::from([(
+                main.clone(),
+                vec![mcview_graph::ImportSite {
+                    target: a.clone(),
+                    line: 11,
+                    own_read: 12,
+                    nested_reads: vec![13],
+                }],
+            )]),
             branches: BTreeMap::from([(main.clone(), "else".to_owned())]),
             module_refs: BTreeMap::from([("a.rs".to_owned(), vec!["b.rs".to_owned()])]),
             strong_module_refs: BTreeMap::from([("a.rs".to_owned(), vec!["b.rs".to_owned()])]),
@@ -1430,6 +1504,7 @@ mod tests {
             && x.analyzed_files == y.analyzed_files
             && x.file_refs == y.file_refs
             && x.file_reexports == y.file_reexports
+            && x.import_sites == y.import_sites
             && x.roots == y.roots
             && x.product_roots == y.product_roots
             && x.reasons == y.reasons

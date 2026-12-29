@@ -136,7 +136,7 @@ pub use orient::{
     use_tally,
     Caliente, DupSymbol, DupType12, DupType3, DuplicateRow, Duplicates, NeighborRow, Neighbors,
     OrientBrief, OrientError, ResolveError, ResolveOutcome, ResolvedTarget, SeamCatalog, SeamHit,
-    SymbolTarget, SymbolUse, UseTally,
+    ImportOnlyUse, SymbolTarget, SymbolUse, UseTally,
     COHESION_MINIMA, DEFAULT_TOP, FRIO,
 };
 // `route::trace` lleva alias: `sequence::report` ocupa la raíz.

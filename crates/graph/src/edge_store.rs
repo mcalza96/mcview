@@ -40,6 +40,11 @@ pub(crate) struct EdgeStore {
     /// (referencias, nivel de módulo bajo la clave del archivo), en
     /// el mismo orden de aparición; van a un campo aparte del grafo.
     pub marked_sites: HashMap<SymId, Vec<CallSiteRow>>,
+    /// T-RUST-19GT: sentencias de import dentro de una función
+    /// (dueño → (destino, línea, lectura propia, lecturas anidadas)),
+    /// en orden de aparición. No es arista ni fila de sitio: solo
+    /// `--orient`/`--impact` la leen.
+    pub import_sites: HashMap<SymId, Vec<(SymId, i64, i64, Vec<i64>)>>,
     /// T-RUST-19GE (A): llamadas reales sin dueño (nivel de módulo),
     /// bajo la clave de archivo internada. Las filas marcadas de módulo
     /// no distinguen una llamada de una referencia, y solo una llamada
@@ -77,6 +82,7 @@ pub(crate) fn materialize_edges(
     out_smod: &mut BTreeMap<String, BTreeSet<String>>,
     out_sites: &mut BTreeMap<String, Vec<crate::CallSite>>,
     out_marked: &mut BTreeMap<String, Vec<crate::CallSite>>,
+    out_imports: &mut BTreeMap<String, Vec<crate::ImportSite>>,
     out_module_calls: &mut BTreeMap<String, Vec<crate::CallSite>>,
 ) {
     let s = |id: SymId| intern.resolve(id).to_owned();
@@ -127,6 +133,16 @@ pub(crate) fn materialize_edges(
                     weak_targets: r.extra.iter().map(|&d| s(d)).collect(),
                 })
                 .collect(),
+        );
+    }
+    for (o, rows) in es.import_sites {
+        out_imports.entry(s(o)).or_default().extend(
+            rows.into_iter().map(|(d, l, propia, anidadas)| crate::ImportSite {
+                target: s(d),
+                line: l as u32,
+                own_read: propia as u32,
+                nested_reads: anidadas.into_iter().map(|x| x as u32).collect(),
+            }),
         );
     }
     // T-RUST-19GE (A): las llamadas reales de nivel de módulo, igual.

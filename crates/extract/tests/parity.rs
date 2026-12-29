@@ -65,7 +65,15 @@ fn rust_facts_match_golden_exactly_per_file_and_in_aggregate() {
         // campos del sitio se comparan exactos, como siempre.
         // T-RUST-19FJ: la marca del enlace de import tampoco está en el
         // oráculo; la cubren los candados de `import_explicito_19fj.rs`.
+        // T-RUST-19GT: la marca de la sentencia de import dentro de una
+        // función tampoco; la cubre `import_local_19gt.rs` (cli).
         for r in &mut got.ref_sites {
+            if r.origin == mcview_facts::PY_IMPORT_STMT_ORIGIN
+                || r.origin.starts_with("import+")
+                || r.origin.starts_with("import~")
+            {
+                r.origin.clear();
+            }
             if r.path.starts_with(mcview_facts::PY_MODULE_PATH_PREFIX)
                 || r.path.starts_with(mcview_facts::PY_IMPORT_PATH_PREFIX)
                 || r.path.starts_with(mcview_facts::KNOWN_RECEIVER_PATH_PREFIX)

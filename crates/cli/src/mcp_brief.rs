@@ -99,6 +99,7 @@ pub(crate) fn add_name_mentions_notes(v: &mut Value) {
         let (firm_total, firm_shown) = cuenta("uses", "uses_omitted");
         let (amb_total, amb_shown) =
             cuenta("ambiguous_uses", "ambiguous_uses_omitted");
+        let (import_only, _) = cuenta("import_only", "import_only_omitted");
         let numero = |clave: &str| {
             m.get(clave).and_then(Value::as_u64).unwrap_or(0) as usize
         };
@@ -125,6 +126,7 @@ pub(crate) fn add_name_mentions_notes(v: &mut Value) {
             amb_total,
             amb_shown,
             "repeat with `full: true`",
+            import_only,
         );
         if let Some(mm) = o.get_mut("name_mentions").and_then(Value::as_object_mut) {
             mm.insert("note".to_owned(), Value::String(nota));

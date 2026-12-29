@@ -233,10 +233,13 @@ fn tipos_que_llegan<'g>(
 /// The files the answer about `st` already shows: its own, and those
 /// of its firm and listed ambiguous uses.
 fn archivos_mostrados(st: &SymbolTarget) -> BTreeSet<&str> {
+    // T-RUST-19GT: los archivos de los import-only ya se muestran
+    // aparte, así que no vuelven como menciones por revisar.
     st.uses
         .iter()
         .chain(&st.ambiguous_uses)
         .map(|u| u.file.as_str())
+        .chain(st.import_only.iter().map(|u| u.file.as_str()))
         .chain([st.file.as_str()])
         .collect()
 }

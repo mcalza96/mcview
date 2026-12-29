@@ -15,6 +15,8 @@ use std::collections::BTreeSet;
 /// conservando lo de ambiguos y recorte, nunca «complete») o en mezcla
 /// («K … not confirmed as users; another N use a different function»);
 /// sin ninguno de otra función, el texto de hoy palabra por palabra.
+/// T-RUST-19GT: con funciones que solo importan el símbolo, la nota
+/// las nombra al final y no dice «complete» ocultándolas.
 pub(crate) fn name_mentions_note(
     m: &mcview_views::orient::NameMentions,
     firm_total: usize,
@@ -22,6 +24,7 @@ pub(crate) fn name_mentions_note(
     ambiguous_total: usize,
     ambiguous_shown: usize,
     full_hint: &str,
+    import_only: usize,
 ) -> String {
     let suffix_pruebas = if m.test_total == 0 {
         String::new()
@@ -33,6 +36,29 @@ pub(crate) fn name_mentions_note(
     let nombre = display(&m.name);
     let otra = m.other_symbol_total.min(m.product_total);
     let por_revisar = m.product_total - otra;
+    // T-RUST-19GT: con import-only la nota los nombra y nunca dice
+    // que la lista está completa ocultándolos.
+    let con_import = |nota: String| -> String {
+        if import_only == 0 {
+            return nota;
+        }
+        let cola = if import_only == 1 {
+            format!(
+                "; 1 function imports {nombre} inside a function without using it \
+                 (import only, not counted)"
+            )
+        } else {
+            format!(
+                "; {import_only} functions import {nombre} inside a function without \
+                 using it (import only, not counted)"
+            )
+        };
+        if let Some(sin_punto) = nota.strip_suffix('.') {
+            format!("{sin_punto}{cola}.")
+        } else {
+            format!("{nota}{cola}")
+        }
+    };
     if m.product_total > 0 && otra > 0 && por_revisar == 0 {
         // T-RUST-19GK: todos son de otra función. Nunca «complete»;
         // ambiguos y recorte conservan lo que hoy se dice de ellos.
@@ -81,7 +107,7 @@ pub(crate) fn name_mentions_note(
                 partes.join(" and ")
             ));
         }
-        return nota;
+        return con_import(nota);
     }
     if m.product_total > 0 {
         let cuantos = if m.unread_files > 0 {
@@ -97,24 +123,24 @@ pub(crate) fn name_mentions_note(
         if otra > 0 {
             // T-RUST-19GK: mezcla — primero los que hay que revisar.
             let usa = if otra == 1 { "uses" } else { "use" };
-            return format!(
+            return con_import(format!(
                 "{por_revisar} more production {uno} {escribe} {nombre}, not confirmed \
                  as users{cuantos}; another {otra} {usa} a different function with \
                  that name{suffix_pruebas}"
-            );
+            ));
         }
-        return format!(
+        return con_import(format!(
             "{total} more production {uno} {escribe} {nombre}, not confirmed \
              as users{cuantos}{suffix_pruebas}",
             total = m.product_total
-        );
+        ));
     }
     if m.unread_files > 0 {
-        return format!(
+        return con_import(format!(
             "could not check whether any other production file writes \
              {nombre}: {} file(s) were not checked{suffix_pruebas}",
             m.unread_files
-        );
+        ));
     }
     if ambiguous_total > 0 {
         let (uso, necesitan) = if ambiguous_total == 1 {
@@ -147,21 +173,40 @@ pub(crate) fn name_mentions_note(
                 partes.join(" and ")
             ));
         }
-        return nota;
+        return con_import(nota);
     }
     if firm_shown < firm_total {
-        return format!(
-            "no other production file writes {nombre}: the direct-user list \
-             is complete apart from calls under another name or dynamic \
-             calls{suffix_pruebas}; showing {firm_shown} of {firm_total} \
-             firm uses here — {full_hint}"
-        );
+        let base = if import_only == 0 {
+            format!(
+                "no other production file writes {nombre}: the direct-user list \
+                 is complete apart from calls under another name or dynamic \
+                 calls{suffix_pruebas}; showing {firm_shown} of {firm_total} \
+                 firm uses here — {full_hint}"
+            )
+        } else {
+            format!(
+                "no other production file writes {nombre}: the direct-user list \
+                 covers every firm use found apart from calls under another name \
+                 or dynamic calls{suffix_pruebas}; showing {firm_shown} of \
+                 {firm_total} firm uses here — {full_hint}"
+            )
+        };
+        return con_import(base);
     }
-    format!(
-        "no other production file writes {nombre}: the direct users \
-         listed above are complete apart from calls under another name \
-         or dynamic calls{suffix_pruebas}"
-    )
+    let base = if import_only == 0 {
+        format!(
+            "no other production file writes {nombre}: the direct users \
+             listed above are complete apart from calls under another name \
+             or dynamic calls{suffix_pruebas}"
+        )
+    } else {
+        format!(
+            "no other production file writes {nombre}: the direct users \
+             listed above are every firm use found apart from calls under \
+             another name or dynamic calls{suffix_pruebas}"
+        )
+    };
+    con_import(base)
 }
 
 /// `views/orient.py:print_rows` en el CLI (presentación, T-RUST-07). La
@@ -300,6 +345,28 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
                     st.linked.len()
                 );
             }
+            // T-RUST-19GT: una línea corta, hasta 3 lugares.
+            if !st.import_only.is_empty() {
+                let lugares: Vec<String> = st
+                    .import_only
+                    .iter()
+                    .take(3)
+                    .map(|u| {
+                        format!(
+                            "{} {}:{}",
+                            display(&u.symbol),
+                            display(&u.file),
+                            u.line
+                        )
+                    })
+                    .collect();
+                let mas = if st.import_only.len() > 3 {
+                    format!(" (+{} more)", st.import_only.len() - 3)
+                } else {
+                    String::new()
+                };
+                println!("    import only: {}{mas}", lugares.join(", "));
+            }
             // T-RUST-19GI: tras los usos, si puede haber usuarios
             // directos que la lista no muestra. Sin archivos sin
             // revisar se afirma la lista completa salvo otro nombre o
@@ -314,6 +381,7 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
                     st.ambiguous_uses.len(),
                     st.ambiguous_uses.len().min(TOPE_USOS),
                     "full list in --json",
+                    st.import_only.len(),
                 );
                 if m.product_total > 0 {
                     println!("    {nota}:");

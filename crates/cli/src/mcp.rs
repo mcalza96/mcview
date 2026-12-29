@@ -1512,7 +1512,7 @@ fn orient_symbol_text(st: &Value) -> String {
     let mut entries: Vec<String> = Vec::new();
     for (k, v) in o {
         match (k.as_str(), v.as_array()) {
-            ("uses" | "ambiguous_uses" | "linked", Some(rows)) => {
+            ("uses" | "ambiguous_uses" | "linked" | "import_only", Some(rows)) => {
                 if rows.is_empty() {
                     entries.push(format!("\"{k}\": []"));
                 } else {

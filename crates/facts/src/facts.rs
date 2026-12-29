@@ -107,6 +107,23 @@ pub const PY_MODULE_PATH_PREFIX: &str = "<py-module>:";
 /// por nombre como hasta hoy.
 pub const PY_IMPORT_PATH_PREFIX: &str = "<py-import>:";
 
+/// Valor de `RefSite::origin` (T-RUST-19GT) que marca, en la fila
+/// Python, la propia sentencia `import`/`from … import …` cuando vive
+/// dentro de una función (no a nivel de archivo ni de clase): el
+/// grafo la enlaza igual que hoy (la arista no cambia), pero la anota
+/// como sitio de import, no como uso real del nombre, para que
+/// `--orient`/`--impact` no la cuenten como uso firme cuando la
+/// función nunca usa lo importado.
+/// T-RUST-19GT (devolución): el extractor decide además si el nombre
+/// que liga el import se lee en el cuerpo propio de la función y lo
+/// lleva en esta misma marca: `import+<línea>` es la primera lectura
+/// propia (o la propia sentencia si el caso es dudoso: `import a.b`
+/// sin alias o `import *`, firmes como hoy) e `import~<líneas>`
+/// lista las lecturas en funciones/clases anidadas separadas por
+/// comas. Sin sufijo no hay lectura alguna. Solo el grafo lee el
+/// sufijo; ningún otro consumidor lo interpreta.
+pub const PY_IMPORT_STMT_ORIGIN: &str = "import";
+
 /// Prefijo en `RefSite::path` de un sitio `valor.nombre` cuyo
 /// receptor es un valor de origen desconocido (T-RUST-19FG): un
 /// parámetro o local, el resultado de una llamada, un global no
@@ -154,7 +171,9 @@ pub struct RefSite {
     /// o método con retorno declarado), `self`, `trait` (borde `dyn`,
     /// genérico acotado o `impl Trait`) o `field` (campo de patrón
     /// tipado en este archivo). `""` en todo lo demás (ruta escrita,
-    /// nombre pelado, otros lenguajes): el grafo decide ahí. Excepción
+    /// nombre pelado, otros lenguajes): el grafo decide ahí. En Python,
+    /// [`PY_IMPORT_STMT_ORIGIN`] marca la sentencia de import dentro de
+    /// una función (T-RUST-19GT). Excepción
     /// T-RUST-19FG: en la fila TypeScript, `"object-key"` marca la clave
     /// de un par de objeto literal (`{ ok: true }`), que no es uso de
     /// ningún símbolo; el grafo omite ese sitio entero. Se omite si

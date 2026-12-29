@@ -22,7 +22,7 @@ than one project; otherwise it works on the directory where it started.
 | `mcview_seams` | `workspace`, `project`, `projectPath` | Literals joining projects; with `workspace` it adds `bridges`, the same as `--bridges --json`, with the shared state (same table touched without calling each other). |
 | `mcview_duplicates` | `target`, `all`, `project`, `projectPath` | EVERY duplicate (Type-1/2 groups and Type-3 pairs), or only the ones touching `target`. |
 | `mcview_latency` | `target` (required), `depth`, `project`, `projectPath` | Which awaits block a Next navigation: parallelisable serials, seams reached more than once, and awaits before the first boundary. Structure, not timings. |
-| `mcview_exists` | `content` (required), `path`, `lang`, `project`, `projectPath` | Does this draft already exist, by name and by shape? Pass the draft text as `content` and its future path as `path` (or `lang`). Python, TypeScript, Rust and Go. The cheapest anti-duplication question: call it before writing a new function or file. |
+| `mcview_exists` | `name` or `content`, `path`, `lang`, `project`, `projectPath` | Does this already exist? Pass a `name` to list its exact definitions, or pass the draft text as `content` and its future path as `path` (or `lang`) to compare it by name and by shape. Python, TypeScript, Rust and Go. The cheapest anti-duplication question: call it before writing a new function or file. |
 | `mcview_diff` | `ref` (required), `fan_in`, `from`, `limit`, `project`, `projectPath` | What a change did to the structure against a git ref; the same object as `--diff REF --json`. Call it before delivering. |
 
 ## Listed but not served: use the CLI

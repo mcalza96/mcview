@@ -331,12 +331,8 @@ fn exists_reports_shape_and_name_matches() {
         "forma idéntica literal, fue: {out:?}"
     );
     assert!(
-        out.contains("  · helper: there is already a function with that name in app/dup.py:1\n"),
-        "nombre en dup.py, fue: {out:?}"
-    );
-    assert!(
-        out.contains("  · helper: there is already a function with that name in app/main.py:4\n"),
-        "nombre en main.py, fue: {out:?}"
+        out.contains("  · helper: 2 definitions already have that name: app/dup.py:1, app/main.py:4\n"),
+        "nombre agrupado (T-RUST-19GR punto C), fue: {out:?}"
     );
     let (code, out, _err) = run(&dir, &["--exists", "app/candidate.py", "--json"]);
     assert_eq!(code, 0);

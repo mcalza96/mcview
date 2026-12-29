@@ -47,6 +47,60 @@ enum Lectura {
     NoLeida,
 }
 
+fn leer_archivo(root: &Path, file: &str, nombre: &str) -> Lectura {
+    let Ok(bytes) = std::fs::read(root.join(file)) else {
+        return Lectura::NoLeida;
+    };
+    // Cheap discard first: the standard search.
+    let src = String::from_utf8_lossy(&bytes);
+    if !src.contains(nombre) {
+        return Lectura::SinMencion;
+    }
+    match mcview_extract::identifier_lines(file, &src, nombre) {
+        mcview_extract::IdentifierLines::Found(lineas) => Lectura::Menciona(lineas),
+        mcview_extract::IdentifierLines::Absent => Lectura::SinMencion,
+        mcview_extract::IdentifierLines::Unreadable => Lectura::NoLeida,
+    }
+}
+
+/// T-RUST-19GR: the analyzed files that write `name` as an identifier,
+/// one line each (`file`, `line`, text). A line that assigns the name
+/// is preferred within a file and between files: a constant the index
+/// does not keep (Python and TypeScript module values) shows up by it.
+pub(crate) fn donde_se_escribe(
+    root: &Path,
+    analyzed: &[String],
+    name: &str,
+) -> Vec<(String, u32, String)> {
+    let Some(nombre) = nombre_escrito(name) else {
+        return Vec::new();
+    };
+    let asigna = |t: &str| {
+        t.split_once(nombre.as_str()).is_some_and(|(_, resto)| {
+            let r = resto.trim_start();
+            (r.starts_with('=') && !r.starts_with("==") && !r.starts_with("=>"))
+                || (r.starts_with(':') && r.contains(" = "))
+        })
+    };
+    let mut filas: Vec<(bool, String, u32, String)> = analyzed
+        .par_iter()
+        .filter(|f| mcview_extract::entry_for_path(f).is_some())
+        .filter_map(|f| {
+            let Lectura::Menciona(lineas) = leer_archivo(root, f, &nombre) else {
+                return None;
+            };
+            let src = String::from_utf8_lossy(&std::fs::read(root.join(f)).ok()?).into_owned();
+            let textos: Vec<&str> = src.lines().collect();
+            let texto = |l: u32| textos.get((l as usize).saturating_sub(1)).map_or("", |t| t.trim());
+            let def = lineas.iter().copied().find(|l| asigna(texto(*l)));
+            let l = def.or_else(|| lineas.first().copied())?;
+            Some((def.is_none(), f.clone(), l, texto(l).to_owned()))
+        })
+        .collect();
+    filas.sort();
+    filas.into_iter().map(|(_, f, l, t)| (f, l, t)).collect()
+}
+
 /// T-RUST-19GK: the other symbol of a mentioning file, when the graph
 /// explains every written occurrence in it. `explicaciones` are
 /// `(line, dest-id)` pairs already gathered for the file (definition
@@ -247,28 +301,7 @@ pub(crate) fn rellenar_menciones(
             .par_iter()
             .filter(|file| !vistos.iter().all(|v| v.contains(file.as_str())))
             .map(|file| {
-                let lectura = match std::fs::read(root.join(file.as_str())) {
-                    Err(_) => Lectura::NoLeida,
-                    Ok(bytes) => {
-                        // Cheap discard first: the standard search.
-                        let src = String::from_utf8_lossy(&bytes);
-                        if !src.contains(nombre.as_str()) {
-                            Lectura::SinMencion
-                        } else {
-                            match mcview_extract::identifier_lines(file, &src, nombre) {
-                                mcview_extract::IdentifierLines::Found(lineas) => {
-                                    Lectura::Menciona(lineas)
-                                }
-                                mcview_extract::IdentifierLines::Absent => {
-                                    Lectura::SinMencion
-                                }
-                                mcview_extract::IdentifierLines::Unreadable => {
-                                    Lectura::NoLeida
-                                }
-                            }
-                        }
-                    }
-                };
+                let lectura = leer_archivo(root, file, nombre);
                 (file.as_str(), lectura)
             })
             .collect();

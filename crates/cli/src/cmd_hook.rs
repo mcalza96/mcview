@@ -358,7 +358,7 @@ fn session_guide() -> String {
          on and same-name copies elsewhere: read it before changing the file.\n\
          {CARD}\
          - Before opening or taking a ticket: paste in it the output of `mcview --orient \
-         TARGET --flow`, `mcview --exists FILE` and `mcview --duplicates TARGET`, and say \
+         TARGET --flow`, `mcview --exists FILE|NAME` and `mcview --duplicates TARGET`, and say \
          what mcview did not resolve.\n\
          - {NAMES_ARE_DATA}\n\
          {CAVEAT}"

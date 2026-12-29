@@ -950,6 +950,13 @@ impl Index {
         v
     }
 
+    /// T-RUST-19GR: analyzed files that write `name` as an identifier,
+    /// `(file, line, line text)`, the lines that assign it first.
+    pub fn files_writing_name(&self, name: &str) -> Vec<(String, u32, String)> {
+        let analyzed: Vec<String> = self.file_hashes.keys().cloned().collect();
+        mentions::donde_se_escribe(&self.cfg.root, &analyzed, name)
+    }
+
     /// The views graph (deriving on first use / after any facts change).
     /// After a disk load its `call_sites` is empty until [`Self::call_sites`]
     /// is asked for: ordinary commands never read that entry.

@@ -131,6 +131,13 @@ pub struct ExistsResult {
     /// not read as «no function looks like this».
     #[serde(default, skip_serializing_if = "is_zero")]
     pub other_names: usize,
+    /// T-RUST-19GR punto C: total number of existing definitions per
+    /// matched name. `by_name` keeps its first 3 places per name, as
+    /// always, and the JSON does not change (this field is never
+    /// serialized); the CLI text groups by this total instead of
+    /// pretending the cap is the count.
+    #[serde(skip)]
+    pub name_totals: BTreeMap<String, usize>,
 }
 
 pub(crate) fn is_zero(n: &usize) -> bool {
@@ -620,6 +627,7 @@ pub fn query(
     let mut other_names = 0usize;
     let mut too_small: Vec<String> = Vec::new();
     let mut name_match: Vec<NameMatch> = Vec::new();
+    let mut name_totals: BTreeMap<String, usize> = BTreeMap::new();
     let mut shape_match: Vec<ShapeMatch> = Vec::new();
     // Scratch for the inverted-index pass, reused across the candidate's
     // symbols: a counter per old entry and the entries it touched.
@@ -627,6 +635,7 @@ pub fn query(
     let mut touched: Vec<usize> = Vec::new();
     for s in new {
         if let Some(idxs) = by_name.get(&s.name) {
+            name_totals.insert(s.name.clone(), idxs.len());
             for &idx in idxs.iter().take(3) {
                 name_match.push(NameMatch {
                     name: s.name.clone(),
@@ -849,6 +858,7 @@ pub fn query(
         other_names,
         by_name: name_match,
         by_shape: shape_match,
+        name_totals,
     }
 }
 

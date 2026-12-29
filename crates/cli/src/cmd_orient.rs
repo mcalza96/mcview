@@ -873,10 +873,21 @@ fn print_impact(
                     };
                     let cuantos =
                         if d.uses > 1 { format!(" ({} uses)", d.uses) } else { String::new() };
-                    println!("      ? {quien}  {donde}{cuantos}");
+                    // T-RUST-19GM: without a recorded site the line
+                    // is still the caller's definition; say so, and
+                    // never dress it as the use line.
+                    let definicion = if d.line_is_definition {
+                        " (line is the definition of the caller, not the use)"
+                    } else {
+                        ""
+                    };
+                    println!("      ? {quien}  {donde}{cuantos}{definicion}");
                 }
                 if dudas.files_total > dudas.files.len() {
-                    println!("      … and {} more files", dudas.files_total - dudas.files.len());
+                    println!(
+                        "      … and {} more files (`--full` lists them)",
+                        dudas.files_total - dudas.files.len()
+                    );
                 }
             }
             for end in &imp.module_terminated {
@@ -907,7 +918,14 @@ fn print_impact(
 fn run_impact(ctx: &mut Ctx) {
     let target = ctx.args.orient.clone().expect("orient target present");
     let as_json = ctx.args.json;
-    match ctx.index.impact(&target) {
+    // T-RUST-19GM: `--full` (the flag `--sequence --all` already
+    // reads) lifts the doubtful-files cap here too.
+    let resultado = if ctx.args.full {
+        ctx.index.impact_full(&target)
+    } else {
+        ctx.index.impact(&target)
+    };
+    match resultado {
         Err(mcview_views::orient::OrientError::Resolve {
             error,
             modules,

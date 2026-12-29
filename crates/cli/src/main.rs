@@ -83,7 +83,8 @@ struct Args {
     pub(crate) todas: bool,
     /// `--sequence --all --weak`: follow the weak edges too (T-RUST-19BX).
     pub(crate) weak: bool,
-    /// `--sequence --all --full`: every reached id (T-RUST-19CH).
+    /// `--sequence --all --full`: every reached id (T-RUST-19CH);
+    /// `--orient --impact --full`: every doubtful file (T-RUST-19GM).
     pub(crate) full: bool,
     pub(crate) runtime: bool,
     pub(crate) mermaid: Option<String>,
@@ -183,7 +184,7 @@ const HELP_GROUPS: &str = r#"Getting started:
 
 Orienting yourself:
   mcview --orient TARGET [--no-twins] [--flow [--cross] [--html|--mermaid [sequence|map]]] [--procedencia]   card of an area: who uses it, what it depends on, how to enter
-  mcview --orient <file>::<symbol> --impact [--json]   what breaks if this function changes: every file that reaches it, directly or indirectly, product first (since 0.7.0)
+  mcview --orient <file>::<symbol> --impact [--full] [--json]   what breaks if this function changes: every file that reaches it, directly or indirectly, product first; --full also lists every doubtful file (since 0.7.0)
   mcview --sequence TARGET [--depth N] [--all [--weak] [--full]] [--runtime] [--html|--mermaid [sequence|map]]   what an entry reaches, step by step
   mcview --sequence TARGET --to TARGET [--decisions [--no-collapse]]   everything leading to the destination, and nothing else
   mcview --calls FUNC [--json]          where each call of a function goes, and how it was resolved

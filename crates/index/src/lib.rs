@@ -136,8 +136,10 @@ struct Derived {
     duplicates: Option<DuplicatesReport>,
     /// Whether `views.call_sites` holds the real rows. Disk-loaded
     /// derived state starts unloaded (the main blob no longer carries
-    /// them); only `--calls`/`mcview_calls` load the sibling entry via
-    /// [`Index::call_sites`], so ordinary commands never read them.
+    /// them); only `--calls`/`mcview_calls`, a symbol `--orient`, and
+    /// an `--impact` over a graph with doubtful uses load the
+    /// sibling entry via [`Index::call_sites`], so ordinary commands
+    /// never read them.
     call_sites_loaded: bool,
 }
 
@@ -957,9 +959,11 @@ impl Index {
     /// The recorded call sites, loaded on first ask from the sibling
     /// disk entry (or rebuilt from the graph when that entry is missing
     /// or damaged — a miss, never partial rows). Only `--calls`, the
-    /// `mcview_calls` MCP tool and a symbol `--orient` (for each use's
-    /// `why`, T-RUST-19GB) call this, and only here is that entry
-    /// written: ordinary commands neither read it nor grow the pack.
+    /// `mcview_calls` MCP tool, a symbol `--orient` (for each use's
+    /// `why`, T-RUST-19GB) and an `--impact` whose graph holds
+    /// doubtful uses (for each doubt's real line, T-RUST-19GM) call
+    /// this, and only here is that entry written: ordinary commands
+    /// neither read it nor grow the pack.
     pub fn call_sites(&mut self) -> &BTreeMap<String, Vec<ViewsCallSite>> {
         self.ensure_derived();
         let d = self.derived.as_ref().expect("derived ensured");
@@ -1317,6 +1321,57 @@ impl Index {
         &mut self,
         target: &str,
     ) -> Result<Vec<mcview_views::orient::SymbolImpact>, mcview_views::orient::OrientError> {
+        self.impact_inner(target, false)
+    }
+
+    /// [`Self::impact`] with every doubtful file named
+    /// (T-RUST-19GM): the asked-for full list (`--full` /
+    /// `full: true`), not the default cap.
+    pub fn impact_full(
+        &mut self,
+        target: &str,
+    ) -> Result<Vec<mcview_views::orient::SymbolImpact>, mcview_views::orient::OrientError> {
+        self.impact_inner(target, true)
+    }
+
+    /// T-RUST-19GM: a doubtful use's real line lives only in
+    /// `call_sites` (`call_order` keeps firm sites), and a
+    /// disk-loaded graph starts without those rows. Load the
+    /// sibling entry when — and only when — the graph holds any
+    /// weak edge or module reference at all, and it is not already
+    /// in memory (a freshly built graph carries it): an impact
+    /// with no doubts in the graph never pays for the entry. The
+    /// whole entry is loaded, not `load_call_sites_to`'s subset,
+    /// because which symbols the chain reaches (and so which
+    /// doubts it names) is only known inside the walk.
+    fn cargar_sitios_si_hay_dudas(&mut self) {
+        self.ensure_derived();
+        let hay = {
+            let d = self.derived.as_ref().expect("derived ensured");
+            !d.call_sites_loaded
+                && (d.views.edges.iter().any(|(origin, destinos)| {
+                    let firmes = d.views.strong_edges.get(origin);
+                    destinos
+                        .iter()
+                        .any(|dest| !firmes.is_some_and(|ss| ss.contains(dest)))
+                }) || d.views.module_refs.iter().any(|(origin, destinos)| {
+                    let firmes = d.views.strong_module_refs.get(origin);
+                    destinos
+                        .iter()
+                        .any(|dest| !firmes.is_some_and(|ss| ss.contains(dest)))
+                }))
+        };
+        if hay {
+            let _ = self.call_sites();
+        }
+    }
+
+    fn impact_inner(
+        &mut self,
+        target: &str,
+        completa: bool,
+    ) -> Result<Vec<mcview_views::orient::SymbolImpact>, mcview_views::orient::OrientError> {
+        self.cargar_sitios_si_hay_dudas();
         self.ensure_derived();
         let d = self.derived.as_ref().expect("derived ensured");
         let test_scope = self.test_scope();
@@ -1324,14 +1379,25 @@ impl Index {
         // T-RUST-19FC (since 0.7.0): proof lines for the product
         // rows, through the shared reader above.
         let line_text = self.line_text_reader();
-        mcview_views::orient::impact_with_lines(
-            &d.views,
-            &self.pcfg,
-            &d.views.levels,
-            &is_test,
-            &line_text,
-            target,
-        )
+        if completa {
+            mcview_views::orient::impact_with_lines_full(
+                &d.views,
+                &self.pcfg,
+                &d.views.levels,
+                &is_test,
+                &line_text,
+                target,
+            )
+        } else {
+            mcview_views::orient::impact_with_lines(
+                &d.views,
+                &self.pcfg,
+                &d.views.levels,
+                &is_test,
+                &line_text,
+                target,
+            )
+        }
     }
 
     /// The measured scope of an impact answer (T-RUST-19FB, since

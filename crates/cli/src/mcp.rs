@@ -651,7 +651,15 @@ fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
                 ("caveat", Value::String(CAVEAT_IMPACT.to_owned())),
             ])));
         }
-        return match server.index.impact(&target) {
+        // T-RUST-19GM: with `full: true` the doubtful list arrives
+        // whole from the index (no view cap); without it, the
+        // default cap rides along with `files_omitted` counted.
+        let resultado = if want("full") {
+            server.index.impact_full(&target)
+        } else {
+            server.index.impact(&target)
+        };
+        return match resultado {
             Err(OrientError::Resolve {
                 error,
                 modules,

@@ -1931,6 +1931,31 @@ fn sitio_de_uso<'a>(
         })
 }
 
+/// T-RUST-19GM: the real line of a use `origin -> dest` as recorded
+/// in `call_sites` (chosen or weak targets alike), when the site
+/// falls inside `origin`'s definition. `call_site_with` cannot
+/// answer for a doubtful use: `call_order` keeps firm sites only,
+/// so a weak edge's line lives solely in these rows. `None` when
+/// the graph recorded no site there (a value passed as an
+/// argument): the caller then keeps its definition line, flagged,
+/// never a guessed one.
+fn linea_de_sitio_registrado(
+    graph: &Graph,
+    idx: &crate::graph::SymbolIndex,
+    origin: &str,
+    dest: &str,
+) -> Option<u32> {
+    let s = idx.get(origin)?;
+    graph.call_sites.get(origin)?.iter().find_map(|sitio| {
+        if sitio.line < s.line || (s.end != 0 && sitio.line > s.end) {
+            return None;
+        }
+        (sitio.targets.iter().any(|t| t == dest)
+            || sitio.weak_targets.iter().any(|t| t == dest))
+            .then_some(sitio.line)
+    })
+}
+
 /// T-RUST-19GB enmienda 2: la primera línea real de un uso a nivel de
 /// módulo de `dest` en `file`, de las filas marcadas que el grafo
 /// guardó bajo la clave del archivo. `None` si solo hay import (sin
@@ -2196,6 +2221,13 @@ pub struct ImpactDoubt {
     /// Symbol holding that first use; empty at module level.
     pub symbol: String,
     pub uses: usize,
+    /// T-RUST-19GM: `line` is the calling symbol's definition line,
+    /// not a recorded use site (the graph kept no site for this
+    /// use): look at the definition and find the use inside it.
+    /// Omitted from JSON when false: an ordinary row whose `line`
+    /// is the recorded use.
+    #[serde(default, skip_serializing_if = "es_falso")]
+    pub line_is_definition: bool,
 }
 
 /// Ambiguous uses the chain did not follow (T-RUST-19EZ, since
@@ -2205,8 +2237,13 @@ pub struct ImpactDoubt {
 pub struct ImpactDoubts {
     pub uses_total: usize,
     pub files_total: usize,
-    /// The first [`MAX_IMPACT_AMBIGUOUS`] files, product first.
+    /// The first [`MAX_IMPACT_AMBIGUOUS`] files, product first, or
+    /// every file when the full list was asked for (T-RUST-19GM).
     pub files: Vec<ImpactDoubt>,
+    /// T-RUST-19GM: files in `files_total` that `files` does not
+    /// name (the default cap); omitted when zero.
+    #[serde(default, skip_serializing_if = "es_cero_usize")]
+    pub files_omitted: usize,
 }
 
 /// What the impact answer was measured over (T-RUST-19FB, since
@@ -2404,27 +2441,27 @@ struct FirmUse {
     link: bool,
 }
 
-fn ordena_uses(uses: &mut [SymbolUse]) {
+fn ordena_uses(uses: &mut [UsoAmbiguo]) {
     uses.sort_by(|a, b| {
-        a.same_file
-            .cmp(&b.same_file)
-            .then_with(|| a.file.cmp(&b.file))
-            .then_with(|| a.line.cmp(&b.line))
-            .then_with(|| a.symbol.cmp(&b.symbol))
-            .then_with(|| a.via.cmp(&b.via))
+        a.u.same_file
+            .cmp(&b.u.same_file)
+            .then_with(|| a.u.file.cmp(&b.u.file))
+            .then_with(|| a.u.line.cmp(&b.u.line))
+            .then_with(|| a.u.symbol.cmp(&b.u.symbol))
+            .then_with(|| a.u.via.cmp(&b.u.via))
     });
 }
 
 /// A file's module-level reference is usually the import of a use the
 /// list already names: it stays only when it adds a file or a product
 /// cut, so the counts by file do not move.
-fn sin_imports_uses(uses: &mut Vec<SymbolUse>) {
+fn sin_imports_uses(uses: &mut Vec<UsoAmbiguo>) {
     let named: BTreeSet<(String, bool)> = uses
         .iter()
-        .filter(|u| !u.module_ref)
-        .map(|u| (u.file.clone(), u.product))
+        .filter(|x| !x.u.module_ref)
+        .map(|x| (x.u.file.clone(), x.u.product))
         .collect();
-    uses.retain(|u| !u.module_ref || !named.contains(&(u.file.clone(), u.product)));
+    uses.retain(|x| !x.u.module_ref || !named.contains(&(x.u.file.clone(), x.u.product)));
 }
 
 fn sin_imports_firm(uses: &mut Vec<FirmUse>) {
@@ -2728,8 +2765,46 @@ fn reverse_ambiguous_uses<F>(
 where
     F: Fn(&str, u32, &str) -> bool,
 {
+    reverse_ambiguous_uses_detalle(graph, cfg, test_sym, wanted, prueba, false)
+        .into_iter()
+        .map(|(dest, filas)| {
+            (
+                dest,
+                filas.into_iter().map(|x| x.u).collect::<Vec<SymbolUse>>(),
+            )
+        })
+        .collect()
+}
+
+/// One ambiguous use as `--impact` carries it (T-RUST-19GM): the
+/// row plus whether its `line` is only the caller's definition
+/// (no recorded site), so the doubt can say so without restating
+/// the line. `--orient` discards the flag and keeps its lines.
+#[derive(Clone)]
+struct UsoAmbiguo {
+    u: SymbolUse,
+    linea_es_definicion: bool,
+}
+
+/// [`reverse_ambiguous_uses`] keeping the definition flag, and —
+/// only when `buscar_sitios` (`--impact`) — taking the use line
+/// from the recorded `call_sites` row when there is one. With
+/// `buscar_sitios` off (plain `--orient`) the lines are exactly
+/// the ones this index has always produced.
+#[allow(clippy::too_many_arguments)]
+fn reverse_ambiguous_uses_detalle<F>(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    test_sym: &F,
+    wanted: Option<&BTreeSet<String>>,
+    prueba: Option<&PruebaDeUso<'_>>,
+    buscar_sitios: bool,
+) -> BTreeMap<String, Vec<UsoAmbiguo>>
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
     let idx = graph.index();
-    let mut out: BTreeMap<String, Vec<SymbolUse>> = BTreeMap::new();
+    let mut out: BTreeMap<String, Vec<UsoAmbiguo>> = BTreeMap::new();
     for (origin, destinations) in &graph.edges {
         let Some(o) = idx.get(origin.as_str()) else {
             continue;
@@ -2753,7 +2828,16 @@ where
                 continue;
             }
             let sitio = call_site_with(graph, &idx, origin, dest);
-            let linea = sitio.unwrap_or(o.line);
+            // T-RUST-19GM: a doubtful use has no `call_order` site
+            // (firm only); its recorded line, when the graph kept
+            // one, is in `call_sites`. Looking there is `--impact`'s
+            // alone (`buscar_sitios`): `--orient` keeps its lines.
+            let sitio_real = sitio.or_else(|| {
+                buscar_sitios
+                    .then(|| linea_de_sitio_registrado(graph, &idx, origin, dest))
+                    .flatten()
+            });
+            let linea = sitio_real.unwrap_or(o.line);
             let (texto, motivo) = match prueba {
                 Some(p) => (
                     p.texto(&o.file, linea, sitio.is_some()),
@@ -2771,16 +2855,19 @@ where
                 ),
                 None => (String::new(), String::new()),
             };
-            out.entry(dest.clone()).or_default().push(SymbolUse {
-                symbol: o.name.clone(),
-                file: o.file.clone(),
-                line: linea,
-                product: es_producto(cfg, o, test_sym),
-                same_file: o.file == s.file,
-                module_ref: false,
-                via: String::new(),
-                text: texto,
-                why: motivo,
+            out.entry(dest.clone()).or_default().push(UsoAmbiguo {
+                linea_es_definicion: sitio_real.is_none(),
+                u: SymbolUse {
+                    symbol: o.name.clone(),
+                    file: o.file.clone(),
+                    line: linea,
+                    product: es_producto(cfg, o, test_sym),
+                    same_file: o.file == s.file,
+                    module_ref: false,
+                    via: String::new(),
+                    text: texto,
+                    why: motivo,
+                },
             });
         }
     }
@@ -2835,18 +2922,34 @@ where
                         ),
                     )
                 }
+                None if buscar_sitios => {
+                    // T-RUST-19GM (`--impact`): the first real line,
+                    // table or recorded module site, as with proof
+                    // above but without quoting it.
+                    let linea_real = [linea_tabla, primera_linea_de_modulo(graph, origin, dest).unwrap_or(0)]
+                        .into_iter()
+                        .filter(|l| *l > 0)
+                        .min()
+                        .unwrap_or(0);
+                    (linea_real, String::new(), String::new())
+                }
                 None => (linea_tabla, String::new(), String::new()),
             };
-            out.entry(dest.clone()).or_default().push(SymbolUse {
-                symbol: String::new(),
-                file: origin.clone(),
-                line: linea,
-                product: cfg.is_product(origin),
-                same_file: *origin == s.file,
-                module_ref: true,
-                via: String::new(),
-                text: texto,
-                why: motivo,
+            out.entry(dest.clone()).or_default().push(UsoAmbiguo {
+                // A module-level row has no caller definition to
+                // fall back to: its line is a table/site line or 0.
+                linea_es_definicion: false,
+                u: SymbolUse {
+                    symbol: String::new(),
+                    file: origin.clone(),
+                    line: linea,
+                    product: cfg.is_product(origin),
+                    same_file: *origin == s.file,
+                    module_ref: true,
+                    via: String::new(),
+                    text: texto,
+                    why: motivo,
+                },
             });
         }
     }
@@ -3257,37 +3360,56 @@ fn cuenta_paso(evidence: &mut ImpactEvidence, via: &str, module_level: bool) {
 
 /// The ambiguous uses in files the chain does not list, one entry per
 /// file, product files first ([`ImpactDoubts`]); `None` without any.
+/// By default only the first [`MAX_IMPACT_AMBIGUOUS`] files ride
+/// along and the rest is counted in `files_omitted`; with
+/// `completa` (T-RUST-19GM, the asked-for full list) every file does.
 fn dudas_fuera_de_la_lista(
-    mut usos: Vec<SymbolUse>,
+    mut usos: Vec<UsoAmbiguo>,
     ya_listado: &dyn Fn(&str, bool) -> bool,
+    completa: bool,
 ) -> Option<ImpactDoubts> {
-    usos.retain(|u| !ya_listado(&u.file, u.product));
+    usos.retain(|x| !ya_listado(&x.u.file, x.u.product));
     let uses_total = usos.len();
-    let mut por_archivo: BTreeMap<String, Vec<SymbolUse>> = BTreeMap::new();
-    for u in usos {
-        por_archivo.entry(u.file.clone()).or_default().push(u);
+    let mut por_archivo: BTreeMap<String, Vec<UsoAmbiguo>> = BTreeMap::new();
+    for x in usos {
+        por_archivo.entry(x.u.file.clone()).or_default().push(x);
     }
     let mut files: Vec<(bool, ImpactDoubt)> = por_archivo
         .into_iter()
         .filter_map(|(file, us)| {
             let uses = us.len();
             // The use to look at first: product code before the rest.
-            let u = us.into_iter().min_by(|a, b| {
-                b.product
-                    .cmp(&a.product)
-                    .then_with(|| a.line.cmp(&b.line))
-                    .then_with(|| a.symbol.cmp(&b.symbol))
+            let x = us.into_iter().min_by(|a, b| {
+                b.u.product
+                    .cmp(&a.u.product)
+                    .then_with(|| a.u.line.cmp(&b.u.line))
+                    .then_with(|| a.u.symbol.cmp(&b.u.symbol))
             })?;
-            let duda = ImpactDoubt { file, line: u.line, symbol: u.symbol, uses };
-            Some((u.product, duda))
+            let duda = ImpactDoubt {
+                file,
+                line: x.u.line,
+                symbol: x.u.symbol,
+                uses,
+                line_is_definition: x.linea_es_definicion,
+            };
+            Some((x.u.product, duda))
         })
         .collect();
     // Stable: files keep their order inside each group.
     files.sort_by_key(|(de_producto, _)| !de_producto);
     let files_total = files.len();
-    let files: Vec<ImpactDoubt> =
-        files.into_iter().take(MAX_IMPACT_AMBIGUOUS).map(|(_, d)| d).collect();
-    (files_total > 0).then_some(ImpactDoubts { uses_total, files_total, files })
+    let files: Vec<ImpactDoubt> = files
+        .into_iter()
+        .take(if completa { usize::MAX } else { MAX_IMPACT_AMBIGUOUS })
+        .map(|(_, d)| d)
+        .collect();
+    let files_omitted = files_total - files.len();
+    (files_total > 0).then_some(ImpactDoubts {
+        uses_total,
+        files_total,
+        files,
+        files_omitted,
+    })
 }
 
 /// The impact chain of every symbol `target` resolves to
@@ -3311,7 +3433,23 @@ pub fn impact<F>(
 where
     F: Fn(&str, u32, &str) -> bool,
 {
-    impact_with_lines(graph, cfg, levels, test_sym, &|_, _| String::new(), target)
+    impact_con_lineas(graph, cfg, levels, test_sym, &|_, _| String::new(), target, false)
+}
+
+/// [`impact`] with every doubtful file named (T-RUST-19GM): the
+/// `ambiguous` list is not capped at [`MAX_IMPACT_AMBIGUOUS`]. The
+/// caller asked for the whole list with `--full` / `full: true`.
+pub fn impact_full<F>(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    levels: &BTreeMap<String, Vec<String>>,
+    test_sym: &F,
+    target: &str,
+) -> Result<Vec<SymbolImpact>, OrientError>
+where
+    F: Fn(&str, u32, &str) -> bool,
+{
+    impact_con_lineas(graph, cfg, levels, test_sym, &|_, _| String::new(), target, true)
 }
 
 /// [`impact`] with a proof-line reader (T-RUST-19FC, since 0.7.0):
@@ -3327,6 +3465,41 @@ pub fn impact_with_lines<F, G>(
     test_sym: &F,
     line_text: &G,
     target: &str,
+) -> Result<Vec<SymbolImpact>, OrientError>
+where
+    F: Fn(&str, u32, &str) -> bool,
+    G: Fn(&str, u32) -> String,
+{
+    impact_con_lineas(graph, cfg, levels, test_sym, line_text, target, false)
+}
+
+/// [`impact_with_lines`] with every doubtful file named
+/// (T-RUST-19GM): see [`impact_full`].
+#[allow(clippy::too_many_arguments)]
+pub fn impact_with_lines_full<F, G>(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    levels: &BTreeMap<String, Vec<String>>,
+    test_sym: &F,
+    line_text: &G,
+    target: &str,
+) -> Result<Vec<SymbolImpact>, OrientError>
+where
+    F: Fn(&str, u32, &str) -> bool,
+    G: Fn(&str, u32) -> String,
+{
+    impact_con_lineas(graph, cfg, levels, test_sym, line_text, target, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn impact_con_lineas<F, G>(
+    graph: &Graph,
+    cfg: &ProjectConfig,
+    levels: &BTreeMap<String, Vec<String>>,
+    test_sym: &F,
+    line_text: &G,
+    target: &str,
+    completa: bool,
 ) -> Result<Vec<SymbolImpact>, OrientError>
 where
     F: Fn(&str, u32, &str) -> bool,
@@ -3383,7 +3556,8 @@ where
     // their own proof (`uses_text`), so the reverse index builds no
     // `text`/`why` for it.
     let firm = reverse_firm_uses(graph, cfg, test_sym, None, None);
-    let ambiguous = reverse_ambiguous_uses(graph, cfg, test_sym, None, None);
+    let ambiguous =
+        reverse_ambiguous_uses_detalle(graph, cfg, test_sym, None, None, true);
     let importers = importadores_de_archivo(graph, &idx);
     let mut out: Vec<SymbolImpact> = Vec::new();
     for tid in &ids {
@@ -3396,7 +3570,7 @@ where
         cola.push_back(tid.clone());
         let mut cands: Vec<ImpactCand> = Vec::new();
         let mut expanded_files: BTreeSet<String> = BTreeSet::new();
-        let mut ambiguous_seen: Vec<SymbolUse> = Vec::new();
+        let mut ambiguous_seen: Vec<UsoAmbiguo> = Vec::new();
         let mut evidence = ImpactEvidence::default();
         let mut cruza_enlace = false;
         while let Some(cur) = cola.pop_front() {
@@ -3557,7 +3731,8 @@ where
         }
         module_terminated.retain(|end| end.importers_total > 0);
         let mut seen_amb: BTreeSet<(String, String, u32, String, bool)> = BTreeSet::new();
-        ambiguous_seen.retain(|u| {
+        ambiguous_seen.retain(|x| {
+            let u = &x.u;
             seen_amb.insert((
                 u.symbol.clone(),
                 u.file.clone(),
@@ -3573,9 +3748,9 @@ where
         evidence.ambiguous_uses = ambiguous_seen.len();
         evidence.ambiguous_in_listed_files = ambiguous_seen
             .iter()
-            .filter(|u| ya_listado(&u.file, u.product))
+            .filter(|x| ya_listado(&x.u.file, x.u.product))
             .count();
-        let ambiguous = dudas_fuera_de_la_lista(ambiguous_seen, &ya_listado);
+        let ambiguous = dudas_fuera_de_la_lista(ambiguous_seen, &ya_listado, completa);
         let rutas = |filas: &[ImpactRow]| -> Vec<String> {
             let unicas: BTreeSet<&String> = filas.iter().map(|r| &r.file).collect();
             unicas.into_iter().cloned().collect()

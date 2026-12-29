@@ -137,7 +137,10 @@ const MODIFICADORES: &[(&str, &str, Lee)] = &[
     ("--to", "--sequence without --all", |a, m| m == Sequence && (a.decisions || !a.todas)),
     ("--all", "--duplicates, --sequence without --decisions, and --diagram with --since", |a, m| m == Duplicates || m == Sequence && !a.decisions || m == Diagram && a.debt_since.is_some()),
     ("--weak", "--sequence --all", |a, m| m == Sequence && a.todas && !a.decisions),
-    ("--full", "--sequence --all", |a, m| m == Sequence && a.todas && !a.decisions),
+    ("--full", "--sequence --all, and --orient --impact (T-RUST-19GM: every doubtful file)", |a, m| {
+        (m == Sequence && a.todas && !a.decisions)
+            || (m == Orient && a.impact && !a.flow && !a.html && a.mermaid.is_none())
+    }),
     ("--runtime", "--sequence and --blueprint", |_, m| m == Sequence || m == Blueprint),
     ("--decisions", "--sequence --to", |_, m| m == Sequence),
     ("--no-collapse", "--sequence --to --decisions", |a, m| m == Sequence && a.decisions),

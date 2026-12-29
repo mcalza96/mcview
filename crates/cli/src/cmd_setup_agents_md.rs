@@ -38,7 +38,7 @@ pub(crate) const TEXTO_BLOQUE: &str = "## mcview: structure of this repository\n
 This repository is indexed by `mcview`. It answers from today's code who uses what and what already exists; text search does not.\n\
 \n\
 - Before you change a file or function: `mcview --orient <file or symbol>` shows who uses it and what may break.\n\
-- Before you write a new function or module: `mcview --exists <file>` shows whether something like it already exists.\n\
+- Before you write a new function or module: `mcview --exists <file|name>` shows whether something like it — or that name — already exists.\n\
 - Before you commit: `mcview --diff HEAD`, and look at what it flags.";
 
 /// El bloque completo (marcas y texto) con un final de línea dado.

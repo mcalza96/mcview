@@ -39,7 +39,7 @@ copies that drifted apart).
 | session start | `mcview` (census) and `mcview --map` | which part of the repo carries the system, and whether the numbers are credible |
 | after a compaction | `mcview --orient TARGET --no-twins` on each area you were working on | the users and dependencies the compaction erased from your context |
 | before opening or taking a ticket | `mcview --orient TARGET --flow`, `mcview --duplicates TARGET`, `mcview --locks` | the ticket evidence block below |
-| before writing a new function or file | `mcview --exists FILE` (`--lang ID` when the extension does not say) and the full `--orient` (twins) | does it already exist, by name or by shape |
+| before writing a new function or file | `mcview --exists FILE\|NAME` (`--lang ID` for a draft when the extension does not say) and the full `--orient` (twins) | does it already exist, by name or by shape; a name lists its exact definitions |
 | before extending an entry point | `mcview --sequence ENTRY --all` | everything the entry reaches, with firm and ambiguous counts |
 | before delivering | `mcview --diff REF` | what the change did to the structure |
 | installing or updating | `mcview skill --setup claude\|codex\|opencode\|grok`, `mcview skill --remove <agent>` and `mcview update [--check]` | the skill of this binary in the agent's folder, and the binary itself at the latest release (`references/instalar.md`) |
@@ -90,7 +90,7 @@ The five questions and the command that answers each, one line each:
 3. **Repo health**: `mcview --map` (mass per file),
    `mcview --status LEVEL --limit N` (liveness grades),
    `mcview --diff REF` (what a change touched),
-   `mcview --exists FILE` (does this already exist?).
+   `mcview --exists FILE|NAME` (does this already exist?).
 
 With no configuration: `mcview --init` proposes one from what the project
 already declares (scripts, Dockerfile, registering decorators); you review it
@@ -211,7 +211,7 @@ reading the code.
 
 1. `mcview --orient TARGET --flow`: what it crosses first (guards go FIRST,
    as early-return siblings, not on the path).
-2. `mcview --exists FILE`: does it already exist under another name?
+2. `mcview --exists FILE|NAME`: does it already exist under another name? A name lists its exact definitions.
 3. The twins from the full `--orient` (without `--no-twins`): does it already
    exist in another shape? That is what you deliver to avoid duplicating, not
    what you skip in a hurry.

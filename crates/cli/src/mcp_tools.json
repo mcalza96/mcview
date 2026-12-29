@@ -107,10 +107,14 @@
   },
   {
     "name": "mcview_exists",
-    "description": "Does this already exist? Compares code with the index by name and by shape, in milliseconds. Call it before writing a function or module.",
+    "description": "Does this already exist? Pass a name to list its exact definitions, or code to compare it with the index by name and by shape. Call it before writing a function or module.",
     "inputSchema": {
       "type": "object",
       "properties": {
+        "name": {
+          "type": "string",
+          "description": "Function, method, type or constant name to look up exactly, used when content is absent (qualified forms such as Type.method or module::function included); a trailing parameter list is ignored."
+        },
         "content": {
           "type": "string",
           "description": "The code about to be written."
@@ -131,10 +135,7 @@
           "type": "string",
           "description": "Repository, if not the server's folder"
         }
-      },
-      "required": [
-        "content"
-      ]
+      }
     }
   },
   {

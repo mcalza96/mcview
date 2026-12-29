@@ -444,7 +444,13 @@ fn opt_string(args: &Map<String, Value>, key: &str) -> Option<String> {
 /// `mcview_exists` (T-RUST-19CJ): `content` checked against the files of
 /// its language, the language taken from `lang` or from `path`'s
 /// extension; same object as `--exists --json`.
+/// T-RUST-19GR (punto D): con `name` en vez de `content`, el mismo
+/// objeto que `--exists NOMBRE --json` (punto A).
 fn tool_exists(cfg_path: &str, args: &Map<String, Value>) -> Result<Value, CallErr> {
+    if let (None, Some(name)) = (opt_string(args, "content"), opt_string(args, "name")) {
+        return crate::cmd_exists::exists_by_name_value(cfg_path, &name)
+            .map_err(CallErr::Fail);
+    }
     let content = arg_string(args, "content")?;
     let rel = opt_string(args, "path").unwrap_or_else(|| "<stdin>".to_owned());
     let lang_arg = opt_string(args, "lang");

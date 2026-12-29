@@ -25,6 +25,18 @@ pub(crate) struct SiteCtx {
     /// (not a use of the name): it leaves no marked row, so a module
     /// row never cites the import line as a real use.
     pub import_site: bool,
+    /// T-RUST-19GT (devolución): the site carries the extractor's
+    /// import-statement mark (`PY_IMPORT_STMT_ORIGIN` with its reading
+    /// suffix), as opposed to the legacy module-level condition above.
+    /// Only these sites fill `import_sites`; the other condition keeps
+    /// exactly its previous effect on marked rows.
+    pub import_stmt: bool,
+    /// T-RUST-19GT (devolución): first own-body reading line the
+    /// extractor recorded in that mark (0 when none).
+    pub import_own_read: u32,
+    /// T-RUST-19GT (devolución): nested reading lines recorded in
+    /// that mark, in the extractor's order.
+    pub import_nested_reads: Vec<u32>,
     /// Enmienda 2, punto 4: site from inside a Rust macro body
     /// (weak lexical channel): no marked row, hence no `why`.
     pub macro_site: bool,
@@ -95,6 +107,11 @@ pub(crate) struct BuildOut<'a> {
     /// statement (set by `resolve` per site, cleared by `finish_site`);
     /// `begin_site` captures it into the context.
     pub site_es_import: bool,
+    /// T-RUST-19GT (devolución): per-site extractor import-statement
+    /// mark and the readings it carries (see `SiteCtx`).
+    pub site_import_stmt: bool,
+    pub site_import_own_read: u32,
+    pub site_import_nested_reads: Vec<u32>,
     /// Enmienda 2: the current site comes from inside a Rust macro.
     pub site_en_macro: bool,
 }
@@ -138,6 +155,9 @@ impl BuildOut<'_> {
     ) {
         self.site = None;
         self.site_es_import = false;
+        self.site_import_stmt = false;
+        self.site_import_own_read = 0;
+        self.site_import_nested_reads.clear();
         self.site_en_macro = false;
         if !snap.call {
             return;
@@ -205,6 +225,9 @@ impl BuildOut<'_> {
             proof,
             record: self.site_call,
             import_site: self.site_es_import,
+            import_stmt: self.site_import_stmt,
+            import_own_read: self.site_import_own_read,
+            import_nested_reads: std::mem::take(&mut self.site_import_nested_reads),
             macro_site: self.site_en_macro,
         });
     }
@@ -275,6 +298,25 @@ impl BuildOut<'_> {
                 // procedencia que la decisión puso en `site`. Sin
                 // contexto (emisiones internas sin sitio) no hay fila.
                 if let Some(ctx) = self.site.take() {
+                    // T-RUST-19GT (devolución, punto 0): solo los
+                    // sitios con la marca del extractor llenan
+                    // `import_sites`; la otra condición de
+                    // `import_site` conserva su efecto sobre las filas
+                    // marcadas de abajo, sin anotar aquí. La arista y
+                    // el orden ya se emitieron arriba igual que hoy.
+                    if ctx.import_stmt && unambiguous && !metodo_nativo {
+                        for &t in chosen {
+                            self.es.import_sites.entry(src).or_default().push((
+                                t,
+                                line,
+                                ctx.import_own_read as i64,
+                                ctx.import_nested_reads
+                                    .iter()
+                                    .map(|l| *l as i64)
+                                    .collect(),
+                            ));
+                        }
+                    }
                     // 19BE rework: en Rust un constructor de tupla no es
                     // llamada; si todo destino elegido es un tipo, la
                     // arista queda pero la fila no.

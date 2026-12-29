@@ -1032,6 +1032,560 @@ fn ligaduras_py(
     (ligaduras, tipos, directos)
 }
 
+/// T-RUST-19GT: punteros de nodo de las sentencias `import`/
+/// `from … import …` cuyo ámbito más cercano que no es lambda es una
+/// función (un método cuenta; el cuerpo de una clase, no). Esos sitios
+/// llevan `PY_IMPORT_STMT_ORIGIN` para que el grafo no los anote
+/// como uso real, sin dejar de enlazarlos.
+fn imports_en_funcion(tree: &PyNode) -> BTreeSet<usize> {
+    fn visitar(node: &PyNode, cadena: &mut Vec<AmbitoPy>, out: &mut BTreeSet<usize>) {
+        let tipo = match &node.kind {
+            Kind::Function { .. } => Some(AmbitoPy::Funcion),
+            Kind::Class { .. } => Some(AmbitoPy::Clase),
+            Kind::Lambda => Some(AmbitoPy::Lambda),
+            _ => None,
+        };
+        if let Some(t) = tipo {
+            cadena.push(t);
+        }
+        if matches!(node.kind, Kind::Import { .. } | Kind::ImportFrom { .. })
+            && cadena
+                .iter()
+                .rev()
+                .find(|t| **t != AmbitoPy::Lambda)
+                .is_some_and(|t| *t == AmbitoPy::Funcion)
+        {
+            out.insert(node as *const PyNode as usize);
+        }
+        for child in &node.children {
+            visitar(child, cadena, out);
+        }
+        if tipo.is_some() {
+            cadena.pop();
+        }
+    }
+    let mut out = BTreeSet::new();
+    visitar(tree, &mut Vec::new(), &mut out);
+    out
+}
+
+/// T-RUST-19GT (devolución): un ámbito de la pasada de lecturas de
+/// imports locales, con lo que esa pasada necesita para atribuir una
+/// lectura al import que liga el nombre: tipo, rango (del que sale el
+/// dueño por línea, como en el grafo), ligados sin importar,
+/// declarados `global`/`nonlocal` e índices de sus ligaduras.
+struct AmbitoImportLocal {
+    tipo: AmbitoPy,
+    linea: u32,
+    fin: u32,
+    directos: BTreeSet<String>,
+    globales: BTreeSet<String>,
+    no_locales: BTreeSet<String>,
+    ligaduras: Vec<usize>,
+}
+
+/// T-RUST-19GT (devolución): una ligadura de import de cualquier
+/// ámbito (`from … import x [as y]`, `import a.b [as y]`,
+/// `import *`). `dudosa` es el caso que no se decide: `import a.b`
+/// sin alias e `import *` (punto 4: firmes como hoy).
+struct LigaduraImportLocal {
+    nombre: String,
+    ambito: usize,
+    sentencia: usize,
+    linea_sentencia: u32,
+    alias: usize,
+    dudosa: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum TipoEventoLectura {
+    Nombre,
+    Global,
+    NoLocal,
+    Cadena,
+}
+
+/// Una lectura candidata hallada en la pasada 2: un `Name` leído, un
+/// `global`/`nonlocal`, o un literal de texto en posición de
+/// anotación (con los identificadores que el literal encierra).
+struct EventoLectura {
+    tipo: TipoEventoLectura,
+    nombre: String,
+    tokens: Vec<String>,
+    linea: u32,
+    cadena: Vec<usize>,
+}
+
+/// T-RUST-19GT (devolución): los `global`/`nonlocal` declarados en el
+/// cuerpo propio de `node`, sin bajar a ámbitos anidados.
+fn declarados_py(node: &PyNode) -> (BTreeSet<String>, BTreeSet<String>) {
+    let cuerpo: &[PyNode] = match &node.kind {
+        Kind::Function { body, .. } | Kind::Class { body, .. } => &node.children[body.clone()],
+        Kind::Lambda => &node.children[1..],
+        _ => &[],
+    };
+    let mut globales = BTreeSet::new();
+    let mut no_locales = BTreeSet::new();
+    let mut stack: Vec<&PyNode> = cuerpo.iter().collect();
+    while let Some(n) = stack.pop() {
+        match &n.kind {
+            Kind::Function { .. } | Kind::Class { .. } | Kind::Lambda => continue,
+            Kind::Global { names } => {
+                globales.extend(names.iter().cloned());
+            }
+            Kind::Nonlocal { names } => {
+                no_locales.extend(names.iter().cloned());
+            }
+            _ => {}
+        }
+        stack.extend(n.children.iter());
+    }
+    (globales, no_locales)
+}
+
+/// T-RUST-19GT (devolución): nombre que liga un alias de import y si
+/// el caso es dudoso. En `from … import x as y` liga `y`; en
+/// `import a.b as y` liga `y`; sin alias, `import a.b` liga `a` pero
+/// es dudoso, igual que `import *`.
+fn ligadura_local(name: &str, asname: &Option<String>, es_from: bool) -> (String, bool) {
+    if es_from {
+        if name == "*" {
+            return ("*".to_owned(), true);
+        }
+        return (
+            asname
+                .as_deref()
+                .filter(|a| !a.is_empty())
+                .unwrap_or(name)
+                .to_owned(),
+            false,
+        );
+    }
+    match asname {
+        Some(a) if !a.is_empty() => (a.clone(), false),
+        _ => (name.split('.').next().unwrap_or(name).to_owned(), true),
+    }
+}
+
+/// T-RUST-19GT (devolución), pasada 1: ámbitos con sus ligaduras de
+/// import (las de módulo van en el tercer valor, sin ámbito).
+fn ambitos_import_local(
+    tree: &PyNode,
+    directos_ambito: &BTreeMap<usize, BTreeSet<String>>,
+) -> (
+    BTreeMap<usize, AmbitoImportLocal>,
+    Vec<LigaduraImportLocal>,
+    Vec<usize>,
+) {
+    fn visitar(
+        node: &PyNode,
+        cadena: &mut Vec<usize>,
+        ambitos: &mut BTreeMap<usize, AmbitoImportLocal>,
+        ligaduras: &mut Vec<LigaduraImportLocal>,
+        modulo: &mut Vec<usize>,
+        directos_ambito: &BTreeMap<usize, BTreeSet<String>>,
+    ) {
+        let ptr = node as *const PyNode as usize;
+        let tipo = match &node.kind {
+            Kind::Function { .. } => Some(AmbitoPy::Funcion),
+            Kind::Class { .. } => Some(AmbitoPy::Clase),
+            Kind::Lambda => Some(AmbitoPy::Lambda),
+            _ => None,
+        };
+        if let Some(t) = tipo {
+            let (globales, no_locales) = declarados_py(node);
+            ambitos.insert(
+                ptr,
+                AmbitoImportLocal {
+                    tipo: t,
+                    linea: node.line.unwrap_or(0),
+                    fin: node.end.unwrap_or_else(|| node.line.unwrap_or(0)),
+                    // Ya calculado por `ligaduras_py` en esta misma
+                    // extracción; sin esa pasada, sin ligados.
+                    directos: directos_ambito.get(&ptr).cloned().unwrap_or_default(),
+                    globales,
+                    no_locales,
+                    ligaduras: Vec::new(),
+                },
+            );
+            cadena.push(ptr);
+        }
+        if matches!(node.kind, Kind::Import { .. } | Kind::ImportFrom { .. }) {
+            let es_from = matches!(node.kind, Kind::ImportFrom { .. });
+            let ambito = cadena
+                .iter()
+                .rev()
+                .copied()
+                .find(|p| ambitos.get(p).is_some_and(|a| a.tipo != AmbitoPy::Lambda))
+                .unwrap_or(0);
+            for (alias, (name, asname)) in aliases_of(node).iter().enumerate() {
+                let (nombre, dudosa) = ligadura_local(name, asname, es_from);
+                let idx = ligaduras.len();
+                ligaduras.push(LigaduraImportLocal {
+                    nombre,
+                    ambito,
+                    sentencia: ptr,
+                    linea_sentencia: node.line.unwrap_or(0),
+                    alias,
+                    dudosa,
+                });
+                if ambito == 0 {
+                    modulo.push(idx);
+                } else if let Some(a) = ambitos.get_mut(&ambito) {
+                    a.ligaduras.push(idx);
+                }
+            }
+        }
+        for child in &node.children {
+            visitar(child, cadena, ambitos, ligaduras, modulo, directos_ambito);
+        }
+        if tipo.is_some() {
+            cadena.pop();
+        }
+    }
+    let mut ambitos = BTreeMap::new();
+    let mut ligaduras = Vec::new();
+    let mut modulo = Vec::new();
+    visitar(
+        tree,
+        &mut Vec::new(),
+        &mut ambitos,
+        &mut ligaduras,
+        &mut modulo,
+        directos_ambito,
+    );
+    (ambitos, ligaduras, modulo)
+}
+
+/// T-RUST-19GT (devolución), pasada 2: eventos de lectura con su
+/// cadena de ámbitos. Los encabezados se visitan con la cadena del
+/// entorno (decoradores, valores por defecto y anotaciones se
+/// evalúan fuera del ámbito que abren); el cuerpo, con el suyo.
+fn eventos_lectura(tree: &PyNode, lineas_src: &[&str]) -> Vec<EventoLectura> {
+    fn visitar(
+        node: &PyNode,
+        cadena: &mut Vec<usize>,
+        en_anotacion: bool,
+        lineas_src: &[&str],
+        out: &mut Vec<EventoLectura>,
+    ) {
+        let ptr = node as *const PyNode as usize;
+        let linea = node.line.unwrap_or(0);
+        match &node.kind {
+            Kind::Function { body, decorators, .. } => {
+                for i in decorators.clone() {
+                    visitar(&node.children[i], cadena, false, lineas_src, out);
+                }
+                for (i, hijo) in node.children.iter().enumerate() {
+                    if body.contains(&i) || decorators.contains(&i) {
+                        continue;
+                    }
+                    let es_args = matches!(hijo.kind, Kind::Arguments { .. });
+                    visitar(hijo, cadena, !es_args, lineas_src, out);
+                }
+                cadena.push(ptr);
+                for i in body.clone() {
+                    visitar(&node.children[i], cadena, false, lineas_src, out);
+                }
+                cadena.pop();
+            }
+            Kind::Class { body, decorators, .. } => {
+                for (i, hijo) in node.children.iter().enumerate() {
+                    if body.contains(&i) || decorators.contains(&i) {
+                        continue;
+                    }
+                    visitar(hijo, cadena, false, lineas_src, out);
+                }
+                for i in decorators.clone() {
+                    visitar(&node.children[i], cadena, false, lineas_src, out);
+                }
+                cadena.push(ptr);
+                for i in body.clone() {
+                    visitar(&node.children[i], cadena, false, lineas_src, out);
+                }
+                cadena.pop();
+            }
+            Kind::Lambda => {
+                if let Some(args) = node.children.first() {
+                    visitar(args, cadena, false, lineas_src, out);
+                }
+                cadena.push(ptr);
+                for hijo in &node.children[1..] {
+                    visitar(hijo, cadena, false, lineas_src, out);
+                }
+                cadena.pop();
+            }
+            Kind::Arg { .. } => {
+                for hijo in &node.children {
+                    visitar(hijo, cadena, true, lineas_src, out);
+                }
+            }
+            Kind::AnnAssign { .. } => {
+                for (i, hijo) in node.children.iter().enumerate() {
+                    visitar(hijo, cadena, i == 1, lineas_src, out);
+                }
+            }
+            Kind::Name {
+                id,
+                ctx: Ctx::Load,
+            } => {
+                out.push(EventoLectura {
+                    tipo: TipoEventoLectura::Nombre,
+                    nombre: id.clone(),
+                    tokens: Vec::new(),
+                    linea,
+                    cadena: cadena.clone(),
+                });
+            }
+            Kind::Global { names } => {
+                for nombre in names {
+                    out.push(EventoLectura {
+                        tipo: TipoEventoLectura::Global,
+                        nombre: nombre.clone(),
+                        tokens: Vec::new(),
+                        linea,
+                        cadena: cadena.clone(),
+                    });
+                }
+            }
+            Kind::Nonlocal { names } => {
+                for nombre in names {
+                    out.push(EventoLectura {
+                        tipo: TipoEventoLectura::NoLocal,
+                        nombre: nombre.clone(),
+                        tokens: Vec::new(),
+                        linea,
+                        cadena: cadena.clone(),
+                    });
+                }
+            }
+            Kind::Constant if en_anotacion => {
+                let fin = node.end.unwrap_or(linea);
+                let tokens = tokens_cadena(lineas_src, linea, fin);
+                if !tokens.is_empty() {
+                    out.push(EventoLectura {
+                        tipo: TipoEventoLectura::Cadena,
+                        nombre: String::new(),
+                        tokens,
+                        linea,
+                        cadena: cadena.clone(),
+                    });
+                }
+            }
+            _ => {
+                for hijo in &node.children {
+                    visitar(hijo, cadena, en_anotacion, lineas_src, out);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    visitar(tree, &mut Vec::new(), false, lineas_src, &mut out);
+    out
+}
+
+/// T-RUST-19GT (devolución): identificadores dentro del literal de
+/// texto de las líneas `linea..=fin` del fuente (el árbol traducido
+/// anonimiza los literales; el texto solo está en el fuente).
+fn tokens_cadena(lineas: &[&str], linea: u32, fin: u32) -> Vec<String> {
+    if linea == 0 || fin < linea {
+        return Vec::new();
+    }
+    let texto: String = lineas
+        .iter()
+        .skip((linea - 1) as usize)
+        .take((fin - linea + 1) as usize)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n");
+    let Some((inicio, q)) = texto
+        .char_indices()
+        .find(|(_, c)| *c == '"' || *c == '\'')
+        .map(|(i, c)| (i, c))
+    else {
+        return Vec::new();
+    };
+    let triple = format!("{q}{q}{q}");
+    let (desde, cierre) = if texto[inicio..].starts_with(&triple) {
+        (inicio + triple.len(), triple)
+    } else {
+        (inicio + q.len_utf8(), q.to_string())
+    };
+    let Some(hasta) = texto[desde..].find(&cierre).map(|i| desde + i) else {
+        return Vec::new();
+    };
+    let contenido = &texto[desde..hasta];
+    let mut tokens = Vec::new();
+    let mut actual = String::new();
+    for c in contenido.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            actual.push(c);
+        } else if !actual.is_empty() {
+            tokens.push(std::mem::take(&mut actual));
+        }
+    }
+    if !actual.is_empty() {
+        tokens.push(actual);
+    }
+    tokens
+}
+
+/// T-RUST-19GT (devolución): la ligadura que liga `nombre` desde la
+/// cadena de ámbitos del evento (de dentro afuera, con el corte de
+/// clase de Python, como en [`marca_import_py`]), o `None` si lo
+/// liga otra cosa (sombra, `global` ajeno) o nada.
+fn atribuir_lectura(
+    cadena: &[usize],
+    nombre: &str,
+    ambitos: &BTreeMap<usize, AmbitoImportLocal>,
+    ligaduras: &[LigaduraImportLocal],
+    modulo: &[usize],
+) -> Option<usize> {
+    let mut aplicables: Vec<usize> = Vec::new();
+    let mut vi_funcion = false;
+    for &p in cadena.iter().rev() {
+        match ambitos.get(&p) {
+            Some(a) if a.tipo == AmbitoPy::Clase => {
+                if vi_funcion {
+                    break;
+                }
+                aplicables.push(p);
+            }
+            Some(_) => {
+                vi_funcion = true;
+                aplicables.push(p);
+            }
+            None => {}
+        }
+    }
+    for p in aplicables {
+        let a = &ambitos[&p];
+        if a.globales.contains(nombre) {
+            return a
+                .ligaduras
+                .iter()
+                .copied()
+                .find(|&l| ligaduras[l].nombre == nombre);
+        }
+        if a.no_locales.contains(nombre) {
+            continue;
+        }
+        if a.directos.contains(nombre) {
+            return None;
+        }
+        if let Some(&l) = a
+            .ligaduras
+            .iter()
+            .find(|&&l| ligaduras[l].nombre == nombre)
+        {
+            return Some(l);
+        }
+    }
+    modulo
+        .iter()
+        .copied()
+        .find(|&l| ligaduras[l].nombre == nombre)
+}
+
+/// T-RUST-19GT (devolución): el ámbito-símbolo (función o clase) de
+/// menor rango que contiene `linea`, el mismo dueño que asigna el
+/// grafo por línea en el archivo.
+fn dueno_import_local(
+    linea: u32,
+    ambitos: &BTreeMap<usize, AmbitoImportLocal>,
+) -> Option<usize> {
+    ambitos
+        .iter()
+        .filter(|(_, a)| a.tipo != AmbitoPy::Lambda && a.linea <= linea && linea <= a.fin)
+        .min_by_key(|(_, a)| (a.fin.saturating_sub(a.linea), std::cmp::Reverse(a.linea)))
+        .map(|(p, _)| *p)
+}
+
+/// T-RUST-19GT (devolución): por ligadura de import dentro de una
+/// función, `(sentencia, alias) -> (primera lectura propia, lecturas
+/// anidadas)`. Lectura propia: el dueño por línea de la lectura es la
+/// propia función; anidada: es una función o clase interior. Los
+/// casos dudosos llevan su propia sentencia como lectura propia
+/// (firmes como hoy, punto 4).
+fn lecturas_import_local(
+    tree: &PyNode,
+    src: &str,
+    directos_ambito: &BTreeMap<usize, BTreeSet<String>>,
+) -> BTreeMap<(usize, usize), (u32, Vec<u32>)> {
+    let (ambitos, ligaduras, modulo) = ambitos_import_local(tree, directos_ambito);
+    let lineas: Vec<&str> = src.lines().collect();
+    let eventos = eventos_lectura(tree, &lineas);
+    let mut out: BTreeMap<(usize, usize), (u32, Vec<u32>)> = BTreeMap::new();
+    for (idx, lig) in ligaduras.iter().enumerate() {
+        let es_funcion = ambitos
+            .get(&lig.ambito)
+            .is_some_and(|a| a.tipo == AmbitoPy::Funcion);
+        if !es_funcion {
+            continue;
+        }
+        if lig.dudosa {
+            out.insert(
+                (lig.sentencia, lig.alias),
+                (lig.linea_sentencia, Vec::new()),
+            );
+            continue;
+        }
+        let mut propia: u32 = 0;
+        let mut anidadas: BTreeSet<u32> = BTreeSet::new();
+        for ev in &eventos {
+            let coincide = match ev.tipo {
+                TipoEventoLectura::Nombre => {
+                    ev.nombre == lig.nombre
+                        && atribuir_lectura(&ev.cadena, &ev.nombre, &ambitos, &ligaduras, &modulo)
+                            == Some(idx)
+                }
+                TipoEventoLectura::Cadena => {
+                    ev.tokens.iter().any(|t| t == &lig.nombre)
+                        && atribuir_lectura(&ev.cadena, &lig.nombre, &ambitos, &ligaduras, &modulo)
+                            == Some(idx)
+                }
+                TipoEventoLectura::Global => {
+                    ev.nombre == lig.nombre && ev.cadena.last().copied() == Some(lig.ambito)
+                }
+                TipoEventoLectura::NoLocal => {
+                    ev.nombre == lig.nombre
+                        && ev.cadena.len() > 1
+                        && atribuir_lectura(
+                            &ev.cadena[..ev.cadena.len() - 1],
+                            &lig.nombre,
+                            &ambitos,
+                            &ligaduras,
+                            &modulo,
+                        ) == Some(idx)
+                }
+            };
+            if !coincide {
+                continue;
+            }
+            match dueno_import_local(ev.linea, &ambitos) {
+                Some(d) if d == lig.ambito => {
+                    if propia == 0 || ev.linea < propia {
+                        propia = ev.linea;
+                    }
+                }
+                Some(d) => {
+                    if let (Some(f), Some(o)) = (ambitos.get(&lig.ambito), ambitos.get(&d)) {
+                        if o.linea >= f.linea && o.fin <= f.fin {
+                            anidadas.insert(ev.linea);
+                        }
+                    }
+                }
+                None => {}
+            }
+        }
+        out.insert(
+            (lig.sentencia, lig.alias),
+            (propia, anidadas.into_iter().collect()),
+        );
+    }
+    out
+}
+
 /// T-RUST-19FJ: la marca `<py-import>:…` de un sitio `Name` pelado, o
 /// `None` cuando el ámbito más cercano que liga el nombre lo liga sin
 /// importar (sombra) o ningún ámbito lo liga por import. La cadena de
@@ -1150,8 +1704,9 @@ fn marcas_import_py(
     por_nodo
 }
 
-/// `_extract` over the translated tree.
-pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
+/// `_extract` over the translated tree. `src` is the source text, for
+/// annotations written as strings (the translated tree drops literals).
+fn extract_from_py_ast(tree: &PyNode, src: &str) -> FileFacts {
     // T-RUST-19FF (punto 1): firmas de `@overload` suprimidas (punteros a
     // nodo); el inventario BFS conserva el orden de los que quedan.
     let alias_overload = alias_overload_importados(tree);
@@ -1215,6 +1770,13 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
     // para marcar los sitios pelados que el import tapa (pasada 2
     // completa: un uso puede preceder a su import en el texto).
     let (ligaduras, tipos_ambito, directos_ambito) = ligaduras_py(tree);
+    // T-RUST-19GT: la sentencia de import dentro de una función lleva
+    // la marca de origen de abajo; a nivel de archivo o de clase, no.
+    let import_en_funcion = imports_en_funcion(tree);
+    // T-RUST-19GT (devolución): si el nombre que liga cada import
+    // local se lee en la propia función o en una anidada (lo decide
+    // esta pasada, que ve el ámbito); viaja en la marca de origen.
+    let lecturas_locales = lecturas_import_local(tree, src, &directos_ambito);
     let marca_por_nodo = marcas_import_py(tree, &tipos_ambito, &directos_ambito, &ligaduras);
     let py_imports: Vec<mcview_facts::PyImport> = ligaduras
         .iter()
@@ -1342,7 +1904,24 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         }
 
         if matches!(n.kind, Kind::Import { .. } | Kind::ImportFrom { .. }) {
-            for (name, _) in aliases_of(n) {
+            let ptr_n = n as *const PyNode as usize;
+            for (alias_idx, (name, _)) in aliases_of(n).iter().enumerate() {
+                // T-RUST-19GT (devolución): la marca lleva la lectura
+                // que la pasada por ámbito decidió (ver
+                // `PY_IMPORT_STMT_ORIGIN`); sin lectura, la marca pelada.
+                let origin = if import_en_funcion.contains(&ptr_n) {
+                    match lecturas_locales.get(&(ptr_n, alias_idx)) {
+                        Some((propia, _)) if *propia > 0 => format!("import+{propia}"),
+                        Some((_, anidadas)) if !anidadas.is_empty() => {
+                            let lista: Vec<String> =
+                                anidadas.iter().map(|l| l.to_string()).collect();
+                            format!("import~{}", lista.join(","))
+                        }
+                        _ => mcview_facts::PY_IMPORT_STMT_ORIGIN.to_owned(),
+                    }
+                } else {
+                    String::new()
+                };
                 ref_sites.push(RefSite {
                     is_call: false,
                     line: n.line.unwrap_or(0),
@@ -1350,7 +1929,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
                     fuerza: 1.0,
                     lexico: true,
                     path: String::new(),
-                    origin: String::new(),
+                    origin: origin.clone(),
                 });
             }
             continue;
@@ -1553,7 +2132,7 @@ pub fn extract_python(src: &str) -> FileFacts {
     let root = tree.root_node();
     // Syntax the grammar does not know only loses the statement around it.
     let py = Translator::new(src).translate_module(root);
-    let mut facts = extract_from_py_ast(&py);
+    let mut facts = extract_from_py_ast(&py, src);
     // T-RUST-19DB: `globals()["f"]` / `globals().get("f")` con literal de
     // texto cuentan como referencia a `f` de nivel de módulo del mismo
     // archivo. El árbol traducido anonimiza los literales, así que el

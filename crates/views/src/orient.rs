@@ -1488,6 +1488,11 @@ where
             if destination == origin || !targets.contains(destination) {
                 continue;
             }
+            // T-RUST-19GT: un import dentro de la función sin ningún
+            // uso real tampoco cuenta (la ficha lo aparta aparte).
+            if solo_importa(graph, &idx, origin, destination).is_some() {
+                continue;
+            }
             // T-RUST-19GO (1): un enlace de viveza sin sitio real no
             // cuenta como uso (la ficha ya lo aparta a `linked`).
             if only_a_link(graph, &idx, origin, destination) {
@@ -2063,6 +2068,172 @@ pub fn call_site_with(
     })
 }
 
+/// T-RUST-19GT (devolución): lo que el extractor decidió, agregado
+/// sobre las sentencias de import de `src` hacia un destino: la
+/// primera sentencia, la primera lectura en el cuerpo propio (0 si
+/// no hay) y las lecturas en anidadas.
+struct ImportDeUso {
+    linea: u32,
+    propia: u32,
+    anidadas: Vec<u32>,
+}
+
+/// T-RUST-19GT: `(primer uso real, imports de src -> dst)`.
+/// El uso real es la primera entrada de `call_order` que no es la
+/// sentencia de import dentro de la función (las líneas de import se
+/// descuentan una a una, así que un uso en la misma línea del import
+/// sigue contando); sin sitios de import es exactamente
+/// [`call_site_with`]. Solo aplica a funciones/métodos: un import a
+/// nivel de clase (o de archivo) se lee como hoy.
+fn linea_real_y_import(
+    graph: &Graph,
+    idx: &crate::graph::SymbolIndex,
+    src: &str,
+    dst: &str,
+) -> (Option<u32>, Option<ImportDeUso>) {
+    let Some(s) = idx.get(src) else {
+        return (None, None);
+    };
+    if !matches!(s.kind.as_str(), "function" | "method") {
+        return (call_site_with(graph, idx, src, dst), None);
+    }
+    let dentro = |l: u32| l >= s.line && (s.end == 0 || l <= s.end);
+    let mut por_linea: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut import: Option<ImportDeUso> = None;
+    for f in graph.import_sites.get(src).into_iter().flatten() {
+        if f.target == dst && dentro(f.line) {
+            let imp = import.get_or_insert_with(|| ImportDeUso {
+                linea: f.line,
+                propia: 0,
+                anidadas: Vec::new(),
+            });
+            if f.own_read > 0 && (imp.propia == 0 || f.own_read < imp.propia) {
+                imp.propia = f.own_read;
+            }
+            imp.anidadas.extend(f.nested_reads.iter().copied());
+            *por_linea.entry(f.line).or_default() += 1;
+        }
+    }
+    if por_linea.is_empty() {
+        return (call_site_with(graph, idx, src, dst), None);
+    }
+    let sinteticos = graph.synthetic_call_order.get(src);
+    let real = graph.call_order.get(src).and_then(|orden| {
+        orden.iter().find_map(|(l, t)| {
+            if t != dst || !dentro(*l) {
+                return None;
+            }
+            if sinteticos.is_some_and(|ss| ss.iter().any(|(sl, st)| sl == l && st == t)) {
+                return None;
+            }
+            if let Some(n) = por_linea.get_mut(l) {
+                if *n > 0 {
+                    *n -= 1;
+                    return None;
+                }
+            }
+            Some(*l)
+        })
+    });
+    (real, import)
+}
+
+/// T-RUST-19GT (devolución): el símbolo de `file` de menor rango que
+/// contiene `linea` (el dueño por línea del grafo en ese archivo).
+fn dueno_en_linea<'a>(graph: &'a Graph, file: &str, linea: u32) -> Option<&'a str> {
+    graph
+        .symbols
+        .iter()
+        .filter(|s| {
+            s.file == file && s.line <= linea && (s.end == 0 || linea <= s.end)
+        })
+        .min_by_key(|s| {
+            (
+                if s.end == 0 {
+                    u32::MAX
+                } else {
+                    s.end.saturating_sub(s.line)
+                },
+                std::cmp::Reverse(s.line),
+            )
+        })
+        .map(|s| s.id.as_str())
+}
+
+/// T-RUST-19GT (devolución): el símbolo dueño de una lectura anidada
+/// ya sale en `uses` de `dst` (arista firme, ni solo-importa ni solo
+/// enlace de vivacidad), el mismo corte que la lista de usos.
+fn anidado_es_firme(
+    graph: &Graph,
+    idx: &crate::graph::SymbolIndex,
+    dueno: &str,
+    dst: &str,
+) -> bool {
+    dueno != dst
+        && graph
+            .strong_edges
+            .get(dueno)
+            .is_some_and(|ds| ds.iter().any(|d| d == dst))
+        && solo_importa(graph, idx, dueno, dst).is_none()
+        && !only_a_link(graph, idx, dueno, dst)
+}
+
+/// T-RUST-19GT (devolución): la línea de la primera lectura que
+/// mantiene firme a `src` cuando ninguna arista de lectura llega a
+/// `dst`: la primera propia, o la primera anidada cuyo dueño no sale
+/// ya en `uses` de `dst` (punto 3: el uso nunca desaparece de los
+/// dos lados). `None` si no hay lectura que lo mantenga.
+fn linea_firme_sin_real(
+    graph: &Graph,
+    idx: &crate::graph::SymbolIndex,
+    src: &str,
+    dst: &str,
+    import: &ImportDeUso,
+) -> Option<u32> {
+    if import.propia > 0 {
+        return Some(import.propia);
+    }
+    if import.anidadas.is_empty() {
+        return None;
+    }
+    let file = idx.get(src)?.file.clone();
+    for linea in &import.anidadas {
+        match dueno_en_linea(graph, &file, *linea) {
+            Some(d) if d == src => return Some(*linea),
+            Some(d) if !anidado_es_firme(graph, idx, d, dst) => return Some(*linea),
+            _ => continue,
+        }
+    }
+    None
+}
+
+/// T-RUST-19GT (devolución): `src -> dst` va a `import_only` solo si
+/// el extractor no halló lectura del nombre en el cuerpo propio de
+/// `src`, ninguna arista de lectura llega a `dst` y toda lectura
+/// anidada ya sale en `uses` de `dst`: su línea de import.
+fn solo_importa(
+    graph: &Graph,
+    idx: &crate::graph::SymbolIndex,
+    src: &str,
+    dst: &str,
+) -> Option<u32> {
+    // Sin import registrado para este par no hay nada que apartar
+    // (y no se escanea `call_order` en balde).
+    if !graph
+        .import_sites
+        .get(src)
+        .is_some_and(|fs| fs.iter().any(|f| f.target == dst))
+    {
+        return None;
+    }
+    let (real, import) = linea_real_y_import(graph, idx, src, dst);
+    let import = import?;
+    if real.is_some() || linea_firme_sin_real(graph, idx, src, dst, &import).is_some() {
+        return None;
+    }
+    Some(import.linea)
+}
+
 /// Whether `src -> dst` exists only because the graph keeps `dst` alive
 /// through `src` (a trait or type and its methods, the methods of one `impl`
 /// among themselves): no written use says so. A class is left as it was: it
@@ -2197,6 +2368,18 @@ pub struct SymbolUse {
     pub why: String,
 }
 
+/// T-RUST-19GT: una función que importa el símbolo dentro de su
+/// cuerpo y nunca lo usa fuera de la sentencia de import. No es un
+/// uso: no cuenta en `firm_users`/`uses` ni en `--impact`; se lista
+/// aparte con la línea del import. `symbol` es quien importa.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImportOnlyUse {
+    pub symbol: String,
+    pub file: String,
+    pub line: u32,
+    pub product: bool,
+}
+
 /// One analyzed file that writes a symbol's name as an identifier,
 /// with the first line where it does (T-RUST-19GI).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2275,6 +2458,11 @@ pub struct SymbolTarget {
     /// belongs to and, in Rust, the other methods of its `impl`. Not uses.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked: Vec<SymbolUse>,
+    /// T-RUST-19GT: funciones que importan el símbolo dentro de su
+    /// cuerpo sin usarlo nunca fuera del import. No cuentan como
+    /// usos; omitidos del JSON cuando no hay ninguno.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub import_only: Vec<ImportOnlyUse>,
     /// T-RUST-19GI: analyzed files that write this function's name
     /// without being confirmed as users. `None` (and omitted from
     /// JSON) when the caller did not compute it — the pure view
@@ -3142,13 +3330,16 @@ fn sin_imports_firm(uses: &mut Vec<FirmUse>) {
 /// then indirect uses through a module-level constant flagged `via`.
 /// `wanted` restricts the buckets built (the brief asks for one or
 /// two destinations; `--impact` walks unknown ground and wants all).
+/// T-RUST-19GT: functions whose only link to a destination is the
+/// import statement inside them come back in the second map instead
+/// of the firm buckets, so `--impact` never walks through them.
 fn reverse_firm_uses<F>(
     graph: &Graph,
     cfg: &ProjectConfig,
     test_sym: &F,
     wanted: Option<&BTreeSet<String>>,
     prueba: Option<&PruebaDeUso<'_>>,
-) -> BTreeMap<String, Vec<FirmUse>>
+) -> (BTreeMap<String, Vec<FirmUse>>, BTreeMap<String, Vec<ImportOnlyUse>>)
 where
     F: Fn(&str, u32, &str) -> bool,
 {
@@ -3167,6 +3358,10 @@ where
         };
         for d in destinations {
             if wanted.is_some_and(|w| !w.contains(d.as_str())) {
+                continue;
+            }
+            // T-RUST-19GT: un import local sin uso no es uso del archivo.
+            if solo_importa(graph, &idx, origin, d).is_some() {
                 continue;
             }
             file_uses_any.insert((o.file.clone(), d.clone()));
@@ -3188,6 +3383,7 @@ where
         !file_uses_any.contains(&(origin.to_owned(), dest.to_owned()))
     };
     let mut out: BTreeMap<String, Vec<FirmUse>> = BTreeMap::new();
+    let mut out_import: BTreeMap<String, Vec<ImportOnlyUse>> = BTreeMap::new();
     for (origin, destinations) in &graph.strong_edges {
         let Some(o) = idx.get(origin.as_str()) else {
             continue;
@@ -3203,12 +3399,39 @@ where
             let Some(s) = idx.get(dest.as_str()) else {
                 continue;
             };
-            let sitio = call_site_with(graph, &idx, origin, dest);
+            // T-RUST-19GT: con al menos un uso real enlazado, la fila
+            // lleva su primer uso real; si lo único es el import y el
+            // extractor no halló lectura (propia, o anidada sin cubrir
+            // por un uso firme), va aparte. T-RUST-19GT (devolución,
+            // punto 2): si hay lectura pero ninguna arista de lectura
+            // llega a `dest`, la fila sigue firme con la línea y el
+            // texto de la primera lectura; el motivo se busca en esa
+            // línea y, sin sitio allí, en la del import (el de esta
+            // arista, como hoy), nunca uno inventado.
+            let (real, import) = linea_real_y_import(graph, &idx, origin, dest);
+            let firme_sin_real = if real.is_none() {
+                import
+                    .as_ref()
+                    .and_then(|imp| linea_firme_sin_real(graph, &idx, origin, dest, imp))
+            } else {
+                None
+            };
+            let sitio = real.or(firme_sin_real);
+            if sitio.is_none() {
+                if let Some(imp) = &import {
+                    out_import.entry(dest.clone()).or_default().push(ImportOnlyUse {
+                        symbol: o.name.clone(),
+                        file: o.file.clone(),
+                        line: imp.linea,
+                        product: es_producto(cfg, o, test_sym),
+                    });
+                    continue;
+                }
+            }
             let linea = sitio.unwrap_or(o.line);
             let (texto, motivo) = match prueba {
-                Some(p) => (
-                    p.texto(&o.file, linea, sitio.is_some()),
-                    p.motivo(
+                Some(p) => {
+                    let mut motivo = p.motivo(
                         graph,
                         Some(origin.as_str()),
                         dest.as_str(),
@@ -3218,8 +3441,29 @@ where
                         &s.file,
                         &s.name,
                         "",
-                    ),
-                ),
+                    );
+                    if motivo.is_empty() {
+                        if let Some(imp) = &import {
+                            if imp.linea != linea {
+                                motivo = p.motivo(
+                                    graph,
+                                    Some(origin.as_str()),
+                                    dest.as_str(),
+                                    imp.linea,
+                                    true,
+                                    o.file == s.file,
+                                    &s.file,
+                                    &s.name,
+                                    "",
+                                );
+                            }
+                        }
+                    }
+                    (
+                        p.texto(&o.file, linea, sitio.is_some()),
+                        motivo,
+                    )
+                }
                 None => (String::new(), String::new()),
             };
             out.entry(dest.clone()).or_default().push(FirmUse {
@@ -3437,7 +3681,15 @@ where
                 .then_with(|| a.u.via.cmp(&b.u.via))
         });
     }
-    out
+    for filas in out_import.values_mut() {
+        filas.sort_by(|a, b| {
+            a.file
+                .cmp(&b.file)
+                .then_with(|| a.line.cmp(&b.line))
+                .then_with(|| a.symbol.cmp(&b.symbol))
+        });
+    }
+    (out, out_import)
 }
 
 /// The ambiguous uses of every symbol, indexed by destination: the
@@ -3710,7 +3962,7 @@ where
         }
     }
     let prueba = leer_linea.map(|leer| PruebaDeUso { leer, nombres: &nombres });
-    let firm = reverse_firm_uses(graph, cfg, test_sym, Some(ids), prueba.as_ref());
+    let (firm, import_only) = reverse_firm_uses(graph, cfg, test_sym, Some(ids), prueba.as_ref());
     let ambiguous = reverse_ambiguous_uses(graph, cfg, test_sym, Some(ids), prueba.as_ref());
     ids.iter()
         .filter_map(|id| {
@@ -3749,6 +4001,7 @@ where
                 uses,
                 ambiguous_uses,
                 linked: part(true),
+                import_only: import_only.get(id).cloned().unwrap_or_default(),
                 name_mentions: None,
             })
         })
@@ -4281,7 +4534,9 @@ where
     // T-RUST-19GB: --impact keeps its exact output; its rows carry
     // their own proof (`uses_text`), so the reverse index builds no
     // `text`/`why` for it.
-    let firm = reverse_firm_uses(graph, cfg, test_sym, None, None);
+    // T-RUST-19GT: los import-only no entran en ningún balde del
+    // impacto (ni directos ni cadena); la vista no los lista aquí.
+    let (firm, _import_only) = reverse_firm_uses(graph, cfg, test_sym, None, None);
     let ambiguous = reverse_ambiguous_uses_detalle(graph, cfg, test_sym, None, None);
     let importers = importadores_de_archivo(graph, &idx);
     let mut out: Vec<SymbolImpact> = Vec::new();

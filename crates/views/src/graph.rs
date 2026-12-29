@@ -122,6 +122,15 @@ pub struct Graph {
     /// `Index::call_sites` fills it on demand for `--calls` alone.
     #[serde(skip)]
     pub call_sites: BTreeMap<String, Vec<CallSite>>,
+    /// Mirror of `mcview_graph::Graph::import_sites` (T-RUST-19GT):
+    /// import statements inside a Python function, by owner. The row
+    /// type is the graph crate's own (`ImportSite`), as with the
+    /// graph helpers this crate consumes. In-memory like
+    /// `call_sites`, but carried in the derived blob (v12) unlike it,
+    /// so `--impact` answers the same cold and warm without loading
+    /// `call_sites`.
+    #[serde(skip)]
+    pub import_sites: BTreeMap<String, Vec<mcview_graph::ImportSite>>,
     pub branches: BTreeMap<String, String>,
     pub module_refs: BTreeMap<String, Vec<String>>,
     pub strong_module_refs: BTreeMap<String, Vec<String>>,

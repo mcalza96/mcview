@@ -164,6 +164,7 @@ fn a_views_graph() -> Graph {
         call_order: Default::default(),
         synthetic_call_order: Default::default(),
         call_sites: Default::default(),
+        import_sites: g.import_sites.clone(),
         branches: Default::default(),
         module_refs: g
             .module_refs

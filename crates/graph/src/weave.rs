@@ -334,6 +334,21 @@ pub fn build(projects: &BTreeMap<String, ProjectInput>) -> Weave {
                     .collect(),
             );
         }
+        // T-RUST-19GT: los sitios de import locales viajan prefijados igual.
+        for (o, filas) in &g.import_sites {
+            graph.import_sites.insert(
+                format!("{pre}{o}"),
+                filas
+                    .iter()
+                    .map(|f| crate::ImportSite {
+                        target: format!("{pre}{}", f.target),
+                        line: f.line,
+                        own_read: f.own_read,
+                        nested_reads: f.nested_reads.clone(),
+                    })
+                    .collect(),
+            );
+        }
         for (k, v) in &g.branches {
             graph.branches.insert(format!("{pre}{k}"), v.clone());
         }

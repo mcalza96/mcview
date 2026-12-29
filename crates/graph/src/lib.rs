@@ -321,6 +321,22 @@ pub struct CallSite {
     pub weak_targets: Vec<String>,
 }
 
+/// T-RUST-19GT (devolución): una sentencia `import` dentro de una
+/// función Python que el grafo enlazó en firme a `target`, con lo que
+/// el extractor decidió sobre el nombre que liga: `line` es la
+/// sentencia; `own_read` la primera lectura en el cuerpo propio de
+/// la función (0 si no hay; la propia sentencia en los casos dudosos
+/// `import a.b` sin alias e `import *`); `nested_reads` las lecturas
+/// en funciones o clases anidadas. No es arista ni fila de sitio:
+/// solo `--orient`/`--impact` la leen.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImportSite {
+    pub target: String,
+    pub line: u32,
+    pub own_read: u32,
+    pub nested_reads: Vec<u32>,
+}
+
 /// One indirect use through a module-level constant (T-RUST-19EY): who
 /// uses the constant (a symbol, or module level when `origin` is empty),
 /// at `line` in `file`, through the constant named `via` as written
@@ -361,6 +377,12 @@ pub struct Graph {
     /// `call_sites` sigue siendo solo llamadas reales; la vista del
     /// índice los fusiona en su entrada `call_sites` al convertir.
     pub marked_sites: BTreeMap<String, Vec<CallSite>>,
+    /// T-RUST-19GT: sentencias de import dentro de una función
+    /// Python, por símbolo dueño → filas en orden de aparición. No
+    /// suma aristas, masa ni filas de `--calls`: solo alimenta
+    /// `import_only` y la elección del primer uso real en
+    /// `--orient`/`--impact`.
+    pub import_sites: BTreeMap<String, Vec<ImportSite>>,
     pub branches: BTreeMap<String, String>,
     pub roots: BTreeSet<String>,
     pub product_roots: BTreeSet<String>,
@@ -2664,6 +2686,9 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
             es_ts: archivo_es_de(cfg, rel, "typescript"),
             site_suppressed: false,
             site_es_import: false,
+            site_import_stmt: false,
+            site_import_own_read: 0,
+            site_import_nested_reads: Vec::new(),
             site_en_macro: false,
         };
         let receptores = tipado.remove(rel.as_str()).unwrap_or_default();
@@ -2715,6 +2740,7 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         &mut g.strong_module_refs,
         &mut g.call_sites,
         &mut g.marked_sites,
+        &mut g.import_sites,
         &mut module_call_sites,
     );
     // T-RUST-19AM (solo Go): los campos y métodos promovidos por
@@ -2821,6 +2847,12 @@ fn recortar_test(g: &mut Graph, cfg: &Config, multi: bool) {
             }
         }
     }
+    // T-RUST-19GT: los sitios de import siguen la misma poda.
+    for (o, filas) in g.import_sites.iter_mut() {
+        if producto(o) {
+            filas.retain(|f| !test.contains(&f.target));
+        }
+    }
     for (arch, ds) in g.module_refs.iter_mut() {
         if origen_ts(arch) && cfg.is_product(arch) {
             ds.retain(|t| !test.contains(t));
@@ -2847,6 +2879,33 @@ fn recortar_test(g: &mut Graph, cfg: &Config, multi: bool) {
     });
     g.weights
         .retain(|(o, t), _| !(test.contains(t) && producto(o)));
+}
+
+/// T-RUST-19GT (devolución): `origin` es la marca de la propia
+/// sentencia de import dentro de una función (con o sin el sufijo
+/// de lecturas que el extractor decidió por ámbito).
+fn es_stmt_import_py(origin: &str) -> bool {
+    origin == mcview_facts::PY_IMPORT_STMT_ORIGIN
+        || origin.starts_with("import+")
+        || origin.starts_with("import~")
+}
+
+/// T-RUST-19GT (devolución): `(primera lectura propia, lecturas
+/// anidadas)` que el extractor llevó en la marca de la sentencia de
+/// import; `(0, [])` si la marca o el sufijo no traen ninguna.
+fn lecturas_stmt_import_py(origin: &str) -> (u32, Vec<u32>) {
+    if let Some(sufijo) = origin.strip_prefix("import+") {
+        return (sufijo.parse().unwrap_or(0), Vec::new());
+    }
+    if let Some(sufijo) = origin.strip_prefix("import~") {
+        let anidadas: Vec<u32> = sufijo
+            .split(',')
+            .filter_map(|p| p.parse().ok())
+            .filter(|l| *l > 0)
+            .collect();
+        return (0, anidadas);
+    }
+    (0, Vec::new())
 }
 
 fn resolve(
@@ -3209,18 +3268,35 @@ fn resolve(
         // T-RUST-19GB enmienda 2: en Python el sitio de la propia
         // sentencia de import llega pelado (sin la marca de enlace que
         // llevan los usos del nombre importado): no es un uso real y
-        // no debe dejar fila marcada. En Rust los sitios sin dueño no
+        // no debe dejar fila marcada. T-RUST-19GT: dentro de una
+        // función el extractor lo marca en `origin` (los enlaces de
+        // módulo de `py_enlaces` no alcanzan ahí); la arista se emite
+        // igual y su línea queda en `import_sites`. En Rust los sitios sin dueño no
         // se anotan (ver `emit_symbol_edges`); en TS el grafo ya salta
         // los nombres de declaración del import.
+        // T-RUST-19GT (devolución, punto 0): la marca del extractor
+        // es lo único que llena `import_sites`; la condición de los
+        // enlaces de módulo conserva exactamente su efecto anterior
+        // sobre las filas marcadas (`site_es_import`).
+        let es_stmt_py = lang_es("python")
+            && path.is_empty()
+            && *lexico
+            && !es_llamada
+            && es_stmt_import_py(origin);
+        out.site_import_stmt = es_stmt_py;
+        let (propia_py, anidadas_py) = lecturas_stmt_import_py(origin);
+        out.site_import_own_read = propia_py;
+        out.site_import_nested_reads = anidadas_py;
         out.site_es_import = lang_es("python")
             && path.is_empty()
             && *lexico
             && !es_llamada
-            && py_enlaces.get(rel).is_some_and(|enlaces| {
-                enlaces
-                    .iter()
-                    .any(|i| i.local == name || i.imported == name)
-            });
+            && (es_stmt_py
+                || py_enlaces.get(rel).is_some_and(|enlaces| {
+                    enlaces
+                        .iter()
+                        .any(|i| i.local == name || i.imported == name)
+                }));
         // Enmienda 2, punto 4: el interior de una macro de Rust viaja
         // en el canal débil léxico (`fuerza` < 1, `lexico`): sin fila
         // marcada y por tanto sin `why`.
@@ -3949,6 +4025,9 @@ fn resolve(
     // Python: el extractor no deja sitio para un nombre igual a uno nativo
     // (`open`, `filter`). En `self.open()` con el tipo conocido, es su método.
     out.site_es_import = false;
+    out.site_import_stmt = false;
+    out.site_import_own_read = 0;
+    out.site_import_nested_reads.clear();
     out.site_en_macro = false;
     if lang_es("python") && !receptores.is_empty() {
         let vistos: std::collections::HashSet<(i64, &str)> =

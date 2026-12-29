@@ -338,6 +338,8 @@ pub(crate) fn to_views_graph(g: mcview_graph::Graph) -> ViewsGraph {
             .map(|(k, v)| (k, v.into_iter().map(|(l, s)| (l as u32, s)).collect()))
             .collect(),
         call_sites,
+        // T-RUST-19GT: los sitios de import locales viajan tal cual.
+        import_sites: g.import_sites,
         branches: g.branches,
         module_refs: g
             .module_refs

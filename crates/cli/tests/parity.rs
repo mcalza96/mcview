@@ -385,7 +385,7 @@ fn exists_stdin_novel_function_says_nothing_similar() {
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "  nothing similar among the 1 symbols analyzed\n"
+        "  nothing similar among the 0 symbols compared by shape (1 too small to compare by shape, not checked for near copies)\n"
     );
 }
 

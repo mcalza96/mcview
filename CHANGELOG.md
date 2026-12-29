@@ -13,6 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `inside_loop` in JSON) now also apply to Python, Go and TypeScript/JavaScript,
   not only to Rust.
 
+### Changed
+
+- `--orient <file>::<function>`: `name_mentions` now separates files that only
+  write the name for a different function (additive `other_symbol_total` and
+  per-file `other_symbol`, both omitted when none) from files still to be
+  checked, which come first. A use of the same method on a base class or trait
+  stays to be checked. `name_mentions.note` says so in words — all other
+  function, mixed, or none as before — without claiming completeness when
+  nothing is left to check. Existing totals and first lines are unchanged.
+
 ### Fixed
 
 - `--map` without `[modules]` called its rows folders; the rows are files

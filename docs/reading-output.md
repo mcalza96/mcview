@@ -92,17 +92,29 @@ shared by several symbols gets one such block per symbol, never mixed.
 For a function or method, that block also says whether users the lists above do not
 show may exist: analyzed files that write the name as an identifier —
 outside comments and strings, interpolations included — and appear neither as the
-symbol's file nor among its firm or listed ambiguous uses. A file that defines another
-function of the same name counts like any other. In text: when no other production file
+symbol's file nor among its firm or listed ambiguous uses. A file is separated as
+belonging to another function of the same name only when the graph explains every
+occurrence written in it: the definition of another symbol of that name, an import
+already resolved to another symbol, or a firm use of another symbol on that line.
+An ambiguous, by-name or unresolved occurrence explains nothing, so the file stays
+to be checked, and so does a use of the same method on a base class or trait of the
+symbol's type, since that call may end in it; when in doubt, it is checked. In text: when no other production file
 does, it says so (`no other production file writes Push…`) and the direct-user list is
-complete apart from calls under another name or dynamic calls; otherwise it counts them
-(`N more production files write Push, not confirmed as users:`) and names up to eight,
-with test files counted apart on the same line and never listed. In `--json` and MCP
+complete apart from calls under another name or dynamic calls; when files remain to
+be checked it counts them (`N more production files write Push, not confirmed as
+users:`) and names up to eight, to be checked first, with any other-function files
+after them and marked; when every remaining file is another function, it says that
+instead and that none is left to check, without claiming completeness. Test files
+are counted apart on the same line and never listed. In `--json` and MCP
 each `symbol_targets[]` entry carries `name_mentions` (exact product and test totals,
-plus up to twenty product files with their first writing line). If some files were
+plus up to twenty product files with their first writing line, those to be checked
+first; `other_symbol_total`, when any product file is another function, counts them,
+and each such entry carries `other_symbol` as `file::name`). If some files were
 not checked — unreadable, unanalyzable or, for a JavaScript or TypeScript function,
 `.js` files omitted for size — the brief says how many and claims no completeness.
-`name_mentions.note` gives that conclusion in words, in JSON and MCP. When the answer
+`name_mentions.note` gives that conclusion in words, in JSON and MCP: all other
+function, mixed, or none, keeping what it says about ambiguous uses and shortened
+lists. When the answer
 shows only part of the uses, the note says how many of how many and how to get the
 rest; ambiguous uses are never presented as confirmed users.
 File, module and `--impact` answers are unchanged.

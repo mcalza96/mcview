@@ -15,10 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--impact` doubtful uses (`impact[].ambiguous.files[]`) now name the recorded
   use line when the graph kept one, in text, `--json` and MCP alike; without a
   recorded site the caller's definition line stays, flagged
-  `line_is_definition: true` in JSON/MCP and said in text. The doubtful list
-  counts files past the default cap in `files_omitted`, and
+  `line_is_definition: true` in JSON/MCP and said in text. Each doubtful file
+  also carries `may_use`, the destination function the shown line may be a use
+  of (possibly an intermediate on the chain; text prints `may use NAME`). The
+  doubtful list counts files past the default cap in `files_omitted`, and
   `--orient <file>::<symbol> --impact --full` (CLI) or `full: true` (MCP) lists
-  every doubtful file.
+  every doubtful file. Counts, order and listed files are computed with the
+  base line as before; only the shown line is replaced.
 
 ### Changed
 

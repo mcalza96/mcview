@@ -948,13 +948,20 @@ fn print_impact(
                         if d.uses > 1 { format!(" ({} uses)", d.uses) } else { String::new() };
                     // T-RUST-19GM: without a recorded site the line
                     // is still the caller's definition; say so, and
-                    // never dress it as the use line.
+                    // never dress it as the use line. `may_use`
+                    // names the destination (possibly intermediate)
+                    // the doubt may be a use of.
                     let definicion = if d.line_is_definition {
                         " (line is the definition of the caller, not the use)"
                     } else {
                         ""
                     };
-                    println!("      ? {quien}  {donde}{cuantos}{definicion}");
+                    let may_use = if d.may_use.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" may use {}", display(&d.may_use))
+                    };
+                    println!("      ? {quien}  {donde}{cuantos}{may_use}{definicion}");
                 }
                 if dudas.files_total > dudas.files.len() {
                     println!(

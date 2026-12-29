@@ -237,3 +237,124 @@ fn por_defecto_corta_a_diez_y_full_lista_todas() {
     let v_full = serde_json::to_value(dudas_full).expect("serializes");
     assert!(v_full.get("files_omitted").is_none(), "{v_full}");
 }
+
+/// Second round (a): one caller, two doubtful uses toward two
+/// destinations with the same name (`media19g2` in two files,
+/// both on the chain as firm users of the target), at recorded
+/// lines 13 and 27. The counts are the ones the base line (the
+/// caller's definition, line 10) always produced: the two uses
+/// are one, however different their real lines are.
+#[test]
+fn dos_dudosos_al_mismo_nombre_cuentan_como_antes() {
+    let objetivo = "src/objetivo19g2.rs:1:objetivo19g2";
+    let media_uno = "src/uno19g2.rs:1:media19g2";
+    let media_dos = "src/dos19g2.rs:1:media19g2";
+    let usa = "src/usa19g2.rs:10:usa19g2";
+    let g = Graph {
+        symbols: vec![
+            simbolo(objetivo, "src/objetivo19g2.rs", "objetivo19g2", 1, 5),
+            simbolo(media_uno, "src/uno19g2.rs", "media19g2", 1, 5),
+            simbolo(media_dos, "src/dos19g2.rs", "media19g2", 1, 5),
+            simbolo(usa, "src/usa19g2.rs", "usa19g2", 10, 30),
+        ],
+        edges: aristas(&[
+            (media_uno, objetivo),
+            (media_dos, objetivo),
+            (usa, media_uno),
+            (usa, media_dos),
+        ]),
+        strong_edges: aristas(&[(media_uno, objetivo), (media_dos, objetivo)]),
+        call_sites: BTreeMap::from([(
+            usa.to_owned(),
+            vec![
+                sitio(13, "media19g2", media_uno, false),
+                sitio(27, "media19g2", media_dos, true),
+            ],
+        )]),
+        ..Default::default()
+    };
+    let levels = niveles(&[("ALIVE_PRODUCT", objetivo)]);
+    let imp = &cadena(&g, &levels, "src/objetivo19g2.rs::objetivo19g2")[0];
+    assert_eq!(imp.evidence.ambiguous_uses, 1, "{imp:?}");
+    assert_eq!(imp.evidence.ambiguous_in_listed_files, 0, "{imp:?}");
+    let dudas = imp.ambiguous.as_ref().expect("doubts named");
+    assert_eq!((dudas.uses_total, dudas.files_total), (1, 1), "{dudas:?}");
+    let duda = &dudas.files[0];
+    assert_eq!(
+        (duda.symbol.as_str(), duda.uses, duda.line, duda.may_use.as_str()),
+        ("usa19g2", 1, 13, "media19g2"),
+        "{duda:?}"
+    );
+    assert!(!duda.line_is_definition, "{duda:?}");
+    let v = serde_json::to_value(duda).expect("serializes");
+    assert_eq!(v["may_use"], "media19g2", "{v}");
+}
+
+/// Second round (b): the chain reaches the target through the
+/// intermediate `media19g2` (firm), and the doubtful caller aims
+/// at the intermediate, not at the target: `may_use` names it.
+#[test]
+fn may_use_nombra_a_la_funcion_intermedia() {
+    let objetivo = "src/objetivo19g2.rs:1:objetivo19g2";
+    let media = "src/media19g2.rs:1:media19g2";
+    let borde = "src/borde19g2.rs:10:borde19g2";
+    let g = Graph {
+        symbols: vec![
+            simbolo(objetivo, "src/objetivo19g2.rs", "objetivo19g2", 1, 5),
+            simbolo(media, "src/media19g2.rs", "media19g2", 1, 5),
+            simbolo(borde, "src/borde19g2.rs", "borde19g2", 10, 20),
+        ],
+        edges: aristas(&[(media, objetivo), (borde, media)]),
+        strong_edges: aristas(&[(media, objetivo)]),
+        call_sites: BTreeMap::from([(
+            borde.to_owned(),
+            vec![sitio(14, "media19g2", media, true)],
+        )]),
+        ..Default::default()
+    };
+    let levels = niveles(&[("ALIVE_PRODUCT", objetivo)]);
+    let imp = &cadena(&g, &levels, "src/objetivo19g2.rs::objetivo19g2")[0];
+    let duda = &imp.ambiguous.as_ref().expect("doubt named").files[0];
+    assert_eq!(
+        (duda.symbol.as_str(), duda.line, duda.may_use.as_str()),
+        ("borde19g2", 14, "media19g2"),
+        "{duda:?}"
+    );
+    assert!(!duda.line_is_definition, "{duda:?}");
+    let v = serde_json::to_value(duda).expect("serializes");
+    assert_eq!(v["may_use"], "media19g2", "{v}");
+}
+
+/// Several destinations at the chosen line: `may_use` is the
+/// alphabetical first name among them.
+#[test]
+fn empate_en_la_linea_elige_el_destino_alfabetico() {
+    let objetivo = "src/objetivo19g2.rs:1:objetivo19g2";
+    let zeta = "src/zeta19g2.rs:1:zeta19g2";
+    let alfa = "src/alfa19g2.rs:1:alfa19g2";
+    let usa = "src/usa19g2.rs:10:usa19g2";
+    let mut sitio_doble = sitio(20, "zeta19g2", zeta, false);
+    sitio_doble.targets.push(alfa.to_owned());
+    let g = Graph {
+        symbols: vec![
+            simbolo(objetivo, "src/objetivo19g2.rs", "objetivo19g2", 1, 5),
+            simbolo(zeta, "src/zeta19g2.rs", "zeta19g2", 1, 5),
+            simbolo(alfa, "src/alfa19g2.rs", "alfa19g2", 1, 5),
+            simbolo(usa, "src/usa19g2.rs", "usa19g2", 10, 30),
+        ],
+        edges: aristas(&[
+            (zeta, objetivo),
+            (alfa, objetivo),
+            (usa, zeta),
+            (usa, alfa),
+        ]),
+        strong_edges: aristas(&[(zeta, objetivo), (alfa, objetivo)]),
+        call_sites: BTreeMap::from([(usa.to_owned(), vec![sitio_doble])]),
+        ..Default::default()
+    };
+    let levels = niveles(&[("ALIVE_PRODUCT", objetivo)]);
+    let imp = &cadena(&g, &levels, "src/objetivo19g2.rs::objetivo19g2")[0];
+    let duda = &imp.ambiguous.as_ref().expect("doubt named").files[0];
+    assert_eq!((duda.line, duda.may_use.as_str()), (20, "alfa19g2"), "{duda:?}");
+    assert_eq!(duda.uses, 1, "{duda:?}");
+}

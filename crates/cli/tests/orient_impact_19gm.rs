@@ -19,7 +19,7 @@ mod common;
 use common::*;
 
 use serde_json::{json, Value};
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -372,4 +372,128 @@ fn rust_linea_del_uso_en_frio_cache_y_mcp() {
 fn rust_lista_completa_de_dudas_con_full() {
     let dir = espacio_rs19gm(12);
     revisa_full19gm(&dir.0, "src/uno19gm.rs::misma19gm", "src/usa1219gm.rs");
+}
+
+/// Second round (c): two distinct `--impact` queries and then an
+/// orient and a calls, all in one MCP process, answer the same
+/// as each on its own. The subset the impacts load must not leak
+/// into the later queries. Same fixture also pins `may_use` in
+/// JSON, MCP and text: the doubt on `blanco19g2` aims at the
+/// intermediate `media19g2` written in its own file.
+fn espacio_sesion19g2() -> Dir {
+    let dir = fixture("impact19g2-sesion");
+    config_19gm(&dir, "python");
+    write(
+        &dir,
+        "src/objetivo19g2.py",
+        "def blanco19g2(n):\n    return n + 1\n\n\ndef media19g2(n):\n    return blanco19g2(n) + 1\n\n\ndef segundo19g2(n):\n    return n + 2\n",
+    );
+    write(
+        &dir,
+        "src/usa01_19g2.py",
+        "def usa01_19g2(obj, n):\n    a = 1\n    b = 2\n    return obj.media19g2(n) + a + b\n",
+    );
+    write(
+        &dir,
+        "src/usa02_19g2.py",
+        "def usa02_19g2(obj, n):\n    a = 1\n    b = 2\n    return obj.segundo19g2(n) + a + b\n",
+    );
+    dir
+}
+
+/// Several MCP tools/calls in ONE process, in order, cache on.
+fn mcp_sesion19g2(dir: &Path, pedidos: &[(&str, Value)]) -> Vec<Value> {
+    let mut child = Command::new(bin())
+        .arg("--mcp")
+        .env_remove("MCVIEW_EXTRACT_NO_CACHE")
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut out = Vec::new();
+    for (i, (tool, args)) in pedidos.iter().enumerate() {
+        let id = (i + 1) as u64;
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+                "params": {"name": tool, "arguments": args}})
+        )
+        .unwrap();
+        loop {
+            let mut line = String::new();
+            assert!(stdout.read_line(&mut line).unwrap() > 0, "MCP response for {tool}");
+            let r: Value = serde_json::from_str(&line)
+                .unwrap_or_else(|_| panic!("MCP line: {line}"));
+            if r["id"] == id {
+                let mut v: Value = serde_json::from_str(
+                    r["result"]["content"][0]["text"].as_str().unwrap(),
+                )
+                .unwrap();
+                if let Some(o) = v.as_object_mut() {
+                    o.remove("_seconds");
+                }
+                out.push(v);
+                break;
+            }
+        }
+    }
+    drop(stdin);
+    let _ = child.kill();
+    let _ = child.wait();
+    out
+}
+
+#[test]
+fn dos_impactos_y_luego_orient_y_calls_en_un_mismo_mcp() {
+    let dir = espacio_sesion19g2();
+    let blanco = "src/objetivo19g2.py::blanco19g2";
+    let segundo = "src/objetivo19g2.py::segundo19g2";
+    let media = "src/objetivo19g2.py::media19g2";
+    let usa01 = "src/usa01_19g2.py::usa01_19g2";
+
+    // Each on its own, in its own process.
+    let base_blanco = amb19gm(&json_con_cache(&dir.0, &["--orient", blanco, "--impact"])).clone();
+    let fila = &base_blanco["files"][0];
+    assert_eq!(fila["symbol"], "usa01_19g2", "intermediate named, cold: {fila}");
+    assert_eq!(fila["line"], 4, "{fila}");
+    assert_eq!(fila["may_use"], "media19g2", "{fila}");
+    let base_segundo =
+        amb19gm(&json_con_cache(&dir.0, &["--orient", segundo, "--impact"])).clone();
+    assert_eq!(base_segundo["files"][0]["may_use"], "segundo19g2", "{base_segundo}");
+    let base_orient = json_con_cache(&dir.0, &["--orient", media]);
+    let base_amb_media = base_orient["symbol_targets"][0]["ambiguous_uses"].clone();
+    assert_eq!(base_amb_media[0]["symbol"], "usa01_19g2", "{base_amb_media}");
+    assert_eq!(base_amb_media[0]["line"], 1, "orient keeps the definition line: {base_amb_media}");
+    let base_calls = json_con_cache(&dir.0, &["--calls", usa01]);
+
+    // One MCP process: impact, impact, then orient and calls.
+    let r = mcp_sesion19g2(
+        &dir.0,
+        &[
+            ("mcview_orient", json!({"target": blanco, "impact": true})),
+            ("mcview_orient", json!({"target": segundo, "impact": true})),
+            ("mcview_orient", json!({"target": media})),
+            ("mcview_calls", json!({"target": usa01})),
+        ],
+    );
+    assert_eq!(r[0]["impact"][0]["ambiguous"], base_blanco, "first impact in session");
+    assert_eq!(r[1]["impact"][0]["ambiguous"], base_segundo, "second impact in session");
+    assert_eq!(
+        r[2]["symbol_targets"][0]["ambiguous_uses"], base_amb_media,
+        "orient after the impacts"
+    );
+    assert_eq!(r[3], base_calls, "calls after the impacts");
+
+    // Text says the same, short, on the doubt's line.
+    let (code, out, err) = run_con_cache(&dir.0, &["--orient", blanco, "--impact"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        out.contains("? usa01_19g2  src/usa01_19g2.py:4 may use media19g2"),
+        "text names the intermediate: {out}"
+    );
 }

@@ -383,6 +383,18 @@ pub(crate) fn to_views_graph(g: mcview_graph::Graph) -> ViewsGraph {
             .collect(),
         symmod: g.symmod,
         crate_names: g.crate_names,
+        // v9: tal cual.
+        analyzed_files: g.analyzed_files.into_iter().collect(),
+        file_refs: g
+            .file_refs
+            .into_iter()
+            .map(|(k, v)| (k, v.into_iter().collect()))
+            .collect(),
+        file_reexports: g
+            .file_reexports
+            .into_iter()
+            .map(|(k, v)| (k, v.into_iter().collect()))
+            .collect(),
         roots: g.roots.into_iter().collect(),
         product_roots: g.product_roots.into_iter().collect(),
         reasons: g.reasons,

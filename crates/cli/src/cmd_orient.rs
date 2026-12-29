@@ -170,10 +170,20 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
     // T-RUST-19DF: la pregunta más repetida de las lentes, contestada
     // arriba: cuántos archivos usan el objetivo con evidencia firme y
     // cuántos de ellos no son tests.
-    println!(
-        "firm users: {} ({} in production)",
-        r.firm_users, r.firm_users_production
-    );
+    if r.users_note.is_empty() {
+        println!(
+            "firm users: {} ({} in production)",
+            r.firm_users, r.firm_users_production
+        );
+    } else if r.users_note.starts_with("mcview does not follow") {
+        // Rust/Go sin definiciones: usuarios no medidos.
+        println!("firm users: not measured — {}", r.users_note);
+    } else {
+        println!(
+            "firm users: {} direct ({} in production) — {}",
+            r.firm_users, r.firm_users_production, r.users_note
+        );
+    }
     println!("\n  ORIENTATION — {}   ({})", display(&r.target), r.kind);
     if let Some(seam) = &r.seam {
         if !seam.is_empty() {
@@ -333,6 +343,9 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
         r.symbols,
         r.mass_pct
     );
+    if r.sin_definiciones {
+        println!("  this file defines no functions or classes\n");
+    }
     if !r.excluded.is_empty() {
         println!(
             "  ⚠ «{}» also names {} definition(s) in external code (external = [...]); left out:",
@@ -361,35 +374,37 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
         }
         println!();
     }
-    let mut note = String::new();
-    if r.cohesion < mcview_views::orient::COHESION_MINIMA {
-        note = if r.transversal_declarado {
-            "  ← crosscutting, already declared as such".to_owned()
-        } else {
-            "  ← below 0.15: not a unit, this is crosscutting infrastructure".to_owned()
-        };
-    }
-    println!("  cohesion {:.2}{note}", r.cohesion);
-    println!("  (complete graph; --hierarchy measures it without hubs — not interchangeable)\n");
-    println!("  ── TEMPERATURE ────────────────────────────────────────────");
-    let mut temp: Vec<(&str, usize)> = Vec::new();
-    for k in ORDEN {
-        if let Some(n) = r.temperatura.get(k) {
-            temp.push((k, *n));
+    if r.symbols > 0 {
+        let mut note = String::new();
+        if r.cohesion < mcview_views::orient::COHESION_MINIMA {
+            note = if r.transversal_declarado {
+                "  ← crosscutting, already declared as such".to_owned()
+            } else {
+                "  ← below 0.15: not a unit, this is crosscutting infrastructure".to_owned()
+            };
         }
-    }
-    // Estable sobre ORDEN, igual que Python sobre el orden de `levels`.
-    temp.sort_by(|a, b| b.1.cmp(&a.1));
-    for (status, n) in temp {
-        if n > 0 {
-            println!("    {status:22} {n:4}");
+        println!("  cohesion {:.2}{note}", r.cohesion);
+        println!("  (complete graph; --hierarchy measures it without hubs — not interchangeable)\n");
+        println!("  ── TEMPERATURE ────────────────────────────────────────────");
+        let mut temp: Vec<(&str, usize)> = Vec::new();
+        for k in ORDEN {
+            if let Some(n) = r.temperatura.get(k) {
+                temp.push((k, *n));
+            }
         }
+        // Estable sobre ORDEN, igual que Python sobre el orden de `levels`.
+        temp.sort_by(|a, b| b.1.cmp(&a.1));
+        for (status, n) in temp {
+            if n > 0 {
+                println!("    {status:22} {n:4}");
+            }
+        }
+        println!(
+            "    {:22} {:4}   referenced, but the system does not go through them",
+            "cold (mass ~0)",
+            r.frios
+        );
     }
-    println!(
-        "    {:22} {:4}   referenced, but the system does not go through them",
-        "cold (mass ~0)",
-        r.frios
-    );
     if !r.calientes.is_empty() {
         println!("\n  ── WHERE IT GOES, INSIDE ──────────────────────────────────");
         for c in &r.calientes {

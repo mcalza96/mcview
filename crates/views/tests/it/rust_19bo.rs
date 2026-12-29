@@ -216,6 +216,17 @@ fn a_views_graph() -> Graph {
             .collect(),
         symmod: g.symmod.clone(),
         crate_names: g.crate_names.clone(),
+        analyzed_files: g.analyzed_files.iter().cloned().collect(),
+        file_refs: g
+            .file_refs
+            .iter()
+            .map(|(k, v)| (k.clone(), set_to_vec(v)))
+            .collect(),
+        file_reexports: g
+            .file_reexports
+            .iter()
+            .map(|(k, v)| (k.clone(), set_to_vec(v)))
+            .collect(),
         pagerank: Vec::new(),
     }
 }

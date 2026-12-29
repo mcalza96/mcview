@@ -372,6 +372,21 @@ pub fn build(projects: &BTreeMap<String, ProjectInput>) -> Weave {
         for f in &g.external_files {
             graph.external_files.insert(format!("{pre}{f}"));
         }
+        // T-RUST-19GP: archivos analizados, refs de archivo y namespaces
+        // viajan prefijados como el resto del grafo.
+        for f in &g.analyzed_files {
+            graph.analyzed_files.insert(format!("{pre}{f}"));
+        }
+        for (f, ds) in &g.file_refs {
+            graph
+                .file_refs
+                .entry(format!("{pre}{f}"))
+                .or_default()
+                .extend(ds.iter().map(|d| format!("{pre}{d}")));
+        }
+        for (f, m) in &g.ns_imports {
+            graph.ns_imports.insert(format!("{pre}{f}"), m.clone());
+        }
         for (k, v) in &g.locales {
             graph.locales.insert(format!("{pre}{k}"), v.clone());
         }

@@ -166,6 +166,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         imports: BTreeMap::new(),
         ambient: Vec::new(),
         reexports: Vec::new(),
+        ns_imports: BTreeMap::new(),
         // T-RUST-19M: el fixture solo tiene `impl` inherente (sin trait).
         impl_methods: Vec::new(),
         impl_headers: Vec::new(),
@@ -208,6 +209,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         const_tables: Vec::new(),
         const_uses: Vec::new(),
         py_imports: Vec::new(),
+        file_imports: Vec::new(),
         types: TypeFacts {
             // `nuevo` is written `-> Self`: its receiver's own type.
             fn_returns: vec![FnReturn {
@@ -255,6 +257,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         imports: BTreeMap::new(),
         ambient: Vec::new(),
         reexports: Vec::new(),
+        ns_imports: BTreeMap::new(),
         // T-RUST-19M: sin `impl Trait` en el fixture.
         impl_methods: Vec::new(),
         impl_headers: Vec::new(),
@@ -276,6 +279,7 @@ fn rust_fixture_facts_match_the_hand_written_table() {
         const_tables: Vec::new(),
         const_uses: Vec::new(),
         py_imports: Vec::new(),
+        file_imports: Vec::new(),
         types: TypeFacts::default(),
     };
 

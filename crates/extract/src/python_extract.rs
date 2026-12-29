@@ -1225,6 +1225,27 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
             spec: l.spec.clone(),
         })
         .collect();
+    // Fuera del módulo o planos: sin ligadura local, solo para file_refs.
+    let mut file_imports: Vec<mcview_facts::PyImport> = ligaduras
+        .iter()
+        .filter(|l| l.ambito != 0)
+        .map(|l| mcview_facts::PyImport {
+            local: String::new(),
+            imported: l.imported.clone(),
+            spec: l.spec.clone(),
+        })
+        .collect();
+    for n in walk(tree) {
+        if let Kind::Import { aliases } = &n.kind {
+            for (name, _) in aliases {
+                file_imports.push(mcview_facts::PyImport {
+                    local: String::new(),
+                    imported: String::new(),
+                    spec: name.clone(),
+                });
+            }
+        }
+    }
 
     // T-RUST-19FG: nombres que este archivo liga con un import, para
     // marcar el receptor de los sitios de atributo. Absolutos: nombre
@@ -1486,6 +1507,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         imports: BTreeMap::new(),
         ambient: Vec::new(),
         reexports: Vec::new(),
+        ns_imports: BTreeMap::new(),
         impl_methods: Vec::new(),
         impl_headers: Vec::new(),
         method_owners: Vec::new(),
@@ -1506,6 +1528,7 @@ pub fn extract_from_py_ast(tree: &PyNode) -> FileFacts {
         const_tables: tablas_py(tree),
         const_uses: Vec::new(),
         py_imports,
+        file_imports,
         types: Default::default(),
     }
 }

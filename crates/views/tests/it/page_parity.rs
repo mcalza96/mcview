@@ -160,6 +160,8 @@ fn brief_full() -> OrientBrief {
         candidates: vec![],
         excluded: vec![],
         symbol_targets: vec![],
+        sin_definiciones: false,
+        users_note: String::new(),
     }
 }
 
@@ -192,6 +194,8 @@ fn brief_min() -> OrientBrief {
         candidates: vec![],
         excluded: vec![],
         symbol_targets: vec![],
+        sin_definiciones: false,
+        users_note: String::new(),
     }
 }
 

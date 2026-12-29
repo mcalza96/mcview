@@ -530,6 +530,30 @@ fn es_ruta_import(n: Node) -> bool {
     false
 }
 
+/// Las rutas de `import` que `imports` no trae (solo de tipo, sin nombres,
+/// dinámicas): dicen de qué archivo depende este, no qué nombre toma.
+fn imports_de_archivo(
+    nodes: &[Node],
+    src: &str,
+    importes: &BTreeMap<String, ImportBinding>,
+) -> Vec<mcview_facts::PyImport> {
+    let conocidas: BTreeSet<&str> = importes.values().map(|b| b.spec.as_str()).collect();
+    let rutas: BTreeSet<String> = nodes
+        .iter()
+        .filter(|n| n.kind() == "string" && es_ruta_import(**n))
+        .filter_map(|n| string_value(*n, src))
+        .filter(|s| !s.is_empty() && !conocidas.contains(s.as_str()))
+        .collect();
+    rutas
+        .into_iter()
+        .map(|spec| mcview_facts::PyImport {
+            local: String::new(),
+            imported: String::new(),
+            spec,
+        })
+        .collect()
+}
+
 /// T-RUST-18V: local name → relative module specifier for every module
 /// object the file can index: `import * as m` / `import D` (static) and
 /// `const c = [await] import("<relativa>")` (dynamic, the openship
@@ -3990,11 +4014,61 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
                 }
             }
             "nested_type_identifier" => {
-                let in_declaration = n
+                // `NS.Tipo` de módulo del proyecto: sitio `<ns-type>`, sin arista.
+                let es_nombre_declarado = n
                     .parent()
-                    .is_some_and(|p| declares_kind(p.kind()).is_some());
-                if !in_declaration {
-                    add_tipo(n, 1.0, true, &mut ref_sites); // tipo: nunca llamada (19BE rework)
+                    .and_then(|p| p.child_by_field_name("name"))
+                    .is_some_and(|nm| nm.id() == n.id());
+                let mut emitido_ns = false;
+                if !es_nombre_declarado {
+                    let completo = text(n, src).to_owned();
+                    let partes: Vec<&str> = completo.split('.').collect();
+                    if partes.len() == 2 && !partes[0].is_empty() && !partes[1].is_empty() {
+                        let (ns, tipo) = (partes[0], partes[1]);
+                        let tapado = children_of(n)
+                            .into_iter()
+                            .find(|h| h.is_named())
+                            .is_some_and(|h| tapado_por_un_local(h, src, &mut tapados));
+                        if !tapado {
+                            let destino: Option<(String, String, &str)> =
+                                if let Some(spec) = espacios_ns.get(ns) {
+                                    Some((spec.clone(), ns.to_owned(), "direct"))
+                                } else if let Some(spec) = espacios_tipo_ns.get(ns) {
+                                    Some((spec.clone(), ns.to_owned(), "direct"))
+                                } else if let Some((importado, spec)) = tipos.get(ns) {
+                                    Some((spec.clone(), importado.clone(), "named"))
+                                } else if let Some((importado, spec)) =
+                                    valor_importado.get(ns)
+                                {
+                                    Some((spec.clone(), importado.clone(), "named"))
+                                } else {
+                                    None
+                                };
+                            if let Some((spec, importado, clase)) = destino {
+                                ref_sites.push(RefSite {
+                                    is_call: false,
+                                    line: (n.start_position().row + 1) as u32,
+                                    name: tipo.to_owned(),
+                                    fuerza: 1.0,
+                                    lexico: true,
+                                    path: format!(
+                                        "{}{spec}|{importado}|{clase}|{ns}",
+                                        mcview_facts::NS_TYPE_PATH_PREFIX
+                                    ),
+                                    origin: String::new(),
+                                });
+                                emitido_ns = true;
+                            }
+                        }
+                    }
+                }
+                if !emitido_ns {
+                    let in_declaration = n
+                        .parent()
+                        .is_some_and(|p| declares_kind(p.kind()).is_some());
+                    if !in_declaration {
+                        add_tipo(n, 1.0, true, &mut ref_sites); // tipo: nunca llamada (19BE rework)
+                    }
                 }
             }
             "property_identifier" => {
@@ -4418,6 +4492,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
     let mut espacios = espacios_ns.clone();
     espacios.extend(espacios_tipo_ns.clone());
     let tipado = ts_receptores::tipos_ts(root, src, &nombres, &espacios);
+    let file_imports = imports_de_archivo(&nodes, src, &importes);
     Some(FileFacts {
         symbols,
         locales,
@@ -4435,6 +4510,13 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         imports: importes,
         ambient: ambiente,
         reexports: reexps,
+        ns_imports: {
+            let mut m = espacios_ns.clone();
+            for (k, v) in &espacios_tipo_ns {
+                m.entry(k.clone()).or_insert_with(|| v.clone());
+            }
+            m
+        },
         impl_methods: Vec::new(),
         impl_headers: Vec::new(),
         method_owners,
@@ -4453,6 +4535,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         const_tables,
         const_uses,
         py_imports: Vec::new(),
+        file_imports,
         types: Default::default(),
     })
 }
@@ -4476,6 +4559,8 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
     let mut alias: BTreeMap<String, String> = BTreeMap::new();
     let mut modulo = false;
     let mut importes: BTreeMap<String, ImportBinding> = BTreeMap::new();
+    let mut ns_importes: BTreeMap<String, String> = BTreeMap::new();
+    let mut file_imports: Vec<mcview_facts::PyImport> = Vec::new();
     let mut ambiente: BTreeSet<String> = BTreeSet::new();
     let mut reexps: Vec<Reexport> = Vec::new();
     // T-RUST-19FF (punto 3): los alias de export de las islas, como el resto.
@@ -4513,8 +4598,12 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         for (local, enlace) in std::mem::take(&mut facts.imports) {
             importes.entry(local).or_insert(enlace);
         }
+        for (local, enlace) in std::mem::take(&mut facts.ns_imports) {
+            ns_importes.entry(local).or_insert(enlace);
+        }
         ambiente.extend(std::mem::take(&mut facts.ambient));
         reexps.extend(std::mem::take(&mut facts.reexports));
+        file_imports.extend(std::mem::take(&mut facts.file_imports));
         for (exp, local) in std::mem::take(&mut facts.export_aliases) {
             export_aliases.entry(exp).or_insert(local);
         }
@@ -4592,6 +4681,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         imports: importes,
         ambient: ambiente.into_iter().collect(),
         reexports: reexps,
+        ns_imports: ns_importes,
         impl_methods: Vec::new(),
         impl_headers: Vec::new(),
         method_owners: tipado.0,
@@ -4610,6 +4700,7 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         const_tables,
         const_uses,
         py_imports: Vec::new(),
+        file_imports,
         types: Default::default(),
     })
 }

@@ -64,6 +64,9 @@ pub const PY_GLOBALS_REF_PATH: &str = "<module-globals>";
 /// archivos; si no, el sitio se resuelve exactamente como hoy.
 pub const TS_SPEC_PATH_PREFIX: &str = "<ts-spec>:";
 
+/// Sitio `NS.Tipo`: sigue `spec|importado|clase|ns`; uso firme indirecto, nunca arista.
+pub const NS_TYPE_PATH_PREFIX: &str = "<ns-type>:";
+
 /// Prefix in `RefSite::origin` of a TypeScript member site `X.m` whose `X`
 /// is a named import; the exported name of `X` follows. The module itself
 /// travels in `path` ([`TS_SPEC_PATH_PREFIX`]).
@@ -662,6 +665,9 @@ pub struct FileFacts {
     /// sin la clave lean como antes y el round-trip sea byte-idéntico.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reexports: Vec<Reexport>,
+    /// `import * as local` → spec crudo (seguir `NS.Tipo` vía un barril).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ns_imports: BTreeMap<String, String>,
     /// Métodos dentro de `impl Trait for Tipo` (T-RUST-19M), en orden de
     /// walk. Vacío en las demás filas; se omite cuando está vacío para que
     /// los dorados sin la clave lean como antes.
@@ -743,6 +749,11 @@ pub struct FileFacts {
     /// skipped when empty so goldens without them read as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub py_imports: Vec<PyImport>,
+    /// Imports que solo alimentan `file_refs` (`local` vacío): Python, planos
+    /// y fuera del módulo; TypeScript, solo de tipo, sin nombres y dinámicos.
+    /// Nunca la resolución ni los reexportes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub file_imports: Vec<PyImport>,
     /// What this file says about types, in the vocabulary every language
     /// shares, for the rows whose older facts use another one (Rust).
     /// Skipped when empty.

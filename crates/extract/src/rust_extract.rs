@@ -6099,6 +6099,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         imports: BTreeMap::new(),
         ambient: Vec::new(),
         reexports: Vec::new(),
+        ns_imports: BTreeMap::new(),
         impl_methods,
         impl_headers,
         // T-RUST-19AH: dueño del `impl` y condiciones `cfg` por función.
@@ -6121,6 +6122,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
         const_tables: Vec::new(),
         const_uses: Vec::new(),
         py_imports: Vec::new(),
+        file_imports: Vec::new(),
         types,
     })
 }

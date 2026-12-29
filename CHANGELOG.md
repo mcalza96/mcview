@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `--sequence` loop marks (`loop` / `loop, inside a loop` in text, `has_loop` /
+  `inside_loop` in JSON) now also apply to Python, Go and TypeScript/JavaScript,
+  not only to Rust.
+
 ## [0.7.8] - 2026-12-29
 
 `--orient FILE::FUNCTION` says whether its list of direct users is complete, and

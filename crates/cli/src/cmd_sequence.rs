@@ -146,13 +146,16 @@ pub(crate) fn unido(config_dir: &Path, entry: &str, to: Option<&str>) -> Result<
     })
 }
 
-/// T-RUST-19FY: marca `has_loop`/`inside_loop` en el árbol de un
-/// `--sequence`, al responder. Solo archivos `.rs` del relato, uno por
-/// archivo; un archivo que no se lee o no se analiza queda sin marca y
-/// sin error. Solo enlaces firmes: un paso llegado por un enlace
-/// ambiguo (fuera de `strong_edges`) no se marca, y una línea con dos
-/// destinos del mismo nombre tampoco. En el tejido (`▸`) no se marca:
-/// las raíces de los otros proyectos no están acá.
+/// T-RUST-19FY/19GL: marca `has_loop`/`inside_loop` en el árbol de un
+/// `--sequence`, al responder. Solo archivos del relato cuyo lenguaje
+/// tiene reglas de bucle (Rust, Python, Go, TypeScript/JavaScript —
+/// la extensión decide, como en `entry_for_path`), uno por archivo;
+/// un archivo que no se lee o no se analiza queda sin marca y sin
+/// error. Rust se analiza por fragmento de función; los demás, una
+/// sola vez por archivo entero. Solo enlaces firmes: un paso llegado
+/// por un enlace ambiguo (fuera de `strong_edges`) no se marca, y una
+/// línea con dos destinos del mismo nombre tampoco. En el tejido (`▸`)
+/// no se marca: las raíces de los otros proyectos no están acá.
 pub(crate) fn marcar_bucles(
     graph: &Graph,
     outcome: &mut TraceOutcome,
@@ -176,7 +179,11 @@ pub(crate) fn marcar_bucles(
     let mut por_archivo: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for sid in &en_el_relato {
         if let Some(sym) = idx.get(sid) {
-            if sym.file.ends_with(".rs") {
+            // La extensión decide (T-RUST-19GL): Rust, Python, Go y
+            // TypeScript/JavaScript; Astro no tiene gramática propia.
+            let tiene_bucle = mcview_extract::entry_for_path(&sym.file)
+                .is_some_and(|e| e.id != "astro");
+            if tiene_bucle {
                 por_archivo.entry(sym.file.clone()).or_default().push(sid.clone());
             }
         }
@@ -188,14 +195,35 @@ pub(crate) fn marcar_bucles(
         let Ok(src) = std::fs::read_to_string(root.join(file)) else {
             return Vec::new();
         };
-        sids.iter()
-            .filter_map(|sid| {
-                let sym = idx.get(sid)?.clone();
-                let m = mcview_extract::loop_marks_range(&src, sym.line, sym.end);
-                let propio = m.fns_with_loop.contains(&sym.line);
-                Some((sid.clone(), sym, propio, m.sites))
-            })
-            .collect()
+        if file.ends_with(".rs") {
+            // Rust: fragmento por función del relato, como en 19FY.
+            sids.iter()
+                .filter_map(|sid| {
+                    let sym = idx.get(sid)?.clone();
+                    let m = mcview_extract::loop_marks_range(&src, sym.line, sym.end);
+                    let propio = m.fns_with_loop.contains(&sym.line);
+                    Some((sid.clone(), sym, propio, m.sites))
+                })
+                .collect()
+        } else {
+            // Python/Go/TypeScript: el archivo entero, una vez por
+            // archivo (un método cortado solo no siempre parsea).
+            let marcas = mcview_extract::loop_marks_for_path(file, &src);
+            let propio_todas = &marcas.fns_with_loop;
+            sids.iter()
+                .filter_map(|sid| {
+                    let sym = idx.get(sid)?.clone();
+                    let propio = propio_todas.contains(&sym.line);
+                    let sitios = marcas
+                        .sites
+                        .iter()
+                        .filter(|s| s.fn_line == sym.line)
+                        .cloned()
+                        .collect();
+                    Some((sid.clone(), sym, propio, sitios))
+                })
+                .collect()
+        }
     };
     let archivos: Vec<(String, Vec<String>)> = por_archivo.into_iter().collect();
     let hilos = std::thread::available_parallelism()

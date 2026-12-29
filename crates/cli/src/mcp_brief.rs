@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use mcview_views::graph::Graph;
+use mcview_views::orient::NameMentions;
 use mcview_views::sequence::{ReachByFile, ReachOutcome};
 use serde_json::{json, Map, Value};
 
@@ -50,21 +51,84 @@ fn cap_lists(v: &mut Value, cap: usize) {
 /// `mcview_orient`: same-name lists go first, they are the least specific
 /// to the target; then every list, a little shorter each time.
 pub(crate) fn orient(v: &mut Value) {
-    if pretty_len(v) <= ORIENT_LIMIT {
-        return;
-    }
-    if let Some(h) = v.get_mut("homonyms") {
-        cap_lists(h, 5);
-    }
-    for cap in [40, 20, 10, 5, 3] {
-        if pretty_len(v) <= ORIENT_LIMIT {
-            break;
+    if pretty_len(v) > ORIENT_LIMIT {
+        if let Some(h) = v.get_mut("homonyms") {
+            cap_lists(h, 5);
         }
-        cap_lists(v, cap);
+        for cap in [40, 20, 10, 5, 3] {
+            if pretty_len(v) <= ORIENT_LIMIT {
+                break;
+            }
+            cap_lists(v, cap);
+        }
+        v["abbreviated"] = Value::from(
+            "Long answer: each `*_omitted` counts the items left out of the list it names. Repeat the call with `full: true` to get them all.",
+        );
     }
-    v["abbreviated"] = Value::from(
-        "Long answer: each `*_omitted` counts the items left out of the list it names. Repeat the call with `full: true` to get them all.",
-    );
+    // T-RUST-19GJ: la nota se calcula después de recortar, con lo que
+    // queda visible en `uses`/`ambiguous_uses` (lo mostrado más lo
+    // contado en `*_omitted`).
+    add_name_mentions_notes(v);
+}
+
+/// T-RUST-19GJ: `name_mentions.note` en cada `symbol_targets` que trae
+/// menciones — la misma frase de la terminal
+/// (`cmd_orient::name_mentions_note`), con los totales y lo mostrado
+/// tal como quedan en esta respuesta. Se llama tras el recorte de
+/// `orient`, y también con `full: true` y en `--json`, que nunca se
+/// recortan: ahí la frase es la completa, y ambas salidas coinciden.
+pub(crate) fn add_name_mentions_notes(v: &mut Value) {
+    let Some(targets) = v.get_mut("symbol_targets").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for st in targets {
+        let Some(o) = st.as_object_mut() else {
+            continue;
+        };
+        let Some(m) = o.get("name_mentions") else {
+            continue;
+        };
+        let cuenta = |lista: &str, omitidos: &str| -> (usize, usize) {
+            let mostrados = o
+                .get(lista)
+                .and_then(Value::as_array)
+                .map_or(0, |a| a.len());
+            let fuera = o.get(omitidos).and_then(Value::as_u64).unwrap_or(0) as usize;
+            (mostrados + fuera, mostrados)
+        };
+        let (firm_total, firm_shown) = cuenta("uses", "uses_omitted");
+        let (amb_total, amb_shown) =
+            cuenta("ambiguous_uses", "ambiguous_uses_omitted");
+        let numero = |clave: &str| {
+            m.get(clave).and_then(Value::as_u64).unwrap_or(0) as usize
+        };
+        let mentions = NameMentions {
+            name: m
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            product_total: numero("product_total"),
+            test_total: numero("test_total"),
+            // La frase no usa la lista de archivos: solo totales.
+            files: Vec::new(),
+            unread_files: numero("unread_files"),
+        };
+        if mentions.name.is_empty() {
+            continue;
+        }
+        let nota = crate::cmd_orient::name_mentions_note(
+            &mentions,
+            firm_total,
+            firm_shown,
+            amb_total,
+            amb_shown,
+            "repeat with `full: true`",
+        );
+        if let Some(mm) = o.get_mut("name_mentions").and_then(Value::as_object_mut) {
+            mm.insert("note".to_owned(), Value::String(nota));
+        }
+    }
 }
 
 /// `mcview_process` with `all` and `full`: every reached symbol under its

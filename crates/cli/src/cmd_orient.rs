@@ -10,6 +10,11 @@ use std::collections::BTreeSet;
 /// menciones, sin archivos sin revisar, sin ambiguos y sin recorte, el
 /// texto es el de siempre, palabra por palabra; con recorte nunca dice
 /// «listed above», y con menciones o sin revisar nunca dice «complete».
+/// T-RUST-19GK: cuando el grafo explica archivos por otra función del
+/// mismo nombre, la nota los separa — todos («none left to check»,
+/// conservando lo de ambiguos y recorte, nunca «complete») o en mezcla
+/// («K … not confirmed as users; another N use a different function»);
+/// sin ninguno de otra función, el texto de hoy palabra por palabra.
 pub(crate) fn name_mentions_note(
     m: &mcview_views::orient::NameMentions,
     firm_total: usize,
@@ -26,17 +31,78 @@ pub(crate) fn name_mentions_note(
         format!(" (+ {} test files)", m.test_total)
     };
     let nombre = display(&m.name);
+    let otra = m.other_symbol_total.min(m.product_total);
+    let por_revisar = m.product_total - otra;
+    if m.product_total > 0 && otra > 0 && por_revisar == 0 {
+        // T-RUST-19GK: todos son de otra función. Nunca «complete»;
+        // ambiguos y recorte conservan lo que hoy se dice de ellos.
+        let cuantos = if m.unread_files > 0 {
+            format!(" ({} file(s) were not checked)", m.unread_files)
+        } else {
+            String::new()
+        };
+        let (uno, usa) = if otra == 1 {
+            ("file", "uses")
+        } else {
+            ("files", "use")
+        };
+        let mut nota = format!(
+            "{otra} remaining production {uno} {usa} a different function \
+             named {nombre}{cuantos}; none left to check{suffix_pruebas}"
+        );
+        if ambiguous_total > 0 {
+            let (uso, necesitan) = if ambiguous_total == 1 {
+                ("use", "needs")
+            } else {
+                ("uses", "need")
+            };
+            let firmes = if firm_total > 0 {
+                "the firm uses are confirmed"
+            } else {
+                "there are no firm uses"
+            };
+            nota.push_str(&format!(
+                ": {firmes}, but the {ambiguous_total} ambiguous {uso} \
+                 still {necesitan} checking"
+            ));
+        }
+        let mut partes: Vec<String> = Vec::new();
+        if firm_shown < firm_total {
+            partes.push(format!("{firm_shown} of {firm_total} firm uses"));
+        }
+        if ambiguous_shown < ambiguous_total {
+            partes.push(format!(
+                "{ambiguous_shown} of {ambiguous_total} ambiguous uses"
+            ));
+        }
+        if !partes.is_empty() {
+            nota.push_str(&format!(
+                " Showing {} here; {full_hint}.",
+                partes.join(" and ")
+            ));
+        }
+        return nota;
+    }
     if m.product_total > 0 {
         let cuantos = if m.unread_files > 0 {
             format!(" ({} file(s) were not checked)", m.unread_files)
         } else {
             String::new()
         };
-        let (uno, escribe) = if m.product_total == 1 {
+        let (uno, escribe) = if por_revisar == 1 {
             ("file", "writes")
         } else {
             ("files", "write")
         };
+        if otra > 0 {
+            // T-RUST-19GK: mezcla — primero los que hay que revisar.
+            let usa = if otra == 1 { "uses" } else { "use" };
+            return format!(
+                "{por_revisar} more production {uno} {escribe} {nombre}, not confirmed \
+                 as users{cuantos}; another {otra} {usa} a different function with \
+                 that name{suffix_pruebas}"
+            );
+        }
         return format!(
             "{total} more production {uno} {escribe} {nombre}, not confirmed \
              as users{cuantos}{suffix_pruebas}",
@@ -242,7 +308,14 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
                 if m.product_total > 0 {
                     println!("    {nota}:");
                     for f in m.files.iter().take(TOPE_USOS) {
-                        println!("      {}:{}", display(&f.file), f.line);
+                        // T-RUST-19GK: revisar primero (así viene
+                        // ordenada la lista) y marca los de otra función.
+                        let otra = if f.other_symbol.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" (different function: {})", display(&f.other_symbol))
+                        };
+                        println!("      {}:{}{otra}", display(&f.file), f.line);
                     }
                     if m.product_total > TOPE_USOS {
                         println!("      … and {} more", m.product_total - TOPE_USOS);

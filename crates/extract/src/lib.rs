@@ -33,6 +33,7 @@ pub mod cache;
 pub mod go_extract;
 mod go_receptores;
 pub mod invocaciones;
+pub mod loops;
 pub mod py_ast;
 pub mod serialize;
 pub mod py_skeleton;
@@ -56,6 +57,7 @@ pub use python_extract::extract_python;
 pub use go_extract::extract_go;
 pub use go_extract::extract_go_for_path;
 pub use rust_extract::{extract_rust, extract_rust_for_path, untouched_arms, UntouchedArm};
+pub use loops::loop_marks_for_path;
 pub use rust_loops::{loop_marks, loop_marks_range, LoopMarks, LoopSite};
 pub use typescript::{extract_astro, extract_typescript};
 
@@ -401,7 +403,7 @@ pub fn first_identifier_line(path: &str, src: &str, name: &str) -> IdentifierLin
     IdentifierLine::Absent
 }
 
-fn parse_with(language: tree_sitter::Language, src: &str) -> Option<tree_sitter::Tree> {
+pub(crate) fn parse_with(language: tree_sitter::Language, src: &str) -> Option<tree_sitter::Tree> {
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&language).ok()?;
     parser.parse(src, None)

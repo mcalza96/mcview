@@ -636,7 +636,11 @@ pub fn query(
     for s in new {
         if let Some(idxs) = by_name.get(&s.name) {
             name_totals.insert(s.name.clone(), idxs.len());
-            for &idx in idxs.iter().take(3) {
+            // The index follows the directory's order on disk, which changes
+            // from one copy to another: the three places shown must not.
+            let mut places = idxs.clone();
+            places.sort_by_key(|&i| (olds[i].entry.file.as_str(), olds[i].entry.line));
+            for &idx in places.iter().take(3) {
                 name_match.push(NameMatch {
                     name: s.name.clone(),
                     kind: s.kind.clone(),
@@ -928,6 +932,34 @@ mod tests {
         assert_eq!(r.by_shape[0].kind, "identical");
         assert_eq!(r.by_shape[0].jaccard, 1.0);
         assert_eq!(r.by_shape[0].already_in, "a.py:3");
+    }
+
+    #[test]
+    fn name_places_do_not_depend_on_the_index_order() {
+        let file = |f: &str, lines: &[u32]| {
+            let es = lines
+                .iter()
+                .map(|&l| entry("dup", f, l, "function", None))
+                .collect::<Vec<_>>();
+            (f.to_owned(), es)
+        };
+        let mut index = vec![
+            file("d.py", &[1]),
+            file("b.py", &[20, 9]),
+            file("a.py", &[5]),
+            file("c.py", &[2]),
+        ];
+        let new = vec![entry("dup", "x.py", 1, "function", None)];
+        let places = |ix: &[(String, Vec<IndexEntry>)]| {
+            query(ix, &new, "x.py", DEFAULT_THRESHOLD)
+                .by_name
+                .iter()
+                .map(|m| m.already_in.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(places(&index), ["a.py:5", "b.py:9", "b.py:20"]);
+        index.reverse();
+        assert_eq!(places(&index), ["a.py:5", "b.py:9", "b.py:20"]);
     }
 
     #[test]

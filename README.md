@@ -160,9 +160,9 @@ agent (opencode with Hy4 flash), with and without mcview, and compared the media
 Every task but the last asks about five functions per run. Tokens read include the ones served from
 the provider's cache, which usually cost less. Counting only the uncached ones, "who uses this
 function" in TypeScript (63%) and "what is affected" in Go (32%) keep their saving; "who uses this
-function" in Go shows none, and in the others the drop could be chance. In order, the mcview versions
-are 0.7.0, 0.7.4, 0.7.2, a build just before 0.7.0, 0.7.6, 0.7.10 twice, a build just before 0.7.10,
-and 0.7.1.
+function" in Go shows none, and in the others the drop could be chance. The versions measured, in
+order: 0.7.0, 0.7.4, 0.7.2, a build just before 0.7.0, 0.7.6, 0.7.10 twice, a build just before
+0.7.10, and 0.7.1.
 
 What this does and does not say:
 

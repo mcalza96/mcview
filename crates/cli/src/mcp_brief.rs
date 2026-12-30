@@ -142,7 +142,6 @@ fn acortar_a_simbolo(v: &mut Value) {
     }
     // Resumen del archivo antes de quitar sus secciones.
     let resumen = json!({
-        "files": v.get("files").cloned().unwrap_or_else(|| json!([])),
         "symbols": v.get("symbols").cloned().unwrap_or_else(|| json!(0)),
         "incoming_total": v.get("incoming_total").cloned().unwrap_or_else(|| json!(0)),
         "outgoing_total": v.get("outgoing_total").cloned().unwrap_or_else(|| json!(0)),
@@ -200,6 +199,9 @@ fn acortar_a_simbolo(v: &mut Value) {
     for k in [
         "target",
         "kind",
+        "files",
+        "firm_users",
+        "firm_users_production",
         "symbol_targets",
         "homonyms",
         "duplicates",

@@ -96,6 +96,9 @@ fn comprueba_claves_y_resumen(corto: &Value, completo: &Value) {
     let permitidas = [
         "target",
         "kind",
+        "files",
+        "firm_users",
+        "firm_users_production",
         "symbol_targets",
         "caveat",
         "abbreviated",
@@ -118,7 +121,9 @@ fn comprueba_claves_y_resumen(corto: &Value, completo: &Value) {
     assert_eq!(r["symbols"], completo["symbols"], "{corto} vs {completo}");
     assert_eq!(r["incoming_total"], completo["incoming_total"], "{corto}");
     assert_eq!(r["outgoing_total"], completo["outgoing_total"], "{corto}");
-    assert_eq!(r["files"], completo["files"], "{corto}");
+    for k in ["files", "firm_users", "firm_users_production"] {
+        assert_eq!(corto[k], completo[k], "{k}: {corto}");
+    }
     assert!(
         r["hint"].as_str().unwrap_or_default().contains("full: true"),
         "el resumen dice cómo pedir el detalle: {r}"

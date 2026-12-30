@@ -292,6 +292,7 @@ pub(crate) fn to_views_graph(g: mcview_graph::Graph) -> ViewsGraph {
         proof: c.proof,
         strong: c.strong,
         not_call: c.not_call,
+        exact_construction: c.exact_construction,
         targets: c.targets,
         weak_targets: c.weak_targets,
     };
@@ -380,6 +381,13 @@ pub(crate) fn to_views_graph(g: mcview_graph::Graph) -> ViewsGraph {
         dueno: g.dueno,
         impl_traits: g
             .impl_traits
+            .into_iter()
+            .map(|(k, v)| (k, set_to_sorted(v)))
+            .collect(),
+        // T-RUST-19GY devolución 1 (v13 del blob): la herencia real de
+        // cada tipo a ids de sus bases directas, tal cual.
+        bases_directas: g
+            .bases_directas
             .into_iter()
             .map(|(k, v)| (k, set_to_sorted(v)))
             .collect(),

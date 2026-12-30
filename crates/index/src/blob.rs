@@ -45,14 +45,24 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 /// import-only functions cold and warm without loading `call_sites`.
 /// v12 (T-RUST-19GT devolución): each import-site row also carries the
 /// extractor's own-body and nested reading lines.
-pub(crate) const VERSION: u32 = 12;
+/// v13 (T-RUST-19GY devolución 1): after `import_sites`, each type id
+/// with the ids of its direct bases (`bases_directas`), the real
+/// inheritance `--orient` walks for `reached_via`, cold and warm alike.
+pub(crate) const VERSION: u32 = 13;
 
 /// Version of the separate `call_sites` entry alone (T-RUST-19GB
 /// enmienda 1): v8 adds each row's `proof`. The main blob keeps
 /// version 7 above; an entry written at v7 decodes as a miss here
 /// and `Index::call_sites` rebuilds and overwrites it, never an error.
 /// v9 (enmienda 2) adds each row's `not_call` mark.
-pub(crate) const CALL_SITES_VERSION: u32 = 9;
+/// v10 (T-RUST-19GY devolución 2) adds each row's `exact_construction`
+/// mark, so a warm `--orient` excludes exact constructions from
+/// `reached_via` exactly as a cold one does.
+/// v11 (T-RUST-19GY devolución 3): the `proof` strings may carry the
+/// extra `propio` segment for calls on the own object; bumping the
+/// version keeps a warm `--orient` from reading rows written before
+/// that mark existed.
+pub(crate) const CALL_SITES_VERSION: u32 = 11;
 
 const MAGIC: &[u8; 4] = b"MCIX";
 
@@ -448,6 +458,11 @@ pub(crate) fn encode(
         seen.insert(k.as_str());
         seen.extend(filas.iter().map(|f| f.target.as_str()));
     }
+    // T-RUST-19GY devolución 1 (v13): every string the direct bases name.
+    for (k, vs) in &views.bases_directas {
+        seen.insert(k.as_str());
+        seen.extend(vs.iter().map(String::as_str));
+    }
     seen.extend(views.roots.iter().map(String::as_str));
     seen.extend(views.product_roots.iter().map(String::as_str));
     seen.extend(views.reasons.keys().map(String::as_str));
@@ -677,6 +692,14 @@ pub(crate) fn encode(
                 w.uvar(*l as u64);
             }
         }
+    }
+
+    // T-RUST-19GY devolución 1 (v13): bases_directas (type id → the ids
+    // of its direct bases), plain string indices in map order.
+    w.uvar(views.bases_directas.len() as u64);
+    for (id, bases) in &views.bases_directas {
+        w.uvar(t.ix(id) as u64);
+        w.list(&bases.iter().map(|s| t.ix(s)).collect::<Vec<_>>());
     }
     w.buf
 }
@@ -1092,6 +1115,19 @@ pub(crate) fn decode(
             import_sites.insert(origin, filas);
         }
     }
+    // T-RUST-19GY devolución 1 (v13): bases_directas (type id → base ids).
+    let mut bases_directas: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    {
+        let n = usize::try_from(r.uvar()?).ok()?;
+        if n > r.remaining() {
+            return None;
+        }
+        for _ in 0..n {
+            let id = own(u32::try_from(r.uvar()?).ok()?)?;
+            let bases = list(&r.list()?)?;
+            bases_directas.insert(id, bases);
+        }
+    }
     if r.remaining() != 0 {
         return None;
     }
@@ -1142,6 +1178,7 @@ pub(crate) fn decode(
         const_member_lines,
         dueno,
         impl_traits,
+        bases_directas,
         symmod,
         crate_names,
         analyzed_files,
@@ -1158,7 +1195,9 @@ pub(crate) fn decode(
 }
 
 /// The `call_sites` entry (v6; own version v8 since T-RUST-19GB
-/// enmienda 1 added `proof`, v9 since enmienda 2 adds `not_call`):
+/// enmienda 1 added `proof`, v9 since enmienda 2 adds `not_call`, v10
+/// since T-RUST-19GY devolución 2 adds `exact_construction`, v11 since
+/// devolución 3 may add the `propio` segment to `proof`):
 /// its own little blob with its own string
 /// table, stored under a sibling key next to the main derived blob.
 /// Only `--calls` / `mcview_calls` decode it whole, on demand, and a symbol
@@ -1209,6 +1248,7 @@ pub(crate) fn encode_call_sites(sites: &BTreeMap<String, Vec<CallSite>>) -> Vec<
             }
             w.u8(if r.strong { 1 } else { 0 });
             w.u8(if r.not_call { 1 } else { 0 });
+            w.u8(if r.exact_construction { 1 } else { 0 });
             w.list(&r.targets.iter().map(|s| t.ix(s)).collect::<Vec<_>>());
             w.list(&r.weak_targets.iter().map(|s| t.ix(s)).collect::<Vec<_>>());
         }
@@ -1287,6 +1327,7 @@ fn decode_sites(
             let proof = if flag(&mut r)? { Some(ix(&mut r)?) } else { None };
             let strong = flag(&mut r)?;
             let not_call = flag(&mut r)?;
+            let exact_construction = flag(&mut r)?;
             r.list_into(&mut targets)?;
             r.list_into(&mut weak)?;
             if buscados
@@ -1311,6 +1352,7 @@ fn decode_sites(
                 },
                 strong,
                 not_call,
+                exact_construction,
                 targets: own_all(&targets)?,
                 weak_targets: own_all(&weak)?,
             });
@@ -1394,6 +1436,7 @@ mod tests {
                         proof: None,
                         strong: true,
                         not_call: false,
+                        exact_construction: false,
                         targets: vec![a.clone()],
                         weak_targets: Vec::new(),
                     },
@@ -1405,6 +1448,7 @@ mod tests {
                         proof: None,
                         strong: false,
                         not_call: false,
+                        exact_construction: false,
                         targets: vec![a.clone(), b.clone()],
                         weak_targets: Vec::new(),
                     },
@@ -1441,6 +1485,8 @@ mod tests {
             // T-RUST-19GO rework (v8): owners, impl traits, modules, crates.
             dueno: BTreeMap::from([(a.clone(), "Store".to_owned())]),
             impl_traits: BTreeMap::from([(a.clone(), vec!["Rasgo".to_owned()])]),
+            // T-RUST-19GY devolución 1 (v13): una herencia directa escrita.
+            bases_directas: BTreeMap::from([(a.clone(), vec![b.clone()])]),
             symmod: BTreeMap::from([(a.clone(), "facts::config".to_owned())]),
             crate_names: BTreeMap::from([
                 ("mcview_facts".to_owned(), "facts".to_owned()),
@@ -1499,6 +1545,7 @@ mod tests {
             && x.const_member_lines == y.const_member_lines
             && x.dueno == y.dueno
             && x.impl_traits == y.impl_traits
+            && x.bases_directas == y.bases_directas
             && x.symmod == y.symmod
             && x.crate_names == y.crate_names
             && x.analyzed_files == y.analyzed_files

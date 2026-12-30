@@ -1521,6 +1521,17 @@ fn orient_symbol_text(st: &Value) -> String {
                     entries.push(format!("\"{k}\": [\n{}\n      ]", lines.join(",\n")));
                 }
             }
+            // T-RUST-19GY: una entrada por base, compacta en una
+            // línea (sus `uses` no se aplanan a filas de `uses`).
+            ("reached_via", Some(rows)) => {
+                if rows.is_empty() {
+                    entries.push("\"reached_via\": []".to_owned());
+                } else {
+                    let lines: Vec<String> =
+                        rows.iter().map(|r| format!("        {}", compact_json(r))).collect();
+                    entries.push(format!("\"reached_via\": [\n{}\n      ]", lines.join(",\n")));
+                }
+            }
             _ => entries.push(format!(
                 "{}: {}",
                 compact_json(&Value::String(k.clone())),

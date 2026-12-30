@@ -303,6 +303,21 @@ impl<'a> receptor::Visita<'a> for Pase<'a> {
             "trait_item" => {
                 let propio = self.declarado(n);
                 self.out.campo(propio.as_deref().unwrap_or(""), RASGO, "", String::new());
+                // T-RUST-19GY devolución 1: los supertraits de la
+                // cabecera (`trait Sub: Super`) son bases declaradas
+                // del trait, como el trait de un `impl` lo es del tipo:
+                // salen de la declaración, nunca de una mención en una
+                // firma. Lo que no se lee como tipo (vidas, cotas
+                // raras) no entra.
+                if let Some(owner) = propio.clone() {
+                    if let Some(supers) = n.child_by_field_name("supertraits") {
+                        for hijo in nombrados(supers) {
+                            if let Some(t) = self.tipo(hijo) {
+                                self.out.campo(&owner, BASE, "", t);
+                            }
+                        }
+                    }
+                }
                 self.propios.push(propio);
             }
             "function_item" | "function_signature_item" => self.anotar_funcion(n),
@@ -1249,6 +1264,7 @@ impl<'a> Pase<'a> {
             method: metodo.to_owned(),
             receiver: if texto.len() <= TEXTO_CORTO { texto.to_owned() } else { String::new() },
             steps,
+            exact_construction: false,
         });
     }
 

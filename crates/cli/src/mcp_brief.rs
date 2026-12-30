@@ -446,6 +446,30 @@ mod tests {
     }
 
     #[test]
+    fn a_long_orientation_caps_reached_via_like_other_uses() {
+        // T-RUST-19GY: `reached_via` y sus `uses` se recortan con el
+        // mismo tope genérico y dejan su `*_omitted` cuadrando.
+        let usos: Vec<Value> = (0..300)
+            .map(|i| {
+                json!({"symbol": format!("lanza_{i}"), "file": "app.py", "line": i,
+                       "product": true, "same_file": false,
+                       "text": "x".repeat(60)})
+            })
+            .collect();
+        let mut v = json!({"target": "hijo.py::run", "symbol_targets": [{
+            "symbol": "run", "file": "hijo.py", "line": 4,
+            "reached_via": [{"symbol": "run", "owner": "Base", "file": "base.py",
+                             "line": 2, "uses": usos, "total": 300}]
+        }]});
+        orient(&mut v);
+        assert!(pretty_len(&v) <= ORIENT_LIMIT, "{}", pretty_len(&v));
+        let entrada = &v["symbol_targets"][0]["reached_via"][0];
+        let mostrados = entrada["uses"].as_array().unwrap().len() as u64;
+        assert_eq!(mostrados + entrada["uses_omitted"].as_u64().unwrap(), 300);
+        assert_eq!(entrada["total"], 300);
+    }
+
+    #[test]
     fn a_long_orientation_counts_what_it_leaves_out() {
         let files: Vec<String> = (0..900).map(|i| format!("src/story_{i}.tsx")).collect();
         let mut v = json!({"target": "a.tsx", "homonyms": [{"name": "Usage", "files": files}]});

@@ -445,6 +445,14 @@ pub struct DeferredReceiver {
     pub method: String,
     pub receiver: String,
     pub steps: Vec<ReceiverStep>,
+    /// T-RUST-19GY devolución 2: el receptor es una variable local y
+    /// TODAS sus asignaciones en su función construyen exactamente la
+    /// clase que la cadena nombra (`x = Base()`, nunca un parámetro ni
+    /// una mezcla); ese objeto no puede ser una subclase. Falsa en los
+    /// demás casos; se omite cuando es falsa para que los dorados sin
+    /// la clave lean como antes.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub exact_construction: bool,
 }
 
 /// El retorno declarado de una función de este archivo (T-RUST-19BD):

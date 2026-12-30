@@ -235,11 +235,19 @@ fn tipos_que_llegan<'g>(
 fn archivos_mostrados(st: &SymbolTarget) -> BTreeSet<&str> {
     // T-RUST-19GT: los archivos de los import-only ya se muestran
     // aparte, así que no vuelven como menciones por revisar.
+    // T-RUST-19GY: lo mismo con los archivos de `reached_via`: una
+    // línea que ya sale ahí no se repite como «different function»,
+    // y los totales descuentan el archivo mostrado.
     st.uses
         .iter()
         .chain(&st.ambiguous_uses)
         .map(|u| u.file.as_str())
         .chain(st.import_only.iter().map(|u| u.file.as_str()))
+        .chain(
+            st.reached_via
+                .iter()
+                .flat_map(|v| v.uses.iter().map(|u| u.file.as_str())),
+        )
         .chain([st.file.as_str()])
         .collect()
 }

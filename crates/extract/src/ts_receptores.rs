@@ -58,6 +58,10 @@ struct Pase<'a> {
     params_tipo: Vec<Vec<(&'a str, Option<String>)>>,
     clases: Vec<Clase>,
     funciones: Vec<Funcion>,
+    /// T-RUST-19GY devolución 2: por función abierta, nombre local →
+    /// clase construida si TODAS sus asignaciones la construyen con
+    /// `new` (`Some`) o mezcla en cualquier otro caso (`None`).
+    construcciones: Vec<BTreeMap<String, Option<String>>>,
     /// El objeto del último miembro visitado.
     objeto: Option<usize>,
     out: Tipos,
@@ -77,6 +81,7 @@ pub(crate) fn tipos_ts<'a>(
         params_tipo: Vec::new(),
         clases: Vec::new(),
         funciones: Vec::new(),
+        construcciones: Vec::new(),
         objeto: None,
         out: Tipos::default(),
     };
@@ -560,6 +565,12 @@ impl<'a> Pase<'a> {
     }
 
     fn abrir_funcion(&mut self, n: Node<'a>, padre: Option<Node<'a>>) {
+        // T-RUST-19GY devolución 2: marco propio de esta función.
+        self.construcciones.push(BTreeMap::new());
+        self.registrar_parametros_ctor(n);
+        if let Some(cuerpo) = n.child_by_field_name("body") {
+            self.escanear_construcciones(cuerpo);
+        }
         let nombres = self.params_de_tipo(n);
         self.params_tipo.push(nombres);
         self.funciones.push(Funcion::default());
@@ -900,6 +911,7 @@ impl<'a> Pase<'a> {
     }
 
     fn cerrar_funcion(&mut self, n: Node<'a>) {
+        self.construcciones.pop();
         let mut f = self.funciones.pop().unwrap_or_default();
         let cuerpo = n.child_by_field_name("body").filter(|b| b.kind() != "statement_block");
         if let Some(r) = cuerpo.and_then(|c| self.retorno_de(c)) {
@@ -991,6 +1003,227 @@ impl<'a> Pase<'a> {
         comun
     }
 
+    // ── Construcciones exactas (T-RUST-19GY devolución 2) ─────────────
+    //
+    // Como en Python: un barrido previo por función clasifica cada
+    // ligadura local; solo si TODAS construyen la misma clase escrita
+    // con `new` queda exacta. Un parámetro, un retorno ajeno o una
+    // mezcla la dejan como «puede llegar».
+
+    fn registrar_ctor(&mut self, nombre: &str, clase: Option<String>) {
+        let Some(mapa) = self.construcciones.last_mut() else { return };
+        match mapa.get(nombre).cloned() {
+            None => {
+                mapa.insert(nombre.to_owned(), clase);
+            }
+            Some(Some(previa)) if clase.as_deref() == Some(previa.as_str()) => {}
+            Some(_) => {
+                mapa.insert(nombre.to_owned(), None);
+            }
+        }
+    }
+
+    /// Los identificadores de un patrón de ligadura.
+    fn nombres_patron(&self, n: Node<'a>) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut pila = vec![n];
+        while let Some(x) = pila.pop() {
+            if matches!(x.kind(), "identifier" | "shorthand_property_identifier_pattern") {
+                out.push(self.texto(x).to_owned());
+            } else {
+                pila.extend(children_of(x));
+            }
+        }
+        out
+    }
+
+    /// La clase que `n` construye con `new` (`new Base()`,
+    /// `new ns.Base()`), por su nombre pelado.
+    fn ctor_de(&self, n: Node<'a>) -> Option<String> {
+        let mut n = n;
+        while n.kind() == "parenthesized_expression" {
+            n = n.named_child(0)?;
+        }
+        if n.kind() == "assignment_expression" {
+            return n.child_by_field_name("right").and_then(|r| self.ctor_de(r));
+        }
+        if n.kind() != "new_expression" {
+            return None;
+        }
+        let ctor = n.child_by_field_name("constructor")?;
+        let nombre = match ctor.kind() {
+            "identifier" => self.texto(ctor),
+            "member_expression" => self.texto(ctor.child_by_field_name("property")?),
+            _ => return None,
+        };
+        Some(nombre.to_owned())
+    }
+
+    /// La clase construida de un arreglo recorrido si todos sus
+    /// elementos construyen la misma con `new`.
+    fn ctor_de_recorrido(&self, n: Node<'a>) -> Option<String> {
+        if n.kind() != "array_expression" {
+            return None;
+        }
+        let mut clase: Option<Option<String>> = None;
+        for x in children_of(n).into_iter().filter(|c| c.is_named()) {
+            let c = self.ctor_de(x);
+            match &clase {
+                None => clase = Some(c.clone()),
+                Some(previa) if previa == &c => {}
+                _ => return None,
+            }
+            if clase.as_ref().is_some_and(|c| c.is_none()) {
+                return None;
+            }
+        }
+        clase.flatten()
+    }
+
+    /// Barre un cuerpo (sin entrar en funciones ni clases anidadas) y
+    /// clasifica cada ligadura local.
+    fn escanear_construcciones(&mut self, ambito: Node<'a>) {
+        let mut pila = vec![ambito];
+        while let Some(n) = pila.pop() {
+            match n.kind() {
+                "function_declaration" | "generator_function_declaration"
+                | "function_expression" | "arrow_function" | "method_definition"
+                | "class_declaration" | "abstract_class_declaration" | "class" => {
+                    if let Some(nombre) = n.child_by_field_name("name") {
+                        let nombre = self.texto(nombre).to_owned();
+                        self.registrar_ctor(&nombre, None);
+                    }
+                    continue;
+                }
+                "variable_declarator" => {
+                    if let Some(patron) = n.child_by_field_name("name") {
+                        if matches!(
+                            patron.kind(),
+                            "identifier" | "shorthand_property_identifier_pattern"
+                        ) {
+                            let clase =
+                                n.child_by_field_name("value").and_then(|v| self.ctor_de(v));
+                            let nombre = self.texto(patron).to_owned();
+                            self.registrar_ctor(&nombre, clase);
+                        } else {
+                            for nombre in self.nombres_patron(patron) {
+                                self.registrar_ctor(&nombre, None);
+                            }
+                        }
+                    }
+                }
+                "assignment_expression" => {
+                    if let (Some(izq), Some(der)) = (
+                        n.child_by_field_name("left"),
+                        n.child_by_field_name("right"),
+                    ) {
+                        if izq.kind() == "identifier" {
+                            let clase = self.ctor_de(der);
+                            let nombre = self.texto(izq).to_owned();
+                            self.registrar_ctor(&nombre, clase);
+                        } else if izq.kind() != "member_expression" {
+                            for nombre in self.nombres_patron(izq) {
+                                self.registrar_ctor(&nombre, None);
+                            }
+                        }
+                    }
+                }
+                "augmented_assignment_expression" => {
+                    if let Some(izq) = n.child_by_field_name("left") {
+                        if izq.kind() == "identifier" {
+                            let nombre = self.texto(izq).to_owned();
+                            self.registrar_ctor(&nombre, None);
+                        } else if izq.kind() != "member_expression" {
+                            for nombre in self.nombres_patron(izq) {
+                                self.registrar_ctor(&nombre, None);
+                            }
+                        }
+                    }
+                }
+                "for_in_statement" => {
+                    if let (Some(izq), Some(der)) = (
+                        n.child_by_field_name("left"),
+                        n.child_by_field_name("right"),
+                    ) {
+                        let clase = self.ctor_de_recorrido(der);
+                        match izq.kind() {
+                            "variable_declaration" | "lexical_declaration" => {
+                                for d in children_of(izq) {
+                                    if d.kind() == "variable_declarator" {
+                                        for nombre in d
+                                            .child_by_field_name("name")
+                                            .map(|p| self.nombres_patron(p))
+                                            .unwrap_or_default()
+                                        {
+                                            self.registrar_ctor(&nombre, clase.clone());
+                                        }
+                                    }
+                                }
+                            }
+                            _ => {
+                                for nombre in self.nombres_patron(izq) {
+                                    self.registrar_ctor(&nombre, clase.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+                "catch_clause" => {
+                    if let Some(p) = n.child_by_field_name("parameter") {
+                        for nombre in self.nombres_patron(p) {
+                            self.registrar_ctor(&nombre, None);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            pila.extend(children_of(n));
+        }
+    }
+
+    /// Siembra los parámetros de una función como mezcla.
+    fn registrar_parametros_ctor(&mut self, n: Node<'a>) {
+        if let Some(p) = n.child_by_field_name("parameter") {
+            for nombre in self.nombres_patron(p) {
+                self.registrar_ctor(&nombre, None);
+            }
+            return;
+        }
+        let Some(lista) = n.child_by_field_name("parameters") else { return };
+        for p in children_of(lista).into_iter().filter(|p| p.is_named()) {
+            let patron = p.child_by_field_name("pattern").unwrap_or(p);
+            for nombre in self.nombres_patron(patron) {
+                self.registrar_ctor(&nombre, None);
+            }
+        }
+    }
+
+    /// ¿El receptor `nombre` salió solo de `new Clase()` de la clase
+    /// que su cadena nombra? (T-RUST-19GY devolución 2.)
+    fn construida_exacta(&self, nombre: &str, pasos: &[ReceiverStep]) -> bool {
+        let Some(mapa) = self.construcciones.last() else { return false };
+        let Some(Some(clase)) = mapa.get(nombre) else { return false };
+        let mut pasos = pasos;
+        while matches!(pasos.last(), Some(ReceiverStep::Field { field, .. }) if field == ELEMENTO)
+        {
+            pasos = &pasos[..pasos.len() - 1];
+        }
+        let pelado = |t: &str| {
+            receptor::sin_marcas(t)
+                .trim_end_matches("()")
+                .rsplit("::")
+                .next()
+                .unwrap_or(t)
+                .to_owned()
+        };
+        let tipo = match pasos {
+            [ReceiverStep::Root { path, .. }] => pelado(path),
+            [ReceiverStep::FreeReturn { name, .. }] if !name.is_empty() => pelado(name),
+            _ => return false,
+        };
+        &tipo == clase.as_str()
+    }
+
     fn anotar_receptor(&mut self, n: Node<'a>) {
         let (Some(objeto), Some(propiedad)) =
             (n.child_by_field_name("object"), n.child_by_field_name("property"))
@@ -1016,11 +1249,22 @@ impl<'a> Pase<'a> {
                 return;
             }
         }
+        let exact_construction = objeto.kind() == "identifier"
+            && self.construida_exacta(self.texto(objeto), &steps);
         self.out.deferred_receivers.push(DeferredReceiver {
             line: linea(propiedad),
             method: self.texto(propiedad).to_owned(),
-            receiver: String::new(),
+            // T-RUST-19GY devolución 3: `this.m()` guarda su receptor
+            // escrito (`this`), como Python y Rust guardan el suyo;
+            // el grafo lo usa para marcar la llamada sobre el propio
+            // objeto. El resto sigue sin texto, como siempre.
+            receiver: if objeto.kind() == "this" {
+                self.texto(objeto).to_owned()
+            } else {
+                String::new()
+            },
             steps,
+            exact_construction,
         });
     }
 }

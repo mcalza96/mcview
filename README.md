@@ -152,20 +152,29 @@ agent (opencode with Hy4 flash), with and without mcview, and compared the media
 | What this function calls, and which files it reaches | 3.77 M | 1.66 M | **56% fewer** | 0.942 → 0.999 | 8 |
 | Who uses this function (TypeScript) | 0.63 M | 0.36 M | **43% fewer** | 1.000 → 1.000 | 8 |
 | The same question, in two Go projects | 0.35 M and 1.37 M | 0.19 M and 1.01 M | **34% fewer** on average | 1.000 → 1.000 and 0.999 → 0.998 | 12 |
+| The same question, in two Rust projects | 0.31 M and 0.79 M | 0.20 M and 0.61 M | **33% fewer** on average | 1.000 → 1.000 and 0.999 → 1.000 | 12 |
+| The same question, in two Python projects | 0.48 M and 0.21 M | 0.39 M and 0.16 M | **29% fewer** on average | 1.000 → 1.000 in both | 12 |
+| The same question, in two other Python projects | 0.66 M and 0.21 M | 0.42 M and 0.22 M | **24% fewer** on average | 1.000 → 0.998 and 1.000 → 1.000 | 12 |
 | Change functions and everything that depends on them | 4.45 M | 4.97 M | no saving shown | 5 → 6 of 7 runs accepted | 7 |
 
 Every task but the last asks about five functions per run. Tokens read include the ones served from
 the provider's cache, which usually cost less. Counting only the uncached ones, "who uses this
 function" in TypeScript (63%) and "what is affected" in Go (32%) keep their saving; "who uses this
-function" in Go shows none, and in the other two the drop could be chance. In order, the mcview
-versions are 0.7.0, 0.7.4, 0.7.2, a build just before 0.7.0, 0.7.6, and 0.7.1.
+function" in Go shows none, and in the others the drop could be chance. In order, the mcview versions
+are 0.7.0, 0.7.4, 0.7.2, a build just before 0.7.0, 0.7.6, 0.7.10 twice, a build just before 0.7.10,
+and 0.7.1.
 
 What this does and does not say:
 
-- It is one model, and TypeScript except for the two Go rows. The first row and "who uses this
-  function" in TypeScript ran on the same private application, and there the two sides did not run at
-  the same time. The others ran on public projects: [grype](https://github.com/anchore/grype),
+- It is one model, and TypeScript except where the table names another language. The first row and
+  "who uses this function" in TypeScript ran on the same private application, and there the two sides
+  did not run at the same time. The others ran on public projects: [grype](https://github.com/anchore/grype),
   [spqr](https://github.com/pg-sharding/spqr) and [rulego](https://github.com/rulego/rulego) (Go),
+  [codex-desktop-linux](https://github.com/ilysenko/codex-desktop-linux) and
+  [rodio](https://github.com/RustAudio/rodio) (Rust),
+  [TIDoS-Framework](https://github.com/0xInfection/TIDoS-Framework),
+  [gamdl](https://github.com/glomatico/gamdl), [streaming](https://github.com/mosaicml/streaming) and
+  [Applio](https://github.com/IAHispano/Applio) (Python),
   [Dokploy](https://github.com/Dokploy/dokploy) and
   [Mantine](https://github.com/mantinedev/mantine) (the last row).
 - "What is affected" in Go is close to the limit: p = 0.035 against the 0.05 we had set. One run
@@ -175,8 +184,14 @@ What this does and does not say:
   and 214 → 112 seconds, though time was not the measure we had set beforehand. Before that, with an
   earlier build, one Go project gave 48% fewer (p = 0.057, not enough) and one Python project gave no
   saving and slightly worse answers.
-- Grype, Dokploy, spqr and rulego were kept because mcview is accurate there. In another Go project we
-  measured, it misses about a quarter of the affected files.
+- "Who uses this function" in Rust holds for the two projects together (p = 0.016); neither shows it
+  alone. The runs with mcview took 40% less time.
+- In Python it held in two separate rounds, both close to the limit (p = 0.045, then p = 0.032). One of
+  the four projects, Applio, showed no saving (5% more). Time fell 28% and 34%.
+- **These projects were kept because mcview is accurate there**, except the private application and
+  Mantine. For "who uses this function", 2 of the 11 Rust projects we measured passed that filter, and
+  2 of 5 and 2 of 6 in the two Python rounds. In another Go project, mcview misses about a quarter of
+  the affected files.
 - The question about what a function calls was also measured on another repository, with an earlier
   build: 22% fewer, which could be chance.
 - Earlier runs on ordinary coding tickets showed no demonstrated advantage either.

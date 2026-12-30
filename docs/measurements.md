@@ -302,7 +302,67 @@ at least 20% lower, p below 0.05, and a score no more than 0.05 worse in either 
   per side. In a Go project, [karpenter](https://github.com/kubernetes-sigs/karpenter): 48% fewer,
   p = 0.057. In a Python project, [FastGen](https://github.com/NVlabs/FastGen): 11% more, p = 0.98,
   and a lower score (0.994 → 0.965), because mcview resolved multiple inheritance wrongly and the
-  agents copied it. 0.7.6 fixes that error, but the Python question has not been measured again.
+  agents copied it. 0.7.6 fixes that error; Python was measured again [below](#who-uses-a-function-in-rust-and-python).
+
+#### Who uses a function, in Rust and Python
+
+Same method, model and rule as in the two Go projects: five functions per project, drawn at random, and
+the product files that use each one directly. Each language is judged on its own. The answer keys came
+from rust-analyzer and pyright, and were checked by hand against the code before the runs. No run was
+discarded or repeated.
+
+**Rust**, on 2026-12-30 with mcview 0.7.10, on
+[codex-desktop-linux](https://github.com/ilysenko/codex-desktop-linux) at `807bc88` and
+[rodio](https://github.com/RustAudio/rodio) at `685e057`:
+
+| median of 6 runs, without → with mcview | codex-desktop-linux | rodio |
+|---|---|---|
+| tokens read, cache included | 0.315 M → 0.201 M | 0.786 M → 0.609 M |
+| tokens read, not cached | 27 k → 30 k | 82 k → 54 k |
+| tokens written, reasoning included | 6.4 k → 2.8 k | 9.9 k → 6.2 k |
+| seconds | 79 → 46 | 142 → 92 |
+| F1 against the key (average) | 1.000 → 1.000 | 0.999 → 1.000 |
+
+- Together, 33% fewer tokens read (geometric mean, p = 0.016). Neither project shows it alone: 36% fewer
+  (p = 0.091) and 29% fewer (p = 0.11).
+- The uncached part is 17% lower, which could be chance (p = 0.17).
+- Time fell 40% (p < 0.001) and tokens written 45% (p < 0.001). Both are secondary measures.
+- Leaving out any single run keeps the result: 28% to 37% fewer, p at most 0.032.
+
+**Python**, on 2026-12-30 with mcview 0.7.10, on
+[TIDoS-Framework](https://github.com/0xInfection/TIDoS-Framework) at `ccef7b6` and
+[gamdl](https://github.com/glomatico/gamdl) at `cf456c1`; and the round before it, on 2026-12-29 with a
+build just before 0.7.10, on [streaming](https://github.com/mosaicml/streaming) at `1381ca1` and
+[Applio](https://github.com/IAHispano/Applio) at `9f3da2c`:
+
+| median of 6 runs, without → with mcview | TIDoS-Framework | gamdl | streaming | Applio |
+|---|---|---|---|---|
+| tokens read, cache included | 0.479 M → 0.386 M | 0.207 M → 0.155 M | 0.655 M → 0.417 M | 0.207 M → 0.222 M |
+| tokens read, not cached | 69 k → 50 k | 22 k → 22 k | 48 k → 36 k | 24 k → 22 k |
+| tokens written, reasoning included | 6.6 k → 4.0 k | 3.9 k → 2.4 k | 9.1 k → 6.5 k | 3.4 k → 2.8 k |
+| seconds | 93 → 62 | 52 → 37 | 126 → 76 | 48 → 40 |
+| F1 against the key (average) | 1.000 → 1.000 | 1.000 → 1.000 | 1.000 → 0.998 | 1.000 → 1.000 |
+
+- First round (streaming and Applio): 24% fewer tokens read, p = 0.045. Streaming alone: 45% fewer,
+  p = 0.004. **Applio: 5% more**, p = 0.69; its five functions have unique names, which a text search
+  finds just as well.
+- Second round (TIDoS-Framework and gamdl): 29% fewer, p = 0.032. Neither shows it alone: 26% fewer
+  (p = 0.25) and 32% fewer (p = 0.078).
+- **Both rounds are close to the limit.** Leaving out one run, p stays below 0.05 in 11 of 24 cases in
+  the first round (at most 0.091) and in 17 of 24 in the second (at most 0.068).
+- The uncached part is 8% lower (p = 0.56) and 19% lower (p = 0.17): either could be chance.
+- Time fell 28% and 34% (p < 0.001 in both).
+
+In both languages:
+
+- **The projects were kept because mcview is accurate there.** They were taken from a random draw, in
+  order, and kept only if mcview passed 0.95 in precision and coverage, and in the score of its own
+  answers to the five questions. In Rust 2 of the 11 projects measured passed; in Python, 2 of 5 and
+  2 of 6. In the Rust projects left out, mcview mostly misses uses or shows them as doubtful. We do not
+  know whether it saves anything in projects like those.
+- Projects under 150 source files were skipped. For Rust we lowered that to 80 before measuring any
+  accuracy, because Rust files tend to be larger. Both Rust projects kept have fewer than 150.
+- Agents without mcview were already right: it saves reading, it does not improve the answers.
 
 ### Tokens to change a function and what depends on it
 

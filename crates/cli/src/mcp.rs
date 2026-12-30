@@ -1321,7 +1321,7 @@ fn compact_json(v: &Value) -> String {
 
 /// T-RUST-19HA: el texto MCP del fallback de `text_result`, sin sangría:
 /// un nodo va en una sola línea si no contiene otra lista u objeto o si
-/// su forma compacta mide 160 caracteres o menos; si no, un hijo por
+/// su forma compacta mide 160 bytes o menos; si no, un hijo por
 /// línea, sin sangría ni espacio tras `:`. Un solo documento JSON: el
 /// mismo valor y el mismo orden que el `Value` recibido (el llamador
 /// ya aplicó `json_for_display`).
@@ -2068,8 +2068,8 @@ mod tests {
         );
     }
 
-    /// T-RUST-19HA: la medida cortada coincide con serializar, carácter a
-    /// carácter (Unicode y escapes incluidos), y corta al pasar de 160.
+    /// T-RUST-19HA: la medida cortada coincide con serializar, byte a
+    /// byte (Unicode y escapes incluidos), y corta al pasar de 160.
     #[test]
     fn sin_sangria_mide_sin_serializar_19ha() {
         let casos = vec![

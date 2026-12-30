@@ -4,6 +4,11 @@
 //! y ocupa menos que la forma con sangría, con el mismo valor y orden
 //! de claves que el `--json` de la CLI. La respuesta de `mcview_orient`
 //! de una función (que sí pasa por `orient_text`) no cambia.
+//!
+//! Solo en Unix: los nombres de archivo con comillas y saltos de línea no
+//! son válidos en Windows. El escritor se prueba en todas las plataformas
+//! con las pruebas unitarias de `mcp.rs`.
+#![cfg(unix)]
 
 mod common;
 use common::*;

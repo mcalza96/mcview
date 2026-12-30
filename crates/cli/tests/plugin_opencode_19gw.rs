@@ -34,6 +34,11 @@ fn refrescar(dir: &Path, home: &Path) -> (bool, serde_json::Value) {
     (out.status.success(), v)
 }
 
+/// Parte por parte: en Windows la ruta que imprime mcview va con `\`.
+fn destino(home: &Path) -> std::path::PathBuf {
+    [".config", "opencode", "plugin", "mcview.js"].iter().fold(home.to_path_buf(), |p, x| p.join(x))
+}
+
 fn plugin(destino: &Path, contenido: &str) {
     std::fs::create_dir_all(destino.parent().unwrap()).unwrap();
     std::fs::write(destino, contenido).unwrap();
@@ -48,14 +53,14 @@ fn refresh_no_existe_no_menciona_el_plugin() {
     assert!(ok, "{v}");
     assert!(v["refreshed"].as_array().unwrap().is_empty(), "{v}");
     assert!(v["pending"].as_array().unwrap().is_empty(), "{v}");
-    assert!(!home.join(".config/opencode/plugin/mcview.js").exists());
+    assert!(!destino(&home).exists());
 }
 
 #[test]
 fn refresh_actual_con_cabecera_no_menciona_ni_toca() {
     let d = fixture("19gw-actual");
     let home = d.join("home");
-    let dest = home.join(".config/opencode/plugin/mcview.js");
+    let dest = destino(&home);
     let contenido = format!("{CABECERA}{PLUGIN_ACTUAL}");
     plugin(&dest, &contenido);
     let (ok, v) = refrescar(&d.0, &home);
@@ -70,7 +75,7 @@ fn refresh_actual_con_cabecera_no_menciona_ni_toca() {
 fn refresh_version_anterior_respaldar_y_escribe_el_actual() {
     let d = fixture("19gw-anterior");
     let home = d.join("home");
-    let dest = home.join(".config/opencode/plugin/mcview.js");
+    let dest = destino(&home);
     plugin(&dest, PLUGIN_V070);
     let (ok, v) = refrescar(&d.0, &home);
     assert!(ok, "{v}");
@@ -91,7 +96,7 @@ fn refresh_version_anterior_respaldar_y_escribe_el_actual() {
 fn refresh_anterior_con_crlf_tambien_se_renueva() {
     let d = fixture("19gw-anterior-crlf");
     let home = d.join("home");
-    let dest = home.join(".config/opencode/plugin/mcview.js");
+    let dest = destino(&home);
     plugin(&dest, &PLUGIN_V070.replace('\n', "\r\n"));
     let (ok, v) = refrescar(&d.0, &home);
     assert!(ok, "{v}");
@@ -107,7 +112,7 @@ fn refresh_anterior_con_crlf_tambien_se_renueva() {
 fn refresh_modificado_no_se_toca_y_va_en_pending() {
     let d = fixture("19gw-modificado");
     let home = d.join("home");
-    let dest = home.join(".config/opencode/plugin/mcview.js");
+    let dest = destino(&home);
     let modificado = format!("{PLUGIN_ACTUAL}// nota a mano\n");
     plugin(&dest, &modificado);
     let (ok, v) = refrescar(&d.0, &home);

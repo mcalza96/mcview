@@ -1319,6 +1319,85 @@ fn compact_json(v: &Value) -> String {
     serde_json::to_string(v).unwrap_or_default()
 }
 
+/// T-RUST-19HA: el texto MCP del fallback de `text_result`, sin sangría:
+/// un nodo va en una sola línea si no contiene otra lista u objeto o si
+/// su forma compacta mide 160 bytes o menos; si no, un hijo por
+/// línea, sin sangría ni espacio tras `:`. Un solo documento JSON: el
+/// mismo valor y el mismo orden que el `Value` recibido (el llamador
+/// ya aplicó `json_for_display`).
+fn json_sin_sangria(v: &Value) -> String {
+    let mut out = String::new();
+    escribir_sin_sangria(v, &mut out);
+    out
+}
+
+fn escribir_sin_sangria(v: &Value, out: &mut String) {
+    match v {
+        Value::Array(a) if !a.is_empty() => {
+            if !contiene_contenedor(v) || cabe_compacto(v, 160) {
+                out.push_str(&compact_json(v));
+                return;
+            }
+            out.push('[');
+            for (i, item) in a.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push('\n');
+                escribir_sin_sangria(item, out);
+            }
+            out.push_str("\n]");
+        }
+        Value::Object(o) if !o.is_empty() => {
+            if !contiene_contenedor(v) || cabe_compacto(v, 160) {
+                out.push_str(&compact_json(v));
+                return;
+            }
+            out.push('{');
+            for (i, (k, item)) in o.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push('\n');
+                out.push_str(&serde_json::to_string(k).unwrap_or_default());
+                out.push(':');
+                escribir_sin_sangria(item, out);
+            }
+            out.push_str("\n}");
+        }
+        _ => out.push_str(&compact_json(v)),
+    }
+}
+
+/// `true` si algún hijo directo es lista u objeto: equivale a que el nodo
+/// contenga otra lista u objeto, porque todo contenedor descendiente
+/// cuelga de un hijo contenedor.
+fn contiene_contenedor(v: &Value) -> bool {
+    let es_contenedor = |x: &Value| matches!(x, Value::Array(_) | Value::Object(_));
+    match v {
+        Value::Array(a) => a.iter().any(es_contenedor),
+        Value::Object(o) => o.values().any(es_contenedor),
+        _ => false,
+    }
+}
+
+/// `true` if the compact form of `v` takes at most `limite` bytes. The
+/// writer refuses the first byte past the limit, so a large subtree is
+/// not serialized once per level.
+fn cabe_compacto(v: &Value, limite: usize) -> bool {
+    struct Tope(usize);
+    impl std::io::Write for Tope {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.checked_sub(b.len()).ok_or(std::io::ErrorKind::WriteZero)?;
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    serde_json::to_writer(Tope(limite), v).is_ok()
+}
+
 /// One compact row for the MCP text (T-RUST-19FB, T-RUST-19FC;
 /// T-RUST-19GB reuses it for the `uses` rows of `mcview_orient`):
 /// braces inside string values — a proof line from the source
@@ -1441,7 +1520,7 @@ fn impact_symbol_text(imp: &Value) -> String {
 /// field-per-line. Recognized by the `scope` block `tool_orient`
 /// adds to a successful impact answer. (The plain symbol brief
 /// gets the same one-row-per-line treatment for its `uses` lists
-/// in `orient_text` below, T-RUST-19GB; other tools keep pretty.)
+/// in `orient_text` below, T-RUST-19GB; other tools go through `json_sin_sangria`.)
 fn impact_text(payload: &Value) -> Option<String> {
     let displayed = json_for_display(payload.clone());
     let obj = displayed.as_object()?;
@@ -1546,8 +1625,8 @@ fn orient_symbol_text(st: &Value) -> String {
 /// valid JSON document (`json_for_display` first, as in
 /// `impact_text`), with every `uses`/`ambiguous_uses`/`linked` row on
 /// its own line and the same fields. Recognized by a non-empty
-/// `symbol_targets` block; file and module briefs keep the pretty
-/// printer untouched.
+/// `symbol_targets` block; file and module briefs go
+/// through `json_sin_sangria`.
 fn orient_text(payload: &Value) -> Option<String> {
     let displayed = json_for_display(payload.clone());
     let obj = displayed.as_object()?;
@@ -1580,13 +1659,12 @@ fn text_result(payload: &Value) -> Value {
                 "text",
                 // T-SEG-01: lo que lee el agente por MCP lleva la misma
                 // regla que el `--json` de la CLI (ver `json_for_display`).
-                // T-RUST-19FB: the impact answer is the one exception
-                // to the pretty printer (see `impact_text`); a symbol
-                // orient brief follows it for its uses rows (19GB).
+                // Impact (19FB), symbol orient (19GB) and reach answers
+                // have their own row layout; everything else goes
+                // through `json_sin_sangria` (19HA), same value.
                 Value::String(
                     impact_text(payload).or_else(|| orient_text(payload)).or_else(|| crate::mcp_brief::reach_text(payload)).unwrap_or_else(|| {
-                        serde_json::to_string_pretty(&json_for_display(payload.clone()))
-                            .unwrap_or_default()
+                        json_sin_sangria(&json_for_display(payload.clone()))
                     }),
                 ),
             ),
@@ -1901,5 +1979,111 @@ mod tests {
         assert_ne!(antes, despues, "dejar de estar seguida mueve el sello");
         assert!(!despues.contains_key(&root.join("src/build/a.py")));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// T-RUST-19HA: `json_sin_sangria` es el mismo documento que el pretty
+    /// printer —mismo valor y mismo orden de claves— para vacíos, anidados
+    /// y textos con Unicode, comillas, escapes y saltos de línea.
+    #[test]
+    fn sin_sangria_iguala_valor_y_orden_19ha() {
+        let casos = vec![
+            serde_json::json!([]),
+            serde_json::json!({}),
+            serde_json::json!({"vacia19ha": [], "vacio19ha": {}, "n": null, "b": true}),
+            serde_json::json!({"anidada19ha": {"lista19ha": [{"x19ha": 1}, [], {}], "n19ha": null}}),
+            serde_json::json!([1, "dos19ha", true, null, {"k19ha": "v19ha"}, []]),
+            serde_json::json!({
+                "texto19ha": "café \"x\" \\ \n\t\u{1} ñandú19ha",
+                "lista19ha": ["salto\nadentro19ha", ""],
+            }),
+            serde_json::json!({"a19ha": "x".repeat(200), "b19ha": [], "c19ha": {}}),
+        ];
+        for v in casos {
+            let texto = json_sin_sangria(&v);
+            let salida: Value = serde_json::from_str(&texto).expect("un solo documento JSON");
+            assert_eq!(salida, v, "mismo valor: {texto}");
+            // El compacto re-serializado fija valor y orden de claves.
+            assert_eq!(
+                compact_json(&salida),
+                compact_json(&v),
+                "mismo orden: {texto}"
+            );
+            let pretty: Value =
+                serde_json::from_str(&serde_json::to_string_pretty(&v).unwrap()).unwrap();
+            assert_eq!(
+                compact_json(&salida),
+                compact_json(&pretty),
+                "como pretty: {texto}"
+            );
+        }
+    }
+
+    /// T-RUST-19HA: en una línea hasta 160 compactos (o sin contenedores
+    /// adentro); después, un hijo por línea sin sangría ni espacio tras `:`.
+    #[test]
+    fn sin_sangria_en_linea_hasta_160_y_expandido_despues_19ha() {
+        let justo = "a".repeat(146);
+        let v160 = serde_json::json!({"a19ha": [justo]});
+        assert_eq!(compact_json(&v160).len(), 160);
+        assert_eq!(json_sin_sangria(&v160), compact_json(&v160));
+
+        let pasado = "a".repeat(147);
+        let v161 = serde_json::json!({"a19ha": [pasado.clone()]});
+        assert_eq!(compact_json(&v161).len(), 161);
+        // El objeto pasa de 160 y se expande; su único hijo compacta 151
+        // y queda en la línea de la clave.
+        assert_eq!(
+            json_sin_sangria(&v161),
+            format!("{{\n\"a19ha\":[\"{pasado}\"]\n}}")
+        );
+
+        // Sin otra lista u objeto adentro: una línea aunque pase de 160.
+        let plano = serde_json::json!({"k19ha": "b".repeat(200)});
+        let texto_plano = json_sin_sangria(&plano);
+        assert!(
+            !texto_plano.contains('\n'),
+            "plano en una línea: {texto_plano}"
+        );
+        assert_eq!(texto_plano, compact_json(&plano));
+
+        // El objeto contiene una lista y pasa de 160: se expande. La lista
+        // no contiene otra lista u objeto: va en una sola línea.
+        let relleno = "c".repeat(100);
+        let v = serde_json::json!({"a19ha": [relleno.clone(), relleno.clone()], "b19ha": 1});
+        let texto = json_sin_sangria(&v);
+        assert_eq!(
+            texto,
+            format!("{{\n\"a19ha\":[\"{relleno}\",\"{relleno}\"],\n\"b19ha\":1\n}}")
+        );
+        // Una lista que sí contiene objetos y pasa de 160 se expande,
+        // un objeto hijo por línea.
+        let v_arr = serde_json::json!([{"k19ha": relleno.clone()}, {"k19ha": relleno.clone()}]);
+        assert_eq!(
+            json_sin_sangria(&v_arr),
+            format!("[\n{{\"k19ha\":\"{relleno}\"}},\n{{\"k19ha\":\"{relleno}\"}}\n]")
+        );
+        assert!(
+            texto.lines().all(|l| !l.starts_with(' ')),
+            "ninguna línea empieza con espacio: {texto}"
+        );
+    }
+
+    /// T-RUST-19HA: la medida cortada coincide con serializar, byte a
+    /// byte (Unicode y escapes incluidos), y corta al pasar de 160.
+    #[test]
+    fn sin_sangria_mide_sin_serializar_19ha() {
+        let casos = vec![
+            serde_json::json!([]),
+            serde_json::json!({}),
+            serde_json::json!({"t19ha": "café \"\\ \n\u{8}\u{c}\u{1f} ñ19ha", "n19ha": 3.5}),
+            serde_json::json!([1, -2, true, false, null, {"k19ha": [[]]}]),
+        ];
+        for v in casos {
+            let n = compact_json(&v).len();
+            assert!(cabe_compacto(&v, n), "exact size fits: {v}");
+            assert!(!cabe_compacto(&v, n - 1), "one byte less does not: {v}");
+        }
+        let grande = serde_json::json!({"a19ha": ["x".repeat(500), "y".repeat(500)]});
+        assert!(!cabe_compacto(&grande, 160));
     }
 }

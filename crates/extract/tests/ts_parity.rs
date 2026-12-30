@@ -49,11 +49,15 @@ fn apartar_metodos_y_tipos(rel: &str, got: &mut FileFacts) {
             method: t(method),
             receiver: String::new(),
             steps,
+            exact_construction: false,
         };
-        let esperados = vec![
+        let mut esperados = vec![
             sitio(5, "greet", vec![greeter.clone()]),
             sitio(6, "length", vec![greeter, greet, text]),
         ];
+        // T-RUST-19GY devolución 2: `const greeter = new Greeter()`
+        // es una construcción exacta de esa clase.
+        esperados[0].exact_construction = true;
         assert_eq!(receptores, esperados, "{rel}: receivers");
         return;
     }

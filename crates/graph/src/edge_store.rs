@@ -24,6 +24,8 @@ pub(crate) struct CallSiteRow {
     /// pasada, propiedad leída, nivel de módulo): viaja con la fila,
     /// pero `--calls` nunca lo lista ni lo cuenta.
     pub not_call: bool,
+    /// T-RUST-19GY devolución 2: ver `CallSite::exact_construction`.
+    pub exact_construction: bool,
     pub chosen: Vec<SymId>,
     pub extra: Vec<SymId>,
 }
@@ -111,6 +113,7 @@ pub(crate) fn materialize_edges(
                     proof: r.proof,
                     strong: r.strong,
                     not_call: r.not_call,
+                    exact_construction: r.exact_construction,
                     targets: r.chosen.iter().map(|&d| s(d)).collect(),
                     weak_targets: r.extra.iter().map(|&d| s(d)).collect(),
                 })
@@ -129,6 +132,7 @@ pub(crate) fn materialize_edges(
                     proof: r.proof,
                     strong: r.strong,
                     not_call: r.not_call,
+                    exact_construction: r.exact_construction,
                     targets: r.chosen.iter().map(|&d| s(d)).collect(),
                     weak_targets: r.extra.iter().map(|&d| s(d)).collect(),
                 })
@@ -158,6 +162,7 @@ pub(crate) fn materialize_edges(
                     proof: r.proof,
                     strong: r.strong,
                     not_call: r.not_call,
+                    exact_construction: r.exact_construction,
                     targets: r.chosen.iter().map(|&d| s(d)).collect(),
                     weak_targets: r.extra.iter().map(|&d| s(d)).collect(),
                 })

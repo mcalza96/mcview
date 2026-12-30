@@ -297,7 +297,10 @@ fn duenos_de_ruta(
 /// que el receptor), `sup|dueño` (`super()`; dueño vacío si no se
 /// supo), `sinrecv` (`x.m()` decidido por el nombre, tipo de `x`
 /// desconocido), `cls|dueño` (acceso por la clase misma, no por un retorno)
-/// y `var|dueño` (receptor que es una variable de módulo). Vacío:
+/// y `var|dueño` (receptor que es una variable de módulo); desde la
+/// devolución 3 de T-RUST-19GY, un segmento extra `propio` (solo, o
+/// tras `own|`/`var|`) marca que el receptor escrito es el propio
+/// objeto (`self`/`cls`/`this`). Vacío:
 /// la etiqueta y el tipo de receptor bastan para la frase, o no hay
 /// prueba mejor que afirmar. No cambia ninguna decisión ni etiqueta,
 /// y `--calls` no lo muestra: viaja solo en la entrada aparte de
@@ -308,6 +311,10 @@ fn duenos_de_ruta(
 /// `__init__` con prueba `ctor|Clase[|prueba]`); anota el motivo del
 /// enlace firme para `--orient` sin que `--calls` la liste ni la
 /// cuente.
+/// `exact_construction` (T-RUST-19GY devolución 2): el receptor salió
+/// solo de construcciones escritas de esta misma clase (`x = Base()`);
+/// ese objeto no puede ser una subclase. Solo `--orient` lo lee, para
+/// no contar la llamada como llegada a la redefinición de un hijo.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CallSite {
     pub line: i64,
@@ -317,6 +324,7 @@ pub struct CallSite {
     pub proof: Option<String>,
     pub strong: bool,
     pub not_call: bool,
+    pub exact_construction: bool,
     pub targets: Vec<String>,
     pub weak_targets: Vec<String>,
 }
@@ -486,6 +494,13 @@ pub struct Graph {
     /// `Trait::m` despacha a los métodos de ese trait aunque su dueño sea
     /// otro tipo; vacío fuera de esos impls.
     pub impl_traits: BTreeMap<String, BTreeSet<String>>,
+    /// T-RUST-19GY devolución 1: id de tipo → ids de sus bases directas
+    /// del proyecto, resueltas al juntar lo declarado (`receptor`:
+    /// la cabecera de la declaración, nunca una mención). Es la herencia
+    /// real que `--orient` recorre para `reached_via`; no entra al JSON
+    /// exportado del grafo (la vista lo lleva con `#[serde(skip)]`, como
+    /// `impl_traits`) y el blob derivado lo guarda desde su v13.
+    pub bases_directas: BTreeMap<String, BTreeSet<String>>,
     /// archivo → re-exports (`exportado`, `importado`, `spec`) (fila
     /// TypeScript, T-RUST-19C retorno 1): la cadena que un import que
     /// llega al archivo debe seguir hasta la declaración.
@@ -2649,22 +2664,37 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
     // aporta cómo se busca un nombre.
     let es_ts = |rel: &str| archivo_es_de(cfg, rel, "typescript");
     let mut tipado: BTreeMap<&str, receptor::Destinos> = BTreeMap::new();
+    // T-RUST-19GY devolución 1: las bases directas resueltas de cada
+    // lenguaje se publican en el grafo tal como salen de juntar lo
+    // declarado (sin recalcular nada).
     if let Some(go) = go_ctx.as_ref() {
         let es_go = |rel: &str| archivo_es_de(cfg, rel, "go");
         let nombres = receptor::NombresGo::nuevo(&g, go.modulo.clone(), &es_go);
-        tipado.extend(receptor::de_todos(&g, facts_by_file, &nombres, &es_go));
+        let (destinos, bases) = receptor::de_todos(&g, facts_by_file, &nombres, &es_go);
+        tipado.extend(destinos);
+        for (tipo, sus_bases) in bases {
+            g.bases_directas.entry(tipo).or_default().extend(sus_bases);
+        }
     }
     if let Some(ts) = ts_ctx.as_mut() {
         let nombres = receptor::NombresTs::nuevo(&g, ts, facts_by_file, &es_ts);
         let declarado = receptor::Declarado::juntar(&g, facts_by_file, &nombres, &es_ts);
+        let bases_ts = declarado.bases_directas().clone();
         for (rel, f) in facts_by_file.iter().filter(|(rel, _)| es_ts(rel)) {
             tipado.insert(rel, declarado.destinos(&g, &nombres, rel, f));
+        }
+        for (tipo, sus_bases) in bases_ts {
+            g.bases_directas.entry(tipo).or_default().extend(sus_bases);
         }
     }
     if let Some(rs) = rs_ctx.as_ref() {
         let es_rs = |rel: &str| archivo_es_de(cfg, rel, "rust");
         let nombres = receptor::NombresRs::nuevo(&g, rs, facts_by_file, &es_rs);
-        tipado.extend(receptor::de_todos(&g, facts_by_file, &nombres, &es_rs));
+        let (destinos, bases) = receptor::de_todos(&g, facts_by_file, &nombres, &es_rs);
+        tipado.extend(destinos);
+        for (tipo, sus_bases) in bases {
+            g.bases_directas.entry(tipo).or_default().extend(sus_bases);
+        }
     }
     let mut inits_py: BTreeMap<String, Vec<String>> = BTreeMap::new();
     if !modulos_py.is_empty() {
@@ -2672,7 +2702,11 @@ pub fn build(facts_by_file: &BTreeMap<String, FileFacts>, cfg: &Config) -> Graph
         let nombres =
             receptor::NombresPy::nuevo(&g, facts_by_file, &py_enlaces, &modulos_py, &es_py);
         inits_py = receptor::inicios(&g, facts_by_file, &nombres, &es_py);
-        tipado.extend(receptor::de_todos(&g, facts_by_file, &nombres, &es_py));
+        let (destinos, bases) = receptor::de_todos(&g, facts_by_file, &nombres, &es_py);
+        tipado.extend(destinos);
+        for (tipo, sus_bases) in bases {
+            g.bases_directas.entry(tipo).or_default().extend(sus_bases);
+        }
     }
     for (rel, file_facts) in facts_by_file {
         // Vista interna de un solo archivo: se suelta al final de la vuelta,
@@ -4265,6 +4299,7 @@ fn enlazar_init_py(
                 proof,
                 strong: true,
                 not_call: true,
+                exact_construction: false,
                 targets: vec![d],
                 weak_targets: Vec::new(),
             });
@@ -6096,7 +6131,7 @@ fn refer_rust_inner(
     } else {
         prueba_sin_receptor(lexico)
     };
-    out.begin_site(name, &resolution, receiver_type.clone(), prueba);
+    out.begin_site(name, &resolution, receiver_type.clone(), prueba, false);
     out.emit_symbol_edges(
         source,
         rel,
@@ -6168,7 +6203,7 @@ fn refer_rust_inner(
                     if !exactos.is_empty() {
                         let cuota2 = fuerza / exactos.len() as f64;
                         let uni2 = exactos.len() == 1;
-                        out.begin_site(name, "qualified-path", None, None);
+                        out.begin_site(name, "qualified-path", None, None, false);
                         out.emit_symbol_edges(
                             source, rel, line, &exactos, &[], cuota2, cuota2, uni2, false,
                         );
@@ -6190,7 +6225,7 @@ fn refer_rust_inner(
                         .collect();
                     if !mismos.is_empty() {
                         let cuota2 = fuerza / mismos.len() as f64;
-                        out.begin_site(name, "by-name-only", None, None);
+                        out.begin_site(name, "by-name-only", None, None, false);
                         out.emit_symbol_edges(
                             source, rel, line, &mismos, &[], cuota2, cuota2, false, false,
                         );
@@ -8864,7 +8899,7 @@ fn emitir_ts_resuelto(
     // T-RUST-19BE: el destino salió de resolver el módulo/spec — ruta
     // calificada por el módulo que el import nombra.
     out.set_site_call(es_llamada);
-    out.begin_site(name, "qualified-path", None, prueba);
+    out.begin_site(name, "qualified-path", None, prueba, false);
     out.emit_ts_resuelto(rel, line, fuerza, destinos);
 }
 
@@ -9387,6 +9422,7 @@ fn refer_globals_mismo_archivo(
         },
         None,
         None,
+        false,
     );
     out.emit_symbol_edges(
         source,
@@ -9612,6 +9648,7 @@ fn refer_sin_rust(
         },
         None,
         prueba_sin_receptor(lexico),
+        false,
     );
     out.emit_symbol_edges(
         source,
@@ -9986,7 +10023,13 @@ fn emitir_receptor(
     if !destinos.is_empty() {
         let cuota = fuerza / destinos.len() as f64;
         let firme = idx.one_destination(&destinos);
-        out.begin_site(nombre, d.origen, Some(d.tipo.clone()), d.prueba.clone());
+        out.begin_site(
+            nombre,
+            d.origen,
+            Some(d.tipo.clone()),
+            d.prueba.clone(),
+            d.exact_construction,
+        );
         out.emit_symbol_edges(
             dueno, rel, linea, &destinos, &[], cuota, cuota, firme, false,
         );
@@ -10038,6 +10081,7 @@ fn emitir_go(
         },
         None,
         prueba,
+        false,
     );
     out.emit_symbol_edges(
         idx.owner(rel, linea),

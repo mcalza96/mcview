@@ -300,6 +300,7 @@ pub fn build(projects: &BTreeMap<String, ProjectInput>) -> Weave {
                         proof: s.proof.clone(),
                         strong: s.strong,
                         not_call: s.not_call,
+                        exact_construction: s.exact_construction,
                         targets: s.targets.iter().map(|d| format!("{pre}{d}")).collect(),
                         weak_targets: s
                             .weak_targets
@@ -324,6 +325,7 @@ pub fn build(projects: &BTreeMap<String, ProjectInput>) -> Weave {
                         proof: s.proof.clone(),
                         strong: s.strong,
                         not_call: s.not_call,
+                        exact_construction: s.exact_construction,
                         targets: s.targets.iter().map(|d| format!("{pre}{d}")).collect(),
                         weak_targets: s
                             .weak_targets

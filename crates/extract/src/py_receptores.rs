@@ -240,6 +240,10 @@ struct Pase<'a> {
     /// T-RUST-19GC: lo mismo, por nombre local; una pila por función
     /// (o lambda/comprensión) abierta, como los ámbitos.
     locales_declarados: Vec<HashMap<String, Option<String>>>,
+    /// T-RUST-19GY devolución 2: por función abierta, nombre local →
+    /// clase construida si TODAS sus asignaciones la construyen
+    /// (`Some`) o mezcla en cualquier otro caso (`None` presente).
+    construcciones: Vec<BTreeMap<String, Option<String>>>,
     /// T-RUST-19GC: retorno escrito de las funciones de módulo de este
     /// archivo, para reconocer `m = fabrica()` como tipo conocido.
     retornos_escritos: HashMap<String, String>,
@@ -271,6 +275,10 @@ impl<'a> receptor::Visita<'a> for Pase<'a> {
             "function_definition" => self.entrar_funcion(n),
             "class_definition" => self.entrar_clase(n),
             "lambda" => {
+                // Marco vacío con sus parámetros como mezcla: dentro
+                // de una lambda no se afirma la construcción de fuera.
+                self.construcciones.push(BTreeMap::new());
+                self.registrar_parametros_ctor(n);
                 self.locales_declarados.push(HashMap::new());
                 self.ambitos.abrir();
                 let recibe = self.recibe(n, padre);
@@ -360,6 +368,7 @@ impl<'a> receptor::Visita<'a> for Pase<'a> {
                 }
             }
             "lambda" => {
+                self.construcciones.pop();
                 self.locales_declarados.pop();
                 self.ambitos.cerrar();
             }
@@ -1208,6 +1217,13 @@ impl<'a> Pase<'a> {
     }
 
     fn entrar_funcion(&mut self, n: Node<'a>) {
+        // T-RUST-19GY devolución 2: marco propio de esta función; el
+        // barrido ve también las asignaciones que vienen después.
+        self.construcciones.push(BTreeMap::new());
+        self.registrar_parametros_ctor(n);
+        if let Some(cuerpo) = n.child_by_field_name("body") {
+            self.escanear_construcciones(cuerpo);
+        }
         let nombre = n.child_by_field_name("name").map(|x| self.texto(x)).unwrap_or("");
         let decoradores = self.decoradores(n);
         let es = |d: &str| decoradores.iter().any(|x| x.rsplit('.').next() == Some(d));
@@ -1342,6 +1358,7 @@ impl<'a> Pase<'a> {
 
     /// Sin tipo escrito, vale lo que devuelven todos sus `return`.
     fn salir_funcion(&mut self, n: Node<'a>) {
+        self.construcciones.pop();
         self.locales_declarados.pop();
         self.ambitos.cerrar();
         let Some(Cuerpo::Funcion(f)) = self.cuerpos.pop() else { return };
@@ -1390,6 +1407,228 @@ impl<'a> Pase<'a> {
         }
     }
 
+    // ── Construcciones exactas (T-RUST-19GY devolución 2) ─────────────
+    //
+    // Un barrido previo por función clasifica cada ligadura local: solo
+    // si TODAS construyen la misma clase escrita (`Base()`) la variable
+    // queda como construcción exacta de esa clase; un parámetro, un
+    // campo, un retorno ajeno o una mezcla la dejan como «puede
+    // llegar», sin afirmar nada. Es el mismo criterio que liga
+    // `expresion` al leer el receptor, contado de antemano para que una
+    // reasignación posterior invalide también las llamadas de antes.
+
+    /// Suma una ligadura de `nombre`: `Some(clase)` si construye esa
+    /// clase; cualquier otra cosa, o una clase distinta, la vuelve mezcla.
+    fn registrar_ctor(&mut self, nombre: &str, clase: Option<String>) {
+        let Some(mapa) = self.construcciones.last_mut() else { return };
+        match mapa.get(nombre).cloned() {
+            None => {
+                mapa.insert(nombre.to_owned(), clase);
+            }
+            Some(Some(previa)) if clase.as_deref() == Some(previa.as_str()) => {}
+            Some(_) => {
+                mapa.insert(nombre.to_owned(), None);
+            }
+        }
+    }
+
+    /// Los identificadores de un patrón de ligadura.
+    fn nombres_patron(&self, n: Node<'a>) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut pila = vec![n];
+        while let Some(x) = pila.pop() {
+            if x.kind() == "identifier" {
+                out.push(self.texto(x).to_owned());
+            } else {
+                pila.extend(children_of(x));
+            }
+        }
+        out
+    }
+
+    /// La clase construida que `n` escribe (`Base()`, `modulo.Base()`),
+    /// por su nombre pelado; `None` si no es una construcción escrita.
+    fn ctor_de(&self, n: Node<'a>) -> Option<String> {
+        let mut n = n;
+        while n.kind() == "parenthesized_expression" {
+            n = nombrados(n).into_iter().next()?;
+        }
+        if n.kind() == "assignment" {
+            return n.child_by_field_name("right").and_then(|r| self.ctor_de(r));
+        }
+        if n.kind() != "call" {
+            return None;
+        }
+        let funcion = n.child_by_field_name("function")?;
+        let nombre = match funcion.kind() {
+            "identifier" => self.texto(funcion),
+            "attribute" => self.texto(funcion.child_by_field_name("attribute")?),
+            _ => return None,
+        };
+        nombre.chars().next().is_some_and(char::is_uppercase).then(|| nombre.to_owned())
+    }
+
+    /// La clase construida de un iterable recorrido si el extractor ya
+    /// puede leer su elemento: una lista/tupla de construcciones de la
+    /// misma clase, o una comprensión cuyo cuerpo la construye.
+    fn ctor_de_recorrido(&self, n: Node<'a>) -> Option<String> {
+        let mut n = n;
+        while n.kind() == "parenthesized_expression" {
+            n = nombrados(n).into_iter().next()?;
+        }
+        match n.kind() {
+            "list" | "set" | "tuple" => {
+                let mut clase: Option<Option<String>> = None;
+                for x in nombrados(n) {
+                    let c = self.ctor_de(x);
+                    match &clase {
+                        None => clase = Some(c.clone()),
+                        Some(previa) if previa == &c => {}
+                        _ => return None,
+                    }
+                    if clase.as_ref().is_some_and(|c| c.is_none()) {
+                        return None;
+                    }
+                }
+                clase.flatten()
+            }
+            "list_comprehension" | "set_comprehension" | "generator_expression" => {
+                n.child_by_field_name("body").and_then(|b| self.ctor_de(b))
+            }
+            _ => None,
+        }
+    }
+
+    /// Barre el cuerpo de una función (sin entrar en funciones, clases
+    /// ni lambdas anidadas) y clasifica cada ligadura local.
+    fn escanear_construcciones(&mut self, ambito: Node<'a>) {
+        let mut pila = vec![ambito];
+        while let Some(n) = pila.pop() {
+            match n.kind() {
+                "function_definition" | "class_definition" => {
+                    if let Some(nombre) = n.child_by_field_name("name") {
+                        let nombre = self.texto(nombre).to_owned();
+                        self.registrar_ctor(&nombre, None);
+                    }
+                    continue;
+                }
+                "lambda" => continue,
+                "assignment" => {
+                    let clase =
+                        n.child_by_field_name("right").and_then(|r| self.ctor_de(r));
+                    if let Some(izq) = n.child_by_field_name("left") {
+                        if izq.kind() == "identifier" {
+                            let nombre = self.texto(izq).to_owned();
+                            self.registrar_ctor(&nombre, clase);
+                        } else if !matches!(izq.kind(), "attribute" | "subscript") {
+                            for nombre in self.nombres_patron(izq) {
+                                self.registrar_ctor(&nombre, None);
+                            }
+                        }
+                    }
+                }
+                "augmented_assignment" => {
+                    if let Some(izq) = n.child_by_field_name("left") {
+                        if izq.kind() == "identifier" {
+                            let nombre = self.texto(izq).to_owned();
+                            self.registrar_ctor(&nombre, None);
+                        } else if !matches!(izq.kind(), "attribute" | "subscript") {
+                            for nombre in self.nombres_patron(izq) {
+                                self.registrar_ctor(&nombre, None);
+                            }
+                        }
+                    }
+                }
+                "named_expression" => {
+                    if let (Some(a), Some(v)) = (
+                        n.child_by_field_name("name"),
+                        n.child_by_field_name("value"),
+                    ) {
+                        let clase = self.ctor_de(v);
+                        let nombre = self.texto(a).to_owned();
+                        self.registrar_ctor(&nombre, clase);
+                    }
+                }
+                "for_statement" | "for_in_clause" => {
+                    if let (Some(a), Some(de)) = (
+                        n.child_by_field_name("left"),
+                        n.child_by_field_name("right"),
+                    ) {
+                        let clase = self.ctor_de_recorrido(de);
+                        for nombre in self.nombres_patron(a) {
+                            self.registrar_ctor(&nombre, clase.clone());
+                        }
+                    }
+                }
+                "import_statement" | "import_from_statement" => {
+                    for (local, _) in self.leer_import(n) {
+                        let local = local.to_owned();
+                        self.registrar_ctor(&local, None);
+                    }
+                }
+                "as_pattern" => {
+                    if let Some(alias) = n.child_by_field_name("alias") {
+                        for nombre in self.nombres_patron(alias) {
+                            self.registrar_ctor(&nombre, None);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            pila.extend(children_of(n));
+        }
+    }
+
+    /// Siembra los parámetros de una definición como mezcla: un
+    /// parámetro nunca es una construcción exacta.
+    fn registrar_parametros_ctor(&mut self, n: Node<'a>) {
+        let Some(params) = n.child_by_field_name("parameters") else { return };
+        for p in nombrados(params) {
+            let objetivo = if p.kind() == "identifier" {
+                Some(p)
+            } else {
+                p.child_by_field_name("name")
+                    .or_else(|| nombrados(p).into_iter().next())
+            };
+            if let Some(objetivo) = objetivo {
+                for nombre in self.nombres_patron(objetivo) {
+                    self.registrar_ctor(&nombre, None);
+                }
+            }
+        }
+    }
+
+    /// ¿El receptor `nombre` salió solo de construcciones de la clase
+    /// que su cadena nombra? (T-RUST-19GY devolución 2.)
+    fn construida_exacta(&self, nombre: &str, pasos: &[ReceiverStep]) -> bool {
+        let Some(mapa) = self.construcciones.last() else { return false };
+        let Some(Some(clase)) = mapa.get(nombre) else { return false };
+        // Un recorrido (`for x in [Base(), …]`) deja el elemento como
+        // marca final de la cadena; se desenvuelve antes de comparar.
+        let mut pasos = pasos;
+        while matches!(pasos.last(), Some(ReceiverStep::Field { field, .. }) if field == ELEMENTO)
+        {
+            pasos = &pasos[..pasos.len() - 1];
+        }
+        let pelado = |t: &str| {
+            receptor::sin_marcas(t)
+                .trim_end_matches("()")
+                .rsplit("::")
+                .next()
+                .unwrap_or(t)
+                .to_owned()
+        };
+        let tipo = match pasos {
+            [ReceiverStep::Root { path, .. }] => pelado(path),
+            [ReceiverStep::FreeReturn { name, .. }] if !name.is_empty() => pelado(name),
+            [ReceiverStep::FreeReturn { .. }, ReceiverStep::MethodReturn { method, .. }] => {
+                pelado(method)
+            }
+            _ => return false,
+        };
+        &tipo == clase.as_str()
+    }
+
     fn anotar_receptor(&mut self, n: Node<'a>, padre: Option<Node<'a>>) {
         // `x.m = v` escribe un campo.
         if padre.is_some_and(|p| {
@@ -1404,11 +1643,14 @@ impl<'a> Pase<'a> {
         };
         let texto = self.texto(valor);
         let steps = self.expresion(valor, HONDO).unwrap_or_default();
+        let exact_construction = valor.kind() == "identifier"
+            && self.construida_exacta(texto, &steps);
         self.out.deferred_receivers.push(DeferredReceiver {
             line: linea(n),
             method: self.texto(metodo).to_owned(),
             receiver: if texto.len() <= TEXTO_CORTO { texto.to_owned() } else { String::new() },
             steps,
+            exact_construction,
         });
     }
 }

@@ -459,6 +459,14 @@ pub(crate) struct Declarado {
     valores: HashMap<String, Escrito>,
     /// Los tipos que heredan directamente de cada uno.
     hijos: HashMap<String, Vec<String>>,
+    /// T-RUST-19GY devolución 1: id de tipo → ids de sus bases
+    /// directas del proyecto, ya resueltas con `encontrar` al juntar
+    /// (las declaradas con la marca `<base>`: clases de Python,
+    /// `extends`/interfaces de TypeScript, el trait de cada
+    /// `impl Trait for Tipo` y los supertraits de Rust, los tipos
+    /// incrustados de Go). Solo ids encontrados: nada externo ni
+    /// marcado entra. Es la herencia real, nunca una mención.
+    bases_directas: BTreeMap<String, BTreeSet<String>>,
     /// T-RUST-19GA: orden C3 de cada clase, calculado una vez al
     /// juntar. `None`: el orden no existe (jerarquía inválida o ciclo).
     orden: HashMap<String, Option<Vec<String>>>,
@@ -487,6 +495,10 @@ pub(crate) struct Destino {
     /// (formato en `CallSite::proof`); `None` si la etiqueta y el tipo
     /// bastan o no hay nada mejor que afirmar sin inventar.
     pub prueba: Option<String>,
+    /// T-RUST-19GY devolución 2: el receptor salió solo de
+    /// construcciones escritas de esta misma clase; no despacha a
+    /// ninguna subclase. Solo `--orient` lo lee, vía `CallSite`.
+    pub exact_construction: bool,
 }
 
 /// Destinos de un archivo por `(línea, método)`.
@@ -747,6 +759,7 @@ impl Declarado {
         }
         out.alias_concreto = alias_concreto;
         let mut hijos: HashMap<String, Vec<String>> = HashMap::new();
+        let mut bases_directas: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut bases_id: HashMap<String, Vec<String>> = HashMap::new();
         for (hijo, bases) in &out.bases {
             let mut ids: Vec<String> = Vec::new();
@@ -754,6 +767,10 @@ impl Declarado {
                 let encontrada = out.encontrar(g, nombres, base).and_then(|t| t.id);
                 if let Some(id) = &encontrada {
                     hijos.entry(id.clone()).or_default().push(hijo.clone());
+                    // T-RUST-19GY devolución 1: solo el id encontrado
+                    // entra en las bases publicables; las marcas
+                    // externas del orden C3 quedan fuera.
+                    bases_directas.entry(hijo.clone()).or_default().insert(id.clone());
                 }
                 if nombres.orden_c3() {
                     // Una base no resuelta entra marcada en su posición
@@ -784,6 +801,7 @@ impl Declarado {
             }
         }
         out.hijos = hijos;
+        out.bases_directas = bases_directas;
         if nombres.orden_c3() {
             out.orden = calcular_ordenes(&bases_id);
             out.distancia = calcular_distancias(&bases_id, &out.orden);
@@ -792,6 +810,12 @@ impl Declarado {
             out.cumplen = out.quienes_cumplen(g, nombres);
         }
         out
+    }
+
+    /// T-RUST-19GY devolución 1: las bases directas ya resueltas a ids
+    /// del proyecto, para publicarlas en el grafo (ver el campo).
+    pub(crate) fn bases_directas(&self) -> &BTreeMap<String, BTreeSet<String>> {
+        &self.bases_directas
     }
 
     /// Las firmas de una interfaz y de las que embebe.
@@ -1723,6 +1747,7 @@ impl Declarado {
                     origen: if rasgo { "trait" } else { origen(&d.steps, nombre.as_deref()) },
                     tipo: nombre.unwrap_or_default(),
                     prueba,
+                    exact_construction: d.exact_construction,
                 });
         }
         for clave in mudos {
@@ -1749,20 +1774,22 @@ pub(crate) fn inicios(
         .collect()
 }
 
-/// Los destinos de cada archivo de un lenguaje. Cada archivo se resuelve
-/// por su cuenta: se reparten entre los hilos.
+/// Los destinos de cada archivo de un lenguaje, junto con las bases
+/// directas ya resueltas a ids (T-RUST-19GY devolución 1). Cada archivo
+/// se resuelve por su cuenta: se reparten entre los hilos.
 pub(crate) fn de_todos<'a>(
     g: &Graph,
     hechos: &'a BTreeMap<String, FileFacts>,
     nombres: &(impl Nombres + Sync),
     es_del_lenguaje: &(dyn Fn(&str) -> bool + Sync),
-) -> Vec<(&'a str, Destinos)> {
+) -> (Vec<(&'a str, Destinos)>, BTreeMap<String, BTreeSet<String>>) {
     let declarado = Declarado::juntar(g, hechos, nombres, es_del_lenguaje);
     let archivos: Vec<_> = hechos.iter().filter(|(rel, _)| es_del_lenguaje(rel)).collect();
-    archivos
+    let destinos = archivos
         .into_par_iter()
         .map(|(rel, f)| (rel.as_str(), declarado.destinos(g, nombres, rel, f)))
-        .collect()
+        .collect();
+    (destinos, declarado.bases_directas().clone())
 }
 
 /// T-RUST-19GB enmienda 1: el dueño único según el índice inverso de
@@ -1922,7 +1949,7 @@ fn prueba_del_destino(
             }
         }
     }
-    match pasos {
+    let prueba = match pasos {
         [Paso::Super { .. }] => Some(con_dueno("sup", &dueno)),
         [Paso::FreeReturn { name, module, .. }] => {
             let id = nombres.buscar(g, rel, module, name);
@@ -1942,7 +1969,47 @@ fn prueba_del_destino(
                 _ => Some(con_dueno("var", &dueno)),
             }
         }
+        // T-RUST-19GY devolución 2: `modulo.Base.m(...)` y
+        // `paquete.modulo.Base.m(...)` nombran la clase igual que
+        // `Base.m(...)`: la cadena sale de un nombre libre del módulo
+        // y baja solo por campos hasta el tipo ya resuelto, cuyo
+        // nombre es el último campo escrito. Misma prueba `cls|`.
+        [Paso::FreeReturn { .. }, Paso::Field { .. }, ..]
+            if (rel.ends_with(".py")
+                || [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"]
+                    .iter()
+                    .any(|e| rel.ends_with(e)))
+                && tipo.id.is_some()
+                && nombre_tipo.is_some_and(|t| {
+                    matches!(pasos.last(), Some(Paso::Field { field, index: None }) if field == t)
+                        && (receptor.is_empty() || receptor.rsplit('.').next() == Some(t))
+                })
+                && pasos[1..]
+                    .iter()
+                    .all(|p| matches!(p, Paso::Field { index: None, .. })) =>
+        {
+            Some(con_dueno("cls", &dueno))
+        }
         _ => propia(&dueno),
+    };
+    // T-RUST-19GY devolución 3: el receptor escrito es el propio
+    // objeto (`self`/`cls` en Python, `this` en TypeScript, `self`
+    // en Rust). La etiqueta y el tipo de receptor no lo distinguen
+    // de un parámetro anotado con la misma clase, así que la marca
+    // viaja como segmento extra de la prueba (`propio`, o tras
+    // `own|dueño`): `--orient` la lee para no contar la llamada
+    // como llegada a una redefición cuando el método que la
+    // contiene está redefinido en la cadena del destino. Las
+    // pruebas `sup|`/`cls|`/`path|` ya dicen a dónde va la llamada
+    // y no llevan la marca; la frase de `own|`/`var|` ignora el
+    // segmento extra y las demás caen a la etiqueta como hoy.
+    let es_propio = matches!(receptor, "self" | "cls" | "this");
+    match prueba {
+        Some(p) if es_propio && !p.starts_with("sup|") && !p.starts_with("cls|") && !p.starts_with("path|") => {
+            Some(format!("{p}|propio"))
+        }
+        None if es_propio => Some("propio|".to_owned()),
+        otra => otra,
     }
 }
 

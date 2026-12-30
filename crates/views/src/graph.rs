@@ -66,6 +66,12 @@ pub struct CallSite {
     /// Only `--orient` reads these rows (for `why`); `--calls` skips them.
     #[serde(default, skip_serializing_if = "es_falso")]
     pub not_call: bool,
+    /// T-RUST-19GY devolución 2: mirror of
+    /// `mcview_graph::CallSite::exact_construction`. Only `--orient`
+    /// reads it (to keep exact constructions out of `reached_via`);
+    /// `--calls` never shows it.
+    #[serde(default, skip_serializing_if = "es_falso")]
+    pub exact_construction: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -158,6 +164,13 @@ pub struct Graph {
     /// envuelven (`impl_methods`). Same in-memory rule as `dueno`.
     #[serde(skip)]
     pub impl_traits: BTreeMap<String, Vec<String>>,
+    /// Mirror of `mcview_graph::Graph::bases_directas` (T-RUST-19GY
+    /// devolución 1): id de tipo → ids de sus bases directas del
+    /// proyecto (la herencia real de la cabecera, nunca una mención).
+    /// Same in-memory rule as `impl_traits`; the derived blob carries
+    /// it since v13 and `--orient` is its only reader.
+    #[serde(skip)]
+    pub bases_directas: BTreeMap<String, Vec<String>>,
     /// Mirror of `mcview_graph::Graph::symmod` (T-RUST-19GO rework):
     /// id de símbolo → ruta calificada de su módulo definidor. Same
     /// in-memory rule as `dueno`.

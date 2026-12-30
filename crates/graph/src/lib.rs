@@ -300,7 +300,9 @@ fn duenos_de_ruta(
 /// y `var|dueño` (receptor que es una variable de módulo); desde la
 /// devolución 3 de T-RUST-19GY, un segmento extra `propio` (solo, o
 /// tras `own|`/`var|`) marca que el receptor escrito es el propio
-/// objeto (`self`/`cls`/`this`). Vacío:
+/// objeto (`self`/`cls`/`this`); desde el paso 3 de T-RUST-19GZ, un
+/// segmento extra `#super` (solo, o tras `own|`/`var|`) marca que el
+/// receptor escrito es la palabra clave `super` en TS/JS. Vacío:
 /// la etiqueta y el tipo de receptor bastan para la frase, o no hay
 /// prueba mejor que afirmar. No cambia ninguna decisión ni etiqueta,
 /// y `--calls` no lo muestra: viaja solo en la entrada aparte de

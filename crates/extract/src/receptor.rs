@@ -12,7 +12,7 @@
 //! `Caja`.
 
 use mcview_facts::{DeclField, DeferredReceiver, FnReturn, ReceiverStep};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use tree_sitter::Node;
 
 /// Marca de contenedor en un tipo escrito, y nombre del paso que entra a él.
@@ -378,4 +378,99 @@ pub(crate) fn retorno(cadena: Cadena, metodo: &str) -> Option<Cadena> {
             unwrapped: true,
         },
     )
+}
+
+// ── Construcciones exactas (T-RUST-19GY devolución 2), compartido ─────
+//
+// Un barrido previo por función clasifica cada ligadura local: solo si
+// TODAS construyen la misma clase escrita la variable queda como
+// construcción exacta de esa clase; un parámetro, un campo, un retorno
+// ajeno o una mezcla la dejan como «puede llegar», sin afirmar nada.
+
+/// Suma una ligadura de `nombre` al ámbito más interno: `Some(clase)` si
+/// construye esa clase; cualquier otra cosa, o una clase distinta, la
+/// vuelve mezcla.
+pub(crate) fn registrar_ctor(
+    construcciones: &mut Vec<BTreeMap<String, Option<String>>>,
+    nombre: &str,
+    clase: Option<String>,
+) {
+    let Some(mapa) = construcciones.last_mut() else { return };
+    match mapa.get(nombre).cloned() {
+        None => {
+            mapa.insert(nombre.to_owned(), clase);
+        }
+        Some(Some(previa)) if clase.as_deref() == Some(previa.as_str()) => {}
+        Some(_) => {
+            mapa.insert(nombre.to_owned(), None);
+        }
+    }
+}
+
+/// Los identificadores de un patrón de ligadura: los nodos cuyo tipo está
+/// en `kinds` (cada lenguaje nombra los suyos).
+pub(crate) fn nombres_patron(src: &str, n: Node, kinds: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut pila = vec![n];
+    while let Some(x) = pila.pop() {
+        if kinds.contains(&x.kind()) {
+            out.push(src[x.start_byte()..x.end_byte()].to_owned());
+        } else {
+            pila.extend(crate::children_of(x));
+        }
+    }
+    out
+}
+
+/// La clase construida si todos los elementos construyen la misma
+/// (`ctor_de` de cada uno); `None` si alguno no construye o difieren.
+pub(crate) fn ctor_comun<'a>(
+    elementos: impl IntoIterator<Item = Node<'a>>,
+    ctor_de: impl Fn(Node<'a>) -> Option<String>,
+) -> Option<String> {
+    let mut clase: Option<Option<String>> = None;
+    for x in elementos {
+        let c = ctor_de(x);
+        match &clase {
+            None => clase = Some(c.clone()),
+            Some(previa) if previa == &c => {}
+            _ => return None,
+        }
+        if clase.as_ref().is_some_and(|c| c.is_none()) {
+            return None;
+        }
+    }
+    clase.flatten()
+}
+
+/// ¿El receptor `nombre` salió solo de construcciones de la clase que su
+/// cadena nombra? `permite_retorno` admite la cadena
+/// `[libre, retorno]`: en Python `crear().m()` y en TypeScript no.
+pub(crate) fn construida_exacta(
+    mapa: Option<&BTreeMap<String, Option<String>>>,
+    nombre: &str,
+    pasos: &[ReceiverStep],
+    permite_retorno: bool,
+) -> bool {
+    let Some(Some(clase)) = mapa.and_then(|m| m.get(nombre)) else { return false };
+    // Un recorrido (`for x in [Base(), …]`) deja el elemento como marca
+    // final de la cadena; se desenvuelve antes de comparar.
+    let mut pasos = pasos;
+    while matches!(pasos.last(), Some(ReceiverStep::Field { field, .. }) if field == ELEMENTO) {
+        pasos = &pasos[..pasos.len() - 1];
+    }
+    let pelado = |t: &str| {
+        sin_marcas(t).trim_end_matches("()").rsplit("::").next().unwrap_or(t).to_owned()
+    };
+    let tipo = match pasos {
+        [ReceiverStep::Root { path, .. }] => pelado(path),
+        [ReceiverStep::FreeReturn { name, .. }] if !name.is_empty() => pelado(name),
+        [ReceiverStep::FreeReturn { .. }, ReceiverStep::MethodReturn { method, .. }]
+            if permite_retorno =>
+        {
+            pelado(method)
+        }
+        _ => return false,
+    };
+    &tipo == clase.as_str()
 }

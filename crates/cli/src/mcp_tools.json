@@ -1,7 +1,7 @@
 [
   {
     "name": "mcview_orient",
-    "description": "PRIMARY TOOL. Who uses this file, module or symbol, what it depends on, and what breaks if it changes. Call it before your first edit of code you did not write. For a symbol, each use carries its code line as `text` and how the graph resolved it as `why`, when known. For a function or method, `name_mentions.note` says whether the direct-user list is complete.",
+    "description": "PRIMARY TOOL. Who uses this file, module or symbol, what it depends on, and what breaks if it changes. Call it before your first edit of code you did not write. For a symbol without `full: true`, only the symbol is listed whole: the file's own brief is replaced by `file_summary` counts, and homonyms, duplicates and cross-type copies are limited to entries that include that symbol. For a symbol, each use carries its code line as `text` and how the graph resolved it as `why`, when known. For a function or method, `name_mentions.note` says whether the direct-user list is complete.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -23,7 +23,7 @@
         },
         "full": {
           "type": "boolean",
-          "description": "Return a long answer whole; otherwise it is abbreviated and says what was left out."
+          "description": "Return a long answer whole. Without it, a symbol answer lists only the symbol (with `file_summary` counts for its file); other answers are abbreviated and say what was left out."
         },
         "project": {
           "type": "string",

@@ -269,7 +269,7 @@ fn python_cache_caliente_igual_a_fria_y_mcp_una_linea_por_fila() {
     let raw = mcp_text(
         &dir.0,
         "mcview_orient",
-        json!({"target": "src/base19gb.py::heredado19gb", "twins": false}),
+        json!({"target": "src/base19gb.py::heredado19gb", "twins": false, "full": true}),
     );
     let p: Value = serde_json::from_str(&raw)
         .unwrap_or_else(|e| panic!("un solo JSON: {e}\n{raw}"));

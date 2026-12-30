@@ -545,7 +545,7 @@ fn orient_igual_en_frio_caliente_y_mcp() {
     let p = mcp(
         &dir.0,
         "mcview_orient",
-        json!({"target": "src/base19gu.rs::hoja19gu", "twins": false}),
+        json!({"target": "src/base19gu.rs::hoja19gu", "twins": false, "full": true}),
     );
     assert_eq!(p["symbol_targets"], caliente["symbol_targets"], "MCP == CLI: {p}");
     // `--calls` sigue listando la llamada real, sin la línea del `use`.

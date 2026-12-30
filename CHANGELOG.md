@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.10] - 2026-12-29
+
+`--orient` answers more kinds of targets and shows where a name is really used.
+`--diff` counts every edited file, and `--exists` accepts a name before the code is written.
+
+These changes were checked against real projects and with tests, not with agents:
+no saving in tokens or time is claimed. The first run after updating rebuilds the
+cache. On the projects measured, a cold run took up to about 9% longer.
+
+### Added
+
+- `--exists NAME` lists the definitions of a name, so it can be asked before writing
+  the code. When nothing indexed has that name but the word is written in analyzed
+  files, it says where. A path that is not on disk yet gets a clear message with the
+  two ways to ask. The MCP tool `mcview_exists` accepts `name` as well.
+- `--orient FILE` names the users that do not fit in the main rows, up to 40
+  (`incoming_rest` in JSON), in every language.
+- `import_only` in `--orient NAME` (Python and Rust): functions that import the name
+  and never read it, kept apart from its uses.
+
+### Changed
+
+- `--diff` takes the files touched from git, so an edit inside a function body counts.
+  New edges are grouped by destination, and a cold-zone note alone no longer makes the
+  verdict REVIEW. The JSON keeps every edge.
+- `--exists FILE` groups name-only matches in one line per name, after the matches by
+  shape. Its JSON is unchanged.
+
+### Fixed
+
+- Python and Rust: `--orient NAME` shows the line of the first real use inside a
+  function, not the line of its `import` or `use`.
+- Rust `--orient`: `impl Trait for X` counts as a use of the trait, and the trait's file
+  no longer appears as a user of the implementing file. `impl path::Trait` parameters
+  and paths inside patterns count too. `Type::method` and `crate_name::module::item`
+  resolve.
+- `--orient FILE` answers for files that declare no function or class, such as constants,
+  index files and `__init__.py`. Rust and Go say that users were not measured
+  instead of printing 0.
+- TypeScript: after `import * as NS`, `NS.Type` counts as a use of that type.
+- Two `--diff` signals that came out in Spanish are now in English.
+
 ## [0.7.9] - 2026-12-29
 
 Answers now show more of what mcview cannot confirm, and say when a list was cut.

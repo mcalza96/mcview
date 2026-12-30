@@ -46,8 +46,10 @@ came from and how to update it. `mcview skill --setup claude|codex|opencode|grok
 installs the skill below from inside the binary (`--project` for the
 project folder, `--force` to overwrite a copy modified by hand;
 `mcview skill --remove <agent>` deletes only manifest-intact files), and
-`update` refreshes the skill copies it installed and ends naming what is
-left (open MCP servers to restart, copies it did not touch).
+`update` refreshes the skill copies it installed, renews the global
+opencode plugin when it is from an earlier published version (with a
+backup), and ends naming what is left (open MCP servers to restart,
+copies and a modified or foreign plugin it did not touch).
 
 ## Set up your project in one command
 

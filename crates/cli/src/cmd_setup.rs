@@ -1238,7 +1238,8 @@ fn detectar(
                         format!("hooks already installed in {nombre} at {dest_txt}{nota}"),
                         true,
                     ),
-                    crate::cmd_setup_hooks::EstadoHooks::Distinto => (
+                    crate::cmd_setup_hooks::EstadoHooks::Distinto
+                    | crate::cmd_setup_hooks::EstadoHooks::VersionAnterior => (
                         format!(
                             "replace the hooks plugin for {nombre} at {dest_txt} \
                              (with a backup){nota}"

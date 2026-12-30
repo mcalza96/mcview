@@ -18,8 +18,10 @@
 //!   Un binario de cargo, de un gestor de paquetes o un build local más nuevo
 //!   que la release no se pisa: se dice de dónde viene y cómo actualizarlo.
 //! - Al terminar refresca, con el binario nuevo, las copias de la skill que
-//!   instaló y nadie modificó, y nombra lo que queda por hacer (reiniciar los
-//!   servidores MCP abiertos; copias tocadas a mano).
+//!   instaló y nadie modificó y renueva el plugin global de opencode si es
+//!   de una versión publicada anterior (con respaldo), y nombra lo que queda
+//!   por hacer (reiniciar los servidores MCP abiertos; copias tocadas a mano
+//!   y un plugin de opencode modificado o ajeno, que no se toca).
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -903,9 +905,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
     } else {
         println!("mcview updated: {actual} -> {ultima} ({})", exe.display());
         if refrescadas.is_empty() {
-            println!("skill copies refreshed: none found");
+            println!("skill copies and plugins refreshed: none");
         } else {
-            println!("skill copies refreshed:");
+            println!("skill copies and plugins refreshed:");
             for r in &refrescadas {
                 println!("  {r}");
             }
@@ -916,7 +918,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         println!("still to do:");
         println!("  - restart any open MCP servers: they still run the previous binary");
         for p in &pendientes {
-            println!("  - skill copy not touched: {p}");
+            println!("  - not touched: {p}");
         }
     }
     0

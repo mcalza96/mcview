@@ -2690,6 +2690,14 @@ fn append_line(file: &Path, rel: &str) {
 
 pub(crate) const OPENCODE_PLUGIN: &str = include_str!("hook_opencode.js");
 
+/// La cabecera exacta que `hook --setup opencode` imprime delante del
+/// plugin: la única constante, porque el reconocedor de
+/// `cmd_setup_hooks` la quita al clasificar un archivo («es el nuestro
+/// aunque traiga la cabecera»). Cambiarla acá cambia la salida y el
+/// reconocimiento a la vez.
+pub(crate) const OPENCODE_PLUGIN_HEADER: &str = "// Save as ~/.config/opencode/plugin/mcview.js (every project) or\n\
+     // <project>/.opencode/plugin/mcview.js (one project).\n";
+
 fn entrada_hook(timeout: u64) -> Value {
     json!([{"type": "command", "command": "mcview hook", "timeout": timeout}])
 }
@@ -2776,10 +2784,7 @@ fn setup(target: Option<&str>) -> i32 {
             0
         }
         Some("opencode") => {
-            print!(
-                "// Save as ~/.config/opencode/plugin/mcview.js (every project) or\n\
-                 // <project>/.opencode/plugin/mcview.js (one project).\n{OPENCODE_PLUGIN}"
-            );
+            print!("{OPENCODE_PLUGIN_HEADER}{OPENCODE_PLUGIN}");
             0
         }
         _ => {

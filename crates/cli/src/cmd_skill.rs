@@ -14,7 +14,9 @@
 //!   `~/.codex/skills`) sigue siendo leída por Codex, así que refresco y
 //!   `--remove` también la miran cuando hay una copia ahí.
 //! - `--refresh-installed` (interno, sin ayuda): lo invoca el binario nuevo
-//!   tras un `update` para refrescar las copias intactas y nombrar las demás.
+//!   tras un `update` para refrescar las copias intactas, renovar el plugin
+//!   global de opencode si es de una versión publicada anterior (con
+//!   respaldo) y nombrar lo que no tocó (copias modificadas y plugin ajeno).
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -170,7 +172,7 @@ pub(crate) fn destino_legado_codex(home: &Path, entorno: &EntornoAgentes) -> Pat
         .join("mcview")
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(bytes);
     h.finalize()
@@ -411,7 +413,9 @@ pub(crate) fn quitar(dest: &Path) -> ResultadoQuitado {
 }
 
 /// Refresca las copias instaladas e intactas (personales y del proyecto
-/// actual) y nombra las que no tocó. Lo usa el binario nuevo tras `update`.
+/// actual), renueva el plugin global de opencode si es de una versión
+/// publicada anterior y nombra las que no tocó. Lo usa el binario nuevo
+/// tras `update`.
 ///
 /// Además de los destinos vigentes mira la ruta vieja de Codex
 /// (`$CODEX_HOME/skills/mcview`): una copia instalada ahí por una versión
@@ -486,6 +490,12 @@ pub(crate) fn refrescar_instaladas(
             pendientes.push(consejo);
         }
     }
+    // El plugin global de opencode viaja con el refresco: un `update`
+    // deja la skill nueva pero, hasta ahora, el plugin viejo sin decirlo.
+    let (plugin_refrescado, plugin_pendiente) =
+        crate::cmd_setup_hooks::renovar_plugin_opencode(home, entorno);
+    refrescadas.extend(plugin_refrescado);
+    pendientes.extend(plugin_pendiente);
     (refrescadas, pendientes)
 }
 

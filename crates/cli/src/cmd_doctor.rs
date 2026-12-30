@@ -205,6 +205,13 @@ fn revisar_hooks(a: &AgenteDet, plan: &Plan) -> Revision {
             ok(area, detail)
         }
         EstadoHooks::Ausente => advice(area, format!("hooks not installed at {dest_txt}")),
+        EstadoHooks::VersionAnterior => advice(
+            area,
+            format!(
+                "an earlier published version of the plugin is installed at \
+                 {dest_txt}; renew it with `mcview setup`"
+            ),
+        ),
         EstadoHooks::Distinto => {
             advice(area, format!("a different plugin is installed at {dest_txt}"))
         }
@@ -714,6 +721,61 @@ mod tests {
             .find(|r| r.area == "Grok hooks")
             .expect("línea de hooks de Grok sin Claude");
         assert_eq!(grok.status, "advice");
+    }
+
+    /// Los tres casos del plugin de opencode (T-RUST-19GW): el actual
+    /// (también con cabecera, que `detectar_hooks` ya trae como
+    /// `Instalado`) es `ok`; el de una versión publicada anterior es
+    /// `advice` que dice que es anterior y cómo renovarlo; el ajeno
+    /// conserva el mensaje de hoy.
+    #[test]
+    fn plugin_opencode_actual_ok_anterior_consejo_y_ajeno_el_mensaje_de_hoy() {
+        let dest = Some(PathBuf::from("/inicio/.config/opencode/plugin/mcview.js"));
+
+        let mut plan = plan_base();
+        plan.agents.push(agente_con_hooks(
+            "opencode",
+            hooks_para(EstadoHooks::Instalado, dest.clone()),
+        ));
+        let rev = revisar(&plan);
+        let linea = rev.iter().find(|r| r.area == "opencode hooks").expect("línea del plugin");
+        assert_eq!(linea.status, "ok", "{}", linea.detail);
+        assert!(linea.detail.contains("installed"), "{}", linea.detail);
+
+        let mut plan = plan_base();
+        plan.agents.push(agente_con_hooks(
+            "opencode",
+            hooks_para(EstadoHooks::VersionAnterior, dest.clone()),
+        ));
+        let rev = revisar(&plan);
+        let linea = rev.iter().find(|r| r.area == "opencode hooks").expect("línea anterior");
+        assert_eq!(linea.status, "advice", "{}", linea.detail);
+        assert!(
+            linea.detail.contains("earlier published version"),
+            "{}",
+            linea.detail
+        );
+        assert!(linea.detail.contains("mcview.js"), "{}", linea.detail);
+        assert!(
+            linea.detail.contains("renew") && linea.detail.contains("mcview setup"),
+            "dice cómo renovarlo: {}",
+            linea.detail
+        );
+        assert_eq!(linea.fix.as_deref(), Some("mcview setup"));
+
+        let mut plan = plan_base();
+        plan.agents.push(agente_con_hooks(
+            "opencode",
+            hooks_para(EstadoHooks::Distinto, dest),
+        ));
+        let rev = revisar(&plan);
+        let linea = rev.iter().find(|r| r.area == "opencode hooks").expect("línea ajena");
+        assert_eq!(linea.status, "advice", "{}", linea.detail);
+        assert!(
+            linea.detail.contains("a different plugin is installed at"),
+            "el mensaje de hoy: {}",
+            linea.detail
+        );
     }
 
     #[test]

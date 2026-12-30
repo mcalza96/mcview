@@ -119,9 +119,11 @@ After an update, two restarts matter, and neither happens by itself:
 - **Restart every open MCP server** (usually by restarting the agent):
   until then it keeps answering with the previous binary.
 - **Start a new session** so the agent reloads the skill: `update`
-  refreshes the intact copies it installed, and names any copy modified by
-  hand, which it leaves alone (`mcview skill --setup <agent> --force`,
-  with the user's OK).
+  refreshes the intact copies it installed and renews the global opencode
+  plugin when it is from an earlier published version (with a backup), and
+  names what was modified by hand, which it leaves alone. Replace those
+  only with the user's OK: a skill copy with
+  `mcview skill --setup <agent> --force`, the plugin with `mcview setup`.
 
 ## When mcview does not answer
 

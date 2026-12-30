@@ -32,7 +32,9 @@
 //! (aunque un grupo nuestro comparta `matcher` con uno ajeno, va como
 //! grupo aparte); la segunda vez no cambia nada ni pisa la copia previa.
 
-use crate::cmd_hook::{bloque_claude, bloque_codex, bloque_grok, OPENCODE_PLUGIN};
+use crate::cmd_hook::{
+    bloque_claude, bloque_codex, bloque_grok, OPENCODE_PLUGIN, OPENCODE_PLUGIN_HEADER,
+};
 use crate::cmd_skill::EntornoAgentes;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -47,6 +49,10 @@ pub(crate) enum EstadoHooks {
     Ausente,
     /// opencode: hay un plugin distinto del nuestro en el destino.
     Distinto,
+    /// opencode: el plugin es de una versión publicada anterior a la
+    /// incrustada (reconocido por su huella): se puede renovar sin
+    /// tratarlo como ajeno.
+    VersionAnterior,
     /// El archivo existe pero no se puede interpretar como JSON con la
     /// estructura esperada: no se toca.
     Ilegible,
@@ -62,6 +68,7 @@ impl EstadoHooks {
             EstadoHooks::Instalado => "installed",
             EstadoHooks::Ausente => "absent",
             EstadoHooks::Distinto => "different",
+            EstadoHooks::VersionAnterior => "previous-version",
             EstadoHooks::Ilegible => "unparseable",
             EstadoHooks::SinDestino => "unknown",
             EstadoHooks::NoPedido => "not-requested",
@@ -259,8 +266,63 @@ fn fusionar(doc: &mut Value, bloque: &Value) -> Result<bool, String> {
     Ok(cambio)
 }
 
+/// Huellas sha256 del plugin de opencode publicado, sin cabecera y con
+/// LF (el contenido de `hook_opencode.js` en cada versión): el archivo
+/// no cambia en cada release, así que varias versiones comparten huella.
+const HUELLAS_PLUGIN_PUBLICADO: &[&str] = &[
+    // 0.3.0
+    "b724242670f0c3b861480eed61a70a2c317cd115fda31d79949422fb42e8ab82",
+    // 0.4.0 a 0.6.x
+    "bed6ada8730ec7da3e80948f8d525f88304aa57ddffe2b3aee0e1245d8d0dbdf",
+    // 0.7.0 a 0.7.7
+    "d5d56810d2b5cc236dfb195cfb39368d6f9b29b3b2b236940c7eba12afb1de9a",
+    // 0.7.8 a 0.7.10: el plugin incrustado actual también está en la lista.
+    "8809ad81e807cbfc07e467b9340541bd74138a39e5781d73a1c6a52f6aaa2e87",
+];
+
+/// Lo que es un texto leído como plugin de opencode, según el único
+/// reconocedor (`reconocer_plugin_opencode`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClasePluginOpencode {
+    /// El incrustado, con o sin cabecera y con LF o CRLF.
+    Actual,
+    /// Una versión publicada anterior (su huella está en la lista).
+    VersionAnterior,
+    /// Modificado a mano o ajeno: no calza con ninguna huella publicada.
+    Ajeno,
+}
+
+/// El cuerpo de `texto` como plugin: CRLF normalizados a LF y, si traía
+/// la cabecera exacta de `hook --setup opencode` al principio, fuera.
+fn cuerpo_plugin_opencode(texto: &str) -> String {
+    let normalizado = texto.replace("\r\n", "\n");
+    match normalizado.strip_prefix(OPENCODE_PLUGIN_HEADER) {
+        Some(cuerpo) => cuerpo.to_owned(),
+        None => normalizado,
+    }
+}
+
+/// Clasifica el contenido de un plugin de opencode: actual (el
+/// incrustado, con o sin cabecera), de una versión publicada anterior
+/// (por su huella) o ajeno/modificado. Es el único lugar que compara el
+/// plugin: lo usan la detección, el refresco tras `update` y, a través
+/// de `detectar_hooks`, `setup` y `doctor`.
+pub(crate) fn reconocer_plugin_opencode(texto: &str) -> ClasePluginOpencode {
+    let huella = crate::cmd_skill::sha256_hex(cuerpo_plugin_opencode(texto).as_bytes());
+    let huella_actual =
+        crate::cmd_skill::sha256_hex(cuerpo_plugin_opencode(OPENCODE_PLUGIN).as_bytes());
+    if huella == huella_actual {
+        ClasePluginOpencode::Actual
+    } else if HUELLAS_PLUGIN_PUBLICADO.contains(&huella.as_str()) {
+        ClasePluginOpencode::VersionAnterior
+    } else {
+        ClasePluginOpencode::Ajeno
+    }
+}
+
 /// El estado de los hooks de un agente: solo lee el destino (para JSON,
-/// lo interpreta; para opencode, compara el plugin byte a byte).
+/// lo interpreta; para opencode, clasifica el plugin con
+/// `reconocer_plugin_opencode`).
 pub(crate) fn detectar_hooks(
     id: &str,
     home: Option<&Path>,
@@ -277,8 +339,11 @@ pub(crate) fn detectar_hooks(
         return HooksAgente {
             estado: match std::fs::read_to_string(&dest) {
                 Err(_) if !dest.exists() => EstadoHooks::Ausente,
-                Ok(t) if t == OPENCODE_PLUGIN => EstadoHooks::Instalado,
-                Ok(_) => EstadoHooks::Distinto,
+                Ok(t) => match reconocer_plugin_opencode(&t) {
+                    ClasePluginOpencode::Actual => EstadoHooks::Instalado,
+                    ClasePluginOpencode::VersionAnterior => EstadoHooks::VersionAnterior,
+                    ClasePluginOpencode::Ajeno => EstadoHooks::Distinto,
+                },
                 Err(_) => EstadoHooks::Ilegible,
             },
             dest: Some(dest),
@@ -411,7 +476,7 @@ pub(crate) fn aplicar_hooks(id: &str, hooks: &HooksAgente) -> ResultadoHooks {
                 "hooks: HOME is not set; the {nombre} hooks cannot be located"
             ));
         }
-        EstadoHooks::Ausente | EstadoHooks::Distinto => {}
+        EstadoHooks::Ausente | EstadoHooks::Distinto | EstadoHooks::VersionAnterior => {}
     }
 
     if id == "opencode" {
@@ -492,7 +557,7 @@ pub(crate) fn aplicar_hooks(id: &str, hooks: &HooksAgente) -> ResultadoHooks {
 fn aplicar_plugin_opencode(dest: &Path) -> ResultadoHooks {
     let ruta = dest.display().to_string();
     if let Ok(actual) = std::fs::read_to_string(dest) {
-        if actual == OPENCODE_PLUGIN {
+        if reconocer_plugin_opencode(&actual) == ClasePluginOpencode::Actual {
             return ResultadoHooks {
                 estado: "already",
                 detalle: format!("hooks already installed at {ruta}"),
@@ -528,6 +593,90 @@ fn aplicar_plugin_opencode(dest: &Path) -> ResultadoHooks {
         Err(e) => ResultadoHooks {
             estado: "failed",
             detalle: format!("hooks: could not write {ruta} ({e})"),
+        },
+    }
+}
+
+/// Como `respaldar`, pero conserva un respaldo que ya exista y no sea un
+/// plugin publicado: puede ser la única copia de uno modificado a mano. Lo
+/// que se reemplaza aquí es una versión publicada, así que no se pierde.
+fn respaldar_sin_pisar_ajeno(dest: &Path) -> Result<PathBuf, String> {
+    let bak = respaldo(dest);
+    if bak.is_file() {
+        let publicado = std::fs::read_to_string(&bak)
+            .is_ok_and(|t| reconocer_plugin_opencode(&t) != ClasePluginOpencode::Ajeno);
+        if !publicado {
+            return Ok(bak);
+        }
+    }
+    respaldar(dest)
+}
+
+/// Renueva el plugin global de opencode en el refresco tras `update`
+/// (`skill --refresh-installed`, que es lo que el binario nuevo corre
+/// también cuando quien actualiza es una versión ya publicada): si no
+/// existe o ya es el actual (con o sin cabecera), nada y ni se menciona;
+/// si es de una versión publicada anterior, lo respalda con `respaldar`
+/// y escribe el incrustado (va en `refreshed`); si fue modificado a mano
+/// o es ajeno, no lo toca (va en `pending`, con la ruta y el comando que
+/// lo reemplaza: `mcview setup` lo pisa con respaldo vía
+/// `aplicar_plugin_opencode`, y guardar ahí la salida de
+/// `mcview hook --setup opencode` también lo reemplaza). Si el respaldo
+/// o la escritura fallan, va en `pending` con el motivo y el archivo
+/// queda como estaba. Devuelve `(refreshed, pending)`, como el resto
+/// del refresco de la skill.
+pub(crate) fn renovar_plugin_opencode(
+    home: &Path,
+    entorno: &EntornoAgentes,
+) -> (Vec<String>, Vec<String>) {
+    let dest = destino_hooks("opencode", home, entorno);
+    let ruta = dest.display().to_string();
+    let texto = match std::fs::read_to_string(&dest) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Vec::new(), Vec::new()),
+        Err(e) => {
+            return (
+                Vec::new(),
+                vec![format!(
+                    "{ruta} (could not be read: {e}; not touched — replace it with \
+                     `mcview setup` or save `mcview hook --setup opencode` to that path)"
+                )],
+            );
+        }
+    };
+    match reconocer_plugin_opencode(&texto) {
+        ClasePluginOpencode::Actual => (Vec::new(), Vec::new()),
+        ClasePluginOpencode::Ajeno => (
+            Vec::new(),
+            vec![format!(
+                "{ruta} (modified by hand or a foreign plugin; not touched — replace \
+                 it with `mcview setup` or save `mcview hook --setup opencode` to \
+                 that path)"
+            )],
+        ),
+        ClasePluginOpencode::VersionAnterior => match respaldar_sin_pisar_ajeno(&dest) {
+            Err(e) => (
+                Vec::new(),
+                vec![format!(
+                    "{ruta} (an earlier published version of the plugin; {e}; \
+                     not touched)"
+                )],
+            ),
+            Ok(bak) => match std::fs::write(&dest, OPENCODE_PLUGIN) {
+                Ok(()) => (vec![ruta], Vec::new()),
+                Err(e) => {
+                    // Una escritura a medias no puede dejarlo truncado.
+                    let _ = std::fs::write(&dest, &texto);
+                    (
+                        Vec::new(),
+                        vec![format!(
+                            "{ruta} (an earlier published version of the plugin; backup \
+                             at {}; could not write the plugin: {e})",
+                            bak.display()
+                        )],
+                    )
+                }
+            },
         },
     }
 }
@@ -1093,6 +1242,187 @@ mod tests {
         let det3 = detectar_hooks("opencode", Some(&home), &EntornoAgentes::default());
         let r3 = aplicar_hooks("opencode", &det3);
         assert_eq!(r3.estado, "already", "{}", r3.detalle);
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    /// El plugin real de v0.7.0 (`git show v0.7.0:.../hook_opencode.js`),
+    /// como fixture con `eol=lf` en `.gitattributes`.
+    const PLUGIN_V070: &str = include_str!("../tests/fixtures/plugin_opencode_v0.7.0.js");
+
+    #[test]
+    fn reconocer_clasifica_actual_con_y_sin_cabecera_y_con_crlf() {
+        assert_eq!(
+            reconocer_plugin_opencode(OPENCODE_PLUGIN),
+            ClasePluginOpencode::Actual
+        );
+        let con_cabecera = format!("{OPENCODE_PLUGIN_HEADER}{OPENCODE_PLUGIN}");
+        assert_eq!(
+            reconocer_plugin_opencode(&con_cabecera),
+            ClasePluginOpencode::Actual,
+            "el actual con cabecera es el actual"
+        );
+        let con_crlf = con_cabecera.replace('\n', "\r\n");
+        assert_eq!(
+            reconocer_plugin_opencode(&con_crlf),
+            ClasePluginOpencode::Actual,
+            "CRLF no cambia la clase"
+        );
+        assert_eq!(
+            reconocer_plugin_opencode(PLUGIN_V070),
+            ClasePluginOpencode::VersionAnterior,
+            "el de v0.7.0 es de una versión publicada anterior"
+        );
+        let anterior_crlf = PLUGIN_V070.replace('\n', "\r\n");
+        assert_eq!(
+            reconocer_plugin_opencode(&anterior_crlf),
+            ClasePluginOpencode::VersionAnterior
+        );
+        let anterior_con_cabecera = format!("{OPENCODE_PLUGIN_HEADER}{PLUGIN_V070}");
+        assert_eq!(
+            reconocer_plugin_opencode(&anterior_con_cabecera),
+            ClasePluginOpencode::VersionAnterior
+        );
+        assert_eq!(
+            reconocer_plugin_opencode(&format!("{OPENCODE_PLUGIN}// nota a mano\n")),
+            ClasePluginOpencode::Ajeno,
+            "tocado a mano ya no calza con ninguna huella"
+        );
+        assert_eq!(
+            reconocer_plugin_opencode("// ajeno\n"),
+            ClasePluginOpencode::Ajeno
+        );
+    }
+
+    #[test]
+    fn huella_del_plugin_incrustado_esta_en_la_lista() {
+        let huella =
+            crate::cmd_skill::sha256_hex(cuerpo_plugin_opencode(OPENCODE_PLUGIN).as_bytes());
+        assert!(
+            HUELLAS_PLUGIN_PUBLICADO.contains(&huella.as_str()),
+            "la huella del plugin incrustado ({huella}) no está en \
+             HUELLAS_PLUGIN_PUBLICADO: agrega la nueva sin borrar las anteriores"
+        );
+    }
+
+    #[test]
+    fn detectar_opencode_actual_con_cabecera_es_instalado_y_anterior_no_distinto() {
+        let raiz = temporal("detectar-plugin-19gw");
+        let home = raiz.join("home");
+        let dest = destino_hooks("opencode", &home, &EntornoAgentes::default());
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+
+        std::fs::write(&dest, format!("{OPENCODE_PLUGIN_HEADER}{OPENCODE_PLUGIN}")).unwrap();
+        let det = detectar_hooks("opencode", Some(&home), &EntornoAgentes::default());
+        assert_eq!(det.estado, EstadoHooks::Instalado, "actual con cabecera: ya instalado");
+        // Y aplicar no lo reescribe ni respalda.
+        let r = aplicar_hooks("opencode", &det);
+        assert_eq!(r.estado, "already", "{}", r.detalle);
+        assert_eq!(
+            std::fs::read_to_string(&dest).unwrap(),
+            format!("{OPENCODE_PLUGIN_HEADER}{OPENCODE_PLUGIN}")
+        );
+        assert!(!respaldo(&dest).exists());
+
+        std::fs::write(&dest, PLUGIN_V070).unwrap();
+        let det = detectar_hooks("opencode", Some(&home), &EntornoAgentes::default());
+        assert_eq!(det.estado, EstadoHooks::VersionAnterior);
+
+        std::fs::write(&dest, "// a mano\n").unwrap();
+        let det = detectar_hooks("opencode", Some(&home), &EntornoAgentes::default());
+        assert_eq!(det.estado, EstadoHooks::Distinto);
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    #[test]
+    fn renovar_sin_plugin_o_actual_no_menciona_nada() {
+        let raiz = temporal("renovar-nada-19gw");
+        let home = raiz.join("home");
+        let entorno = EntornoAgentes::default();
+        assert_eq!(renovar_plugin_opencode(&home, &entorno), (Vec::new(), Vec::new()));
+
+        let dest = destino_hooks("opencode", &home, &entorno);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        for contenido in [
+            OPENCODE_PLUGIN.to_owned(),
+            format!("{OPENCODE_PLUGIN_HEADER}{OPENCODE_PLUGIN}"),
+            format!("{OPENCODE_PLUGIN_HEADER}{OPENCODE_PLUGIN}").replace('\n', "\r\n"),
+        ] {
+            std::fs::write(&dest, &contenido).unwrap();
+            assert_eq!(
+                renovar_plugin_opencode(&home, &entorno),
+                (Vec::new(), Vec::new()),
+                "actual: nada"
+            );
+            assert_eq!(std::fs::read_to_string(&dest).unwrap(), contenido);
+        }
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    #[test]
+    fn renovar_conserva_el_respaldo_de_un_plugin_modificado_a_mano() {
+        let raiz = temporal("renovar-bak-ajeno-19gw");
+        let home = raiz.join("home");
+        let entorno = EntornoAgentes::default();
+        let dest = destino_hooks("opencode", &home, &entorno);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        let a_mano = format!("{PLUGIN_V070}// nota a mano\n");
+        std::fs::write(&dest, PLUGIN_V070).unwrap();
+        std::fs::write(respaldo(&dest), &a_mano).unwrap();
+
+        let (refrescadas, pendientes) = renovar_plugin_opencode(&home, &entorno);
+        assert_eq!(refrescadas.len(), 1, "{refrescadas:?}");
+        assert!(pendientes.is_empty(), "{pendientes:?}");
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), OPENCODE_PLUGIN);
+        assert_eq!(std::fs::read_to_string(respaldo(&dest)).unwrap(), a_mano);
+
+        // Un respaldo que sí es de una versión publicada se reemplaza.
+        std::fs::write(&dest, PLUGIN_V070).unwrap();
+        std::fs::write(respaldo(&dest), OPENCODE_PLUGIN).unwrap();
+        renovar_plugin_opencode(&home, &entorno);
+        assert_eq!(std::fs::read_to_string(respaldo(&dest)).unwrap(), PLUGIN_V070);
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    #[test]
+    fn renovar_falla_el_respaldo_y_el_archivo_queda_como_estaba() {
+        let raiz = temporal("renovar-respaldo-19gw");
+        let home = raiz.join("home");
+        let entorno = EntornoAgentes::default();
+        let dest = destino_hooks("opencode", &home, &entorno);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(&dest, PLUGIN_V070).unwrap();
+        // El respaldo no se puede crear: hay una carpeta con su nombre.
+        std::fs::create_dir(&respaldo(&dest)).unwrap();
+
+        let (refrescadas, pendientes) = renovar_plugin_opencode(&home, &entorno);
+        assert!(refrescadas.is_empty(), "{refrescadas:?}");
+        assert_eq!(pendientes.len(), 1, "{pendientes:?}");
+        assert!(pendientes[0].contains(&dest.display().to_string()), "{}", pendientes[0]);
+        assert!(pendientes[0].contains("could not back up"), "{}", pendientes[0]);
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), PLUGIN_V070);
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn renovar_falla_la_escritura_y_el_archivo_queda_como_estaba() {
+        use std::os::unix::fs::PermissionsExt;
+        let raiz = temporal("renovar-escritura-19gw");
+        let home = raiz.join("home");
+        let entorno = EntornoAgentes::default();
+        let dest = destino_hooks("opencode", &home, &entorno);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(&dest, PLUGIN_V070).unwrap();
+        // Solo lectura: el respaldo se lee, la escritura no pasa.
+        std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o444)).unwrap();
+
+        let (refrescadas, pendientes) = renovar_plugin_opencode(&home, &entorno);
+        assert!(refrescadas.is_empty(), "{refrescadas:?}");
+        assert_eq!(pendientes.len(), 1, "{pendientes:?}");
+        assert!(pendientes[0].contains("could not write"), "{}", pendientes[0]);
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), PLUGIN_V070);
+        assert_eq!(std::fs::read_to_string(respaldo(&dest)).unwrap(), PLUGIN_V070);
+        let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o644));
         let _ = std::fs::remove_dir_all(&raiz);
     }
 

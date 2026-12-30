@@ -1597,7 +1597,10 @@ impl Declarado {
         // ajeno. Un método encontrado sí vale: esa línea lo usa.
         let mut mudos: Vec<(i64, String)> = Vec::new();
         for d in hechos_de(hechos).receptores {
-            if d.receiver.is_empty() {
+            // El `super` de TS/JS se escribe solo para la marca: aquí
+            // sigue contando como sitio sin texto, igual que antes.
+            let sin_texto = d.receiver.is_empty() || es_super_ts(rel, &d.receiver);
+            if sin_texto {
                 mudos.push((d.line as i64, d.method.clone()));
             }
             if d.steps.is_empty() || d.steps.len() > TOPE_PASOS {
@@ -1714,7 +1717,7 @@ impl Declarado {
                 }
             }
             let Some((tipo, metodos)) = elegido else { continue };
-            if d.receiver.is_empty() {
+            if sin_texto {
                 mudos.pop();
             }
             let unicos: BTreeSet<String> = metodos.into_iter().collect();
@@ -1749,6 +1752,22 @@ impl Declarado {
                     prueba,
                     exact_construction: d.exact_construction,
                 });
+        }
+        // `super.m()` y `b.m()` en la misma línea comparten entrada: con
+        // una llamada sin `super` no se marca ninguna, para no ocultar
+        // la que sí puede llegar al hijo.
+        for (clave, ds) in out.iter_mut() {
+            let supers = ds.iter().filter(|d| es_super_ts(rel, &d.receptor)).count();
+            if supers == 0 || (supers == ds.len() && !mudos.contains(clave)) {
+                continue;
+            }
+            for d in ds.iter_mut() {
+                let sin_marca =
+                    d.prueba.as_deref().and_then(|p| p.strip_suffix("|#super")).map(str::to_owned);
+                if sin_marca.is_some() || d.prueba.as_deref() == Some("#super|") {
+                    d.prueba = sin_marca;
+                }
+            }
         }
         for clave in mudos {
             if out.get(&clave).is_some_and(|ds| ds.iter().all(|d| d.metodos.is_empty())) {
@@ -1897,6 +1916,15 @@ fn prueba_modulo(rel: &str, pasos: &[Paso], receptor: &str, metodo: &str) -> Opt
     }
 }
 
+/// ¿El receptor escrito es la palabra clave `super` de TS/JS (y no una
+/// variable llamada así en otro lenguaje)?
+fn es_super_ts(rel: &str, receptor: &str) -> bool {
+    receptor == "super"
+        && [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"]
+            .iter()
+            .any(|e| rel.ends_with(e))
+}
+
 /// T-RUST-19GB enmienda 1: la prueba de este destino, anotada en el
 /// punto que ya decidió (`destinos`). La etiqueta `origen` no alcanza
 /// para tres casos que este punto sí distingue: un nombre suelto
@@ -2004,11 +2032,28 @@ fn prueba_del_destino(
     // y no llevan la marca; la frase de `own|`/`var|` ignora el
     // segmento extra y las demás caen a la etiqueta como hoy.
     let es_propio = matches!(receptor, "self" | "cls" | "this");
+    // T-RUST-19GZ paso 3: el lector TS/JS guarda el receptor escrito
+    // `super` (la palabra clave, no una variable llamada así en otro
+    // lenguaje). La marca viaja como segmento extra de la prueba,
+    // como `propio` arriba: tras `own|`/`var|` la frase de la vista
+    // lo ignora y sola cae a la etiqueta, así que el `why` no cambia;
+    // `--orient` la lee para excluir la llamada de `reached_via` y
+    // para reconocer la llamada a la versión superior aunque el
+    // texto escrito parta `super` y `.m()` en líneas distintas (o
+    // meta un comentario entre medio). No toca los `steps`: el
+    // destino sigue siendo el que la cadena de la base directa da.
+    // El `#` evita que un tipo con ese nombre (`own|<dueño>`) se
+    // confunda con la marca: ningún nombre de tipo lo lleva.
+    let es_super_kw = es_super_ts(rel, receptor);
     match prueba {
         Some(p) if es_propio && !p.starts_with("sup|") && !p.starts_with("cls|") && !p.starts_with("path|") => {
             Some(format!("{p}|propio"))
         }
+        Some(p) if es_super_kw && !p.starts_with("sup|") && !p.starts_with("cls|") && !p.starts_with("path|") => {
+            Some(format!("{p}|#super"))
+        }
         None if es_propio => Some("propio|".to_owned()),
+        None if es_super_kw => Some("#super|".to_owned()),
         otra => otra,
     }
 }

@@ -1514,27 +1514,15 @@ where
         }
     }
     // T-RUST-19GO (2): implementar el trait es uso firme en `--orient`.
-    for (target, filas) in &graph.via_uses {
-        if !targets.contains(target.as_str()) {
-            continue;
-        }
-        for f in filas {
-            if tipo_de_impl(&f.via).is_none() {
-                continue;
-            }
-            users.insert(f.file.as_str());
-            if origen_es_producto(graph, &index, cfg, &f.file, targets, test_sym) {
-                production.insert(f.file.as_str());
-            }
-        }
-    }
     // T-RUST-19GP (D): un tipo `NS.Tipo` también es uso firme del tipo.
+    // Una sola pasada: `users`/`production` son conjuntos, el orden de
+    // inserción no cuenta y un `via` no es `impl:` y `ns:` a la vez.
     for (target, filas) in &graph.via_uses {
         if !targets.contains(target.as_str()) {
             continue;
         }
         for f in filas {
-            if !f.via.starts_with("ns:") {
+            if tipo_de_impl(&f.via).is_none() && !f.via.starts_with("ns:") {
                 continue;
             }
             users.insert(f.file.as_str());
@@ -4166,7 +4154,14 @@ fn llama_version_superior(
             }
             fila_a_candidato = true;
             if let Some(p) = sitio.proof.as_deref() {
-                if p.starts_with("sup|") || p.starts_with("cls|") || p.starts_with("path|") {
+                // `#super`: T-RUST-19GZ paso 3, `super.m()` de TS/JS
+                // partido en líneas o con comentario entre medio, que
+                // el texto pegado de abajo no reconoce.
+                if p.starts_with("sup|")
+                    || p.starts_with("cls|")
+                    || p.starts_with("path|")
+                    || es_super_escrito(p)
+                {
                     return Some(true);
                 }
             }
@@ -4915,6 +4910,39 @@ fn bases_de_destinos(
                 }
             }
         };
+        // Los relacionados de una cadena de tipos, con su nombre pelado;
+        // `en_cadena` suma además la cadena que manda en los cortes.
+        let agrega_tipos =
+            |info: &mut BasesDeDestino, tipo_ids: &[String], en_cadena: bool| {
+                for tipo_id in tipo_ids {
+                    info.relacionados.insert(tipo_id.clone());
+                    if en_cadena {
+                        info.cadena.insert(tipo_id.clone());
+                    }
+                    if let Some(s) = idx.get(tipo_id.as_str()) {
+                        info.nombres_relacionados.insert(ultimo_segmento(&s.name));
+                    }
+                }
+            };
+        let agrega_metodos_de =
+            |info: &mut BasesDeDestino, tipo_ids: &[String], aceptar_dueno: bool| {
+                for tipo_id in tipo_ids {
+                    let Some(s) = idx.get(tipo_id.as_str()) else { continue };
+                    let nombre = ultimo_segmento(&s.name);
+                    let metodos = metodos_del_tipo(
+                        graph,
+                        &datos.por_archivo,
+                        &por_nombre,
+                        &datos.tipos,
+                        tipo_id,
+                        &nombre,
+                        &escrito,
+                        id.as_str(),
+                        aceptar_dueno,
+                    );
+                    agrega(metodos, info);
+                }
+            };
         if let Some(det) = datos.destinos.get(id.as_str()) {
             // Python/TypeScript (y un método de trait en Rust): el tipo
             // que contiene al destino y sus bases transitivas.
@@ -4931,37 +4959,12 @@ fn bases_de_destinos(
                         }
                     }
                 }
-                for tipo_id in &det.contencion {
-                    info.relacionados.insert(tipo_id.clone());
-                    // Devolución 3: la cadena del destino (su clase y sus
-                    // antepasados, sin descendientes) manda en los cortes.
-                    info.cadena.insert(tipo_id.clone());
-                    if let Some(s) = idx.get(tipo_id.as_str()) {
-                        info.nombres_relacionados.insert(ultimo_segmento(&s.name));
-                    }
-                }
-                for tipo_id in &descendientes {
-                    info.relacionados.insert(tipo_id.clone());
-                    if let Some(s) = idx.get(tipo_id.as_str()) {
-                        info.nombres_relacionados.insert(ultimo_segmento(&s.name));
-                    }
-                }
-                for tipo_id in &det.contencion[1..] {
-                    let Some(s) = idx.get(tipo_id.as_str()) else { continue };
-                    let nombre = ultimo_segmento(&s.name);
-                    let metodos = metodos_del_tipo(
-                        graph,
-                        &datos.por_archivo,
-                        &por_nombre,
-                        &datos.tipos,
-                        tipo_id,
-                        &nombre,
-                        &escrito,
-                        id.as_str(),
-                        false,
-                    );
-                    agrega(metodos, &mut info);
-                }
+                // Devolución 3: la cadena del destino (su clase y sus
+                // antepasados, sin descendientes) manda en los cortes.
+                agrega_tipos(&mut info, &det.contencion, true);
+                let descendientes: Vec<String> = descendientes.into_iter().collect();
+                agrega_tipos(&mut info, &descendientes, false);
+                agrega_metodos_de(&mut info, &det.contencion[1..], false);
             }
             // Rust: un método de `impl Trait for Tipo`. El trait y sus
             // supertraits ya vienen resueltos en `det`; el método del
@@ -4981,31 +4984,10 @@ fn bases_de_destinos(
                             .iter()
                             .cloned(),
                     );
-                    for tipo_id in &cadena_trait {
-                        info.relacionados.insert(tipo_id.clone());
-                        // Devolución 3: el trait y sus supertraits siguen
-                        // en la cadena del destino.
-                        info.cadena.insert(tipo_id.clone());
-                        if let Some(s) = idx.get(tipo_id.as_str()) {
-                            info.nombres_relacionados.insert(ultimo_segmento(&s.name));
-                        }
-                    }
-                    for tipo_id in &cadena_trait {
-                        let Some(s) = idx.get(tipo_id.as_str()) else { continue };
-                        let nombre = ultimo_segmento(&s.name);
-                        let metodos = metodos_del_tipo(
-                            graph,
-                            &datos.por_archivo,
-                            &por_nombre,
-                            &datos.tipos,
-                            tipo_id,
-                            &nombre,
-                            &escrito,
-                            id.as_str(),
-                            true,
-                        );
-                        agrega(metodos, &mut info);
-                    }
+                    // Devolución 3: el trait y sus supertraits siguen
+                    // en la cadena del destino.
+                    agrega_tipos(&mut info, &cadena_trait, true);
+                    agrega_metodos_de(&mut info, &cadena_trait, true);
                 }
             }
             // Devolución 3: los contenedores cortados de este destino,
@@ -5030,11 +5012,18 @@ fn bases_de_destinos(
     out
 }
 
+/// ¿La prueba marca que el receptor escrito es la palabra clave
+/// `super` de TS/JS? (T-RUST-19GZ paso 3)
+fn es_super_escrito(prueba: &str) -> bool {
+    prueba.split('|').any(|seg| seg == "#super")
+}
+
 /// T-RUST-19GY: va justo a la base, no despacha a la redefinición:
 /// una llamada `super().m()` (Python: la prueba `sup|` que el grafo
-/// grabó), `super.m()` (TypeScript: el grafo la registra como una
-/// anotación sobre la base, y la línea real grabada trae la forma
-/// escrita), o la ruta de vuelta en `why` cuando la prueba habla.
+/// grabó), `super.m()` (TypeScript: la marca `#super` que el grafo
+/// graba desde el receptor escrito `super` del lector, T-RUST-19GZ
+/// paso 3; sin ella, la línea real grabada trae la forma escrita),
+/// o la ruta de vuelta en `why` cuando la prueba habla.
 ///
 /// Devolución 6: el texto se mira por el receptor de la llamada a
 /// este método, no por la línea entera: un comentario final
@@ -5052,7 +5041,11 @@ fn es_super_en_via(
 ) -> bool {
     if let Some(o) = origen {
         if let Some(sitio) = sitio_de_uso(graph, o, base_id, uso.line) {
-            if sitio.proof.as_deref().is_some_and(|p| p.starts_with("sup|")) {
+            if sitio
+                .proof
+                .as_deref()
+                .is_some_and(|p| p.starts_with("sup|") || es_super_escrito(p))
+            {
                 return true;
             }
         }

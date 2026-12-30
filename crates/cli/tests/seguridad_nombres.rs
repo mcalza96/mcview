@@ -196,7 +196,7 @@ fn mcp_crudo(dir: &Path, tool: &str, args: Value) -> String {
 #[test]
 fn el_mcp_escapa_en_el_cable_y_la_identidad_se_puede_reusar() {
     let dir = proyecto_hostil("seg-mcp");
-    let raw = mcp_crudo(&dir.0, "mcview_orient", json!({"target": "usa"}));
+    let raw = mcp_crudo(&dir.0, "mcview_orient", json!({"target": "usa", "full": true}));
     let outer: Value = serde_json::from_str(&raw).unwrap();
     let text = outer["result"]["content"][0]["text"].as_str().unwrap();
     // En el cable el nombre hostil no abre línea: el JSON escapa el salto

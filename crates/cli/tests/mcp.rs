@@ -357,7 +357,8 @@ fn orient_tool_gives_the_same_brief_as_the_cli() {
     fs::write(dir.join("app/a.py"), copy("first")).unwrap();
     fs::write(dir.join("app/b.py"), copy("second")).unwrap();
     let mut srv = Server::start(&dir);
-    let mut both = |target: &str, args: serde_json::Value, flags: &[&str]| {
+    let mut both = |target: &str, mut args: serde_json::Value, flags: &[&str]| {
+        args["full"] = serde_json::json!(true);
         let mut p = srv.call(1, "mcview_orient", args);
         for own in ["_seconds", "caveat", "twins_caveat"] {
             p.as_object_mut().unwrap().remove(own);

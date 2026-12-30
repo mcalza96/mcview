@@ -298,7 +298,7 @@ fn orient_igual_en_frio_caliente_y_mcp() {
     let p = mcp(
         &dir.0,
         "mcview_orient",
-        json!({"target": "src/base19gt.py::hoja19gt", "twins": false}),
+        json!({"target": "src/base19gt.py::hoja19gt", "twins": false, "full": true}),
     );
     assert_eq!(p["symbol_targets"], caliente["symbol_targets"], "MCP == CLI: {p}");
 }

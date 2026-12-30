@@ -100,7 +100,7 @@ fn el_texto_dice_via_table_en_la_fila_y_el_mcp_trae_lo_mismo() {
     let p = mcp(
         &dir.0,
         "mcview_orient",
-        json!({"target": "src/calc.ts::compute", "twins": false}),
+        json!({"target": "src/calc.ts::compute", "twins": false, "full": true}),
     );
     assert_eq!(filas_via(&p), filas_via(&v), "MCP vs CLI: {p} vs {v}");
     assert_eq!(p["firm_users"], v["firm_users"], "MCP vs CLI: {p} vs {v}");

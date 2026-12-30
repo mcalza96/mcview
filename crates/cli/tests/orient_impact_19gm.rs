@@ -477,7 +477,7 @@ fn dos_impactos_y_luego_orient_y_calls_en_un_mismo_mcp() {
         &[
             ("mcview_orient", json!({"target": blanco, "impact": true})),
             ("mcview_orient", json!({"target": segundo, "impact": true})),
-            ("mcview_orient", json!({"target": media})),
+            ("mcview_orient", json!({"target": media, "full": true})),
             ("mcview_calls", json!({"target": usa01})),
         ],
     );

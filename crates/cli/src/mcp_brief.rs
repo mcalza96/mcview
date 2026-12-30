@@ -1,8 +1,10 @@
 //! Long MCP answers of `mcview_orient`, abbreviated without hiding
 //! anything: short answers stay as they are; a long one keeps its nearest
 //! evidence, says how much is left out and how to get it (`full: true`).
+//! T-RUST-19GX: una respuesta de símbolo sin `full` enumera solo el
+//! símbolo y resume su archivo en `file_summary` (ver `acortar_a_simbolo`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mcview_views::graph::Graph;
 use mcview_views::orient::NameMentions;
@@ -48,9 +50,196 @@ fn cap_lists(v: &mut Value, cap: usize) {
     }
 }
 
+// T-RUST-19GX: claves de un uso cuyo valor por defecto se omite al
+// acortar un símbolo (`product` ausente = producto; ver el `caveat`).
+fn recorta_uso(fila: &mut Value) {
+    let Some(o) = fila.as_object_mut() else {
+        return;
+    };
+    if o.get("product") == Some(&Value::Bool(true)) {
+        o.remove("product");
+    }
+    if o.get("same_file") == Some(&Value::Bool(false)) {
+        o.remove("same_file");
+    }
+    o.retain(|_, x| !x.is_null());
+    // El texto de la línea va sin la sangría del archivo.
+    if let Some(t) = o.get("text").and_then(Value::as_str) {
+        let t = t.trim_start().to_owned();
+        o.insert("text".to_owned(), Value::String(t));
+    }
+}
+
+/// T-RUST-19GX: ¿`file`:`line` de esta fila es uno de los símbolos pedidos?
+fn loc_pedida(fila: &Value, locs: &BTreeSet<String>) -> bool {
+    let (Some(file), Some(line)) = (
+        fila.get("file").and_then(Value::as_str),
+        fila.get("line").and_then(Value::as_u64),
+    ) else {
+        return false;
+    };
+    locs.contains(&format!("{file}:{line}"))
+}
+
+/// T-RUST-19GX: el grupo homónimo incluye a un símbolo pedido (por su
+/// sitio en `variants`; sin variantes, por nombre y archivo).
+fn homonimo_incluye(
+    h: &Value,
+    locs: &BTreeSet<String>,
+    nombres: &BTreeSet<String>,
+    archivos: &BTreeSet<String>,
+) -> bool {
+    if let Some(variantes) = h.get("variants").and_then(Value::as_array) {
+        return variantes.iter().any(|var| {
+            var.get("symbols")
+                .and_then(Value::as_array)
+                .is_some_and(|sims| sims.iter().any(|s| loc_pedida(s, locs)))
+        });
+    }
+    let nombre_ok = h
+        .get("name")
+        .and_then(Value::as_str)
+        .is_some_and(|n| nombres.contains(n));
+    let archivo_ok = h
+        .get("files")
+        .and_then(Value::as_array)
+        .is_some_and(|fs| fs.iter().any(|f| f.as_str().is_some_and(|f| archivos.contains(f))));
+    nombre_ok && archivo_ok
+}
+
+/// T-RUST-19GX: la respuesta de un símbolo sin `full` deja solo el
+/// símbolo (y lo pedido aparte). El resto del archivo se resume en
+/// `file_summary`; los repetidos quedan solo si incluyen al símbolo.
+/// Sin `symbol_targets` no toca nada (archivo, módulo, carpeta, costura).
+fn acortar_a_simbolo(v: &mut Value) {
+    let Some(objetivos) = v
+        .get("symbol_targets")
+        .and_then(Value::as_array)
+        .filter(|a| !a.is_empty())
+        .cloned()
+    else {
+        return;
+    };
+    let mut locs: BTreeSet<String> = BTreeSet::new();
+    let mut nombres: BTreeSet<String> = BTreeSet::new();
+    let mut archivos: BTreeSet<String> = BTreeSet::new();
+    for st in &objetivos {
+        if let Some(s) = st.get("symbol").and_then(Value::as_str) {
+            nombres.insert(s.to_owned());
+            // Nombre pelado tras el último `::`, por si el grupo trae el corto.
+            if let Some(corto) = s.rsplit("::").next() {
+                nombres.insert(corto.to_owned());
+            }
+        }
+        if let Some(f) = st.get("file").and_then(Value::as_str) {
+            archivos.insert(f.to_owned());
+            if let Some(l) = st.get("line").and_then(Value::as_u64) {
+                if l > 0 {
+                    locs.insert(format!("{f}:{l}"));
+                }
+            }
+        }
+    }
+    // Resumen del archivo antes de quitar sus secciones.
+    let resumen = json!({
+        "files": v.get("files").cloned().unwrap_or_else(|| json!([])),
+        "symbols": v.get("symbols").cloned().unwrap_or_else(|| json!(0)),
+        "incoming_total": v.get("incoming_total").cloned().unwrap_or_else(|| json!(0)),
+        "outgoing_total": v.get("outgoing_total").cloned().unwrap_or_else(|| json!(0)),
+        "hint": "File detail omitted: repeat with `full: true` or ask for the file."
+    });
+    // Repetidos: solo los que incluyen a un símbolo pedido. Los
+    // homónimos quedan además reducidos a `name` y `files`.
+    if let Some(arr) = v.get_mut("homonyms").and_then(Value::as_array_mut) {
+        arr.retain(|h| homonimo_incluye(h, &locs, &nombres, &archivos));
+        for h in arr.iter_mut() {
+            let mut reducido: Map<String, Value> = Map::new();
+            for k in ["name", "files"] {
+                if let Some(x) = h.get(k).cloned() {
+                    reducido.insert(k.to_owned(), x);
+                }
+            }
+            *h = Value::Object(reducido);
+        }
+    }
+    if let Some(arr) = v.get_mut("duplicates").and_then(Value::as_array_mut) {
+        arr.retain(|d| {
+            let donde = d.get("where").and_then(Value::as_array);
+            if let Some(donde) = donde.filter(|a| !a.is_empty()) {
+                return donde
+                    .iter()
+                    .any(|w| w.as_str().is_some_and(|w| locs.contains(w)));
+            }
+            d.get("what")
+                .and_then(Value::as_str)
+                .and_then(|w| w.split('/').next())
+                .is_some_and(|w| nombres.contains(w))
+        });
+    }
+    if let Some(arr) = v.get_mut("cross_type").and_then(Value::as_array_mut) {
+        arr.retain(|c| loc_pedida(&c["a"], &locs) || loc_pedida(&c["b"], &locs));
+    }
+    // Usos: fuera los valores por defecto y los nulos, `text` sin sangría.
+    for st in v
+        .get_mut("symbol_targets")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        for lista in ["uses", "ambiguous_uses", "linked", "import_only"] {
+            if let Some(filas) = st.get_mut(lista).and_then(Value::as_array_mut) {
+                filas.iter_mut().for_each(recorta_uso);
+            }
+        }
+    }
+    // Quedan el objetivo, lo pedido aparte y los avisos de resolución.
+    let Some(obj) = v.as_object_mut() else {
+        return;
+    };
+    let mut nuevo: Map<String, Value> = Map::new();
+    for k in [
+        "target",
+        "kind",
+        "symbol_targets",
+        "homonyms",
+        "duplicates",
+        "cross_type",
+        "excluded",
+        "candidates",
+        "coincidencias",
+        "flow",
+        "twins_caveat",
+        "abbreviated",
+    ] {
+        // `homonyms`/`cross_type` se omitían vacíos en la ficha entera.
+        let vacio = (k == "homonyms" || k == "cross_type")
+            && obj
+                .get(k)
+                .and_then(Value::as_array)
+                .is_some_and(|a| a.is_empty());
+        if !vacio {
+            if let Some(x) = obj.remove(k) {
+                nuevo.insert(k.to_owned(), x);
+            }
+        }
+    }
+    nuevo.insert("file_summary".to_owned(), resumen);
+    // Una sola frase sobre lo omitido; masa y cohesión ya no van.
+    nuevo.insert(
+        "caveat".to_owned(),
+        Value::from(
+            "Omitting the file's own brief: an absent `product` means product, an absent `same_file` means another file.",
+        ),
+    );
+    *obj = nuevo;
+}
+
 /// `mcview_orient`: same-name lists go first, they are the least specific
 /// to the target; then every list, a little shorter each time.
+/// T-RUST-19GX: con símbolo, primero se acorta al símbolo y DESPUÉS
+/// corre el recorte por tamaño (así se omiten menos usos que hoy).
 pub(crate) fn orient(v: &mut Value) {
+    acortar_a_simbolo(v);
     if pretty_len(v) > ORIENT_LIMIT {
         if let Some(h) = v.get_mut("homonyms") {
             cap_lists(h, 5);

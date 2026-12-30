@@ -209,9 +209,52 @@ pub(crate) fn name_mentions_note(
     con_import(base)
 }
 
+/// T-RUST-19GX: ¿(`file`, `line`) es uno de los símbolos del objetivo?
+fn es_simbolo_pedido(r: &mcview_views::orient::OrientBrief, file: &str, line: u32) -> bool {
+    r.symbol_targets
+        .iter()
+        .any(|st| st.file == file && st.line == line)
+}
+
+/// T-RUST-19GX: la fila de duplicados incluye a un símbolo pedido.
+fn duplicado_del_simbolo(
+    r: &mcview_views::orient::OrientBrief,
+    d: &mcview_views::orient::DuplicateRow,
+) -> bool {
+    d.where_.iter().any(|w| {
+        r.symbol_targets
+            .iter()
+            .any(|st| *w == format!("{}:{}", st.file, st.line))
+    })
+}
+
+/// T-RUST-19GX: el grupo homónimo incluye a un símbolo pedido.
+fn homonimo_del_simbolo(
+    r: &mcview_views::orient::OrientBrief,
+    g: &mcview_views::homonyms::HomonymGroup,
+) -> bool {
+    g.variants
+        .iter()
+        .flat_map(|v| &v.symbols)
+        .any(|s| es_simbolo_pedido(r, &s.file, s.line))
+}
+
+/// T-RUST-19GX: la copia entre tipos incluye a un símbolo pedido.
+fn cross_del_simbolo(
+    r: &mcview_views::orient::OrientBrief,
+    c: &mcview_views::homonyms::CrossTypeCopy,
+) -> bool {
+    es_simbolo_pedido(r, &c.a.file, c.a.line) || es_simbolo_pedido(r, &c.b.file, c.b.line)
+}
+
 /// `views/orient.py:print_rows` en el CLI (presentación, T-RUST-07). La
 /// composición (`orient`) vive en `mcview-views`; aquí solo el formato.
+/// T-RUST-19GX: con símbolo, tras su sección van solo los repetidos que
+/// lo incluyen y una línea con los números del archivo; las secciones
+/// del archivo se saltan. Lo pedido aparte (`--flow`, `--procedencia`)
+/// se imprime fuera de aquí, como siempre.
 fn print_orient(r: &mcview_views::orient::OrientBrief) {
+    let es_simbolo = !r.symbol_targets.is_empty();
     // T-RUST-19DF: la pregunta más repetida de las lentes, contestada
     // arriba: cuántos archivos usan el objetivo con evidencia firme y
     // cuántos de ellos no son tests.
@@ -403,16 +446,34 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
                 }
             }
         }
-        println!("\n  (the rest of this brief describes the file, not only this symbol)");
     }
-    println!(
-        "  {} files · {} symbols · {:.2}% of the project's mass\n",
-        r.files.len(),
-        r.symbols,
-        r.mass_pct
-    );
-    if r.sin_definiciones {
-        println!("  this file defines no functions or classes\n");
+    if es_simbolo {
+        // T-RUST-19GX: los números del archivo en una línea, con cómo
+        // verlo entero preguntando por el archivo.
+        let comandos: Vec<String> = r
+            .files
+            .iter()
+            .map(|f| format!("mcview --orient {}", display(f)))
+            .collect();
+        println!(
+            "\n  file: {} files · {} symbols · {:.2}% of the project's mass · used by {} files · depends on {} files — {}",
+            r.files.len(),
+            r.symbols,
+            r.mass_pct,
+            r.incoming_total,
+            r.outgoing_total,
+            comandos.join(" · ")
+        );
+    } else {
+        println!(
+            "  {} files · {} symbols · {:.2}% of the project's mass\n",
+            r.files.len(),
+            r.symbols,
+            r.mass_pct
+        );
+        if r.sin_definiciones {
+            println!("  this file defines no functions or classes\n");
+        }
     }
     if !r.excluded.is_empty() {
         println!(
@@ -442,7 +503,8 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
         }
         println!();
     }
-    if r.symbols > 0 {
+    // T-RUST-19GX: con símbolo, las secciones del archivo de abajo no van.
+    if !es_simbolo && r.symbols > 0 {
         let mut note = String::new();
         if r.cohesion < mcview_views::orient::COHESION_MINIMA {
             note = if r.transversal_declarado {
@@ -473,14 +535,14 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
             r.frios
         );
     }
-    if !r.calientes.is_empty() {
+    if !es_simbolo && !r.calientes.is_empty() {
         println!("\n  ── WHERE IT GOES, INSIDE ──────────────────────────────────");
         for c in &r.calientes {
             println!("    {:6.2}%  {:32} {}", c.mass_pct, display(&c.symbol), display(&c.loc));
         }
     }
     for (etq, key) in [("WHO USES IT", &r.incoming), ("WHAT IT DEPENDS ON", &r.outgoing)] {
-        if key.is_empty() {
+        if es_simbolo || key.is_empty() {
             continue;
         }
         let (total, ambiguous) = if etq == "WHO USES IT" {
@@ -509,7 +571,7 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
             );
         }
     }
-    if !r.public_functions.is_empty() {
+    if !es_simbolo && !r.public_functions.is_empty() {
         const TOPE: usize = 15;
         let shown = r.public_functions.len().min(TOPE);
         println!(
@@ -523,9 +585,15 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
             }
         }
     }
-    if !r.duplicates.is_empty() {
+    // T-RUST-19GX: con símbolo, solo los repetidos que lo incluyen.
+    let duplicados: Vec<&mcview_views::orient::DuplicateRow> = if es_simbolo {
+        r.duplicates.iter().filter(|d| duplicado_del_simbolo(r, d)).collect()
+    } else {
+        r.duplicates.iter().collect()
+    };
+    if !duplicados.is_empty() {
         println!("\n  ── ALREADY EXISTS ─────────────────────────────────────────");
-        for d in &r.duplicates {
+        for d in duplicados {
             // T-RUST-18K: las filas generadas van al final (las ordena la
             // vista) y se marcan `generado`, sin esconderse.
             let marca = if d.generado { "  [generado]" } else { "" };
@@ -542,10 +610,15 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
             }
         }
     }
-    if !r.homonyms.is_empty() {
+    let homonimos: Vec<&mcview_views::homonyms::HomonymGroup> = if es_simbolo {
+        r.homonyms.iter().filter(|g| homonimo_del_simbolo(r, g)).collect()
+    } else {
+        r.homonyms.iter().collect()
+    };
+    if !homonimos.is_empty() {
         println!("\n  ── HOMONYMS — same name in 2+ files, grouped by body ──");
         println!("    (caveat: la similitud mide FORMA del esqueleto, no equivalencia: dos copias con similitud baja pueden hacer lo mismo con otro código, y «copias que difieren en…» describe forma, nunca dictamina)");
-        for g in &r.homonyms {
+        for g in homonimos {
             // T-RUST-19P: adapters of one shared third function read
             // as `adaptadores de X`, never as divergentes. T-RUST-19AH:
             // platform variants read as `por plataforma`.
@@ -601,10 +674,15 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
             }
         }
     }
-    if !r.cross_type.is_empty() {
+    let cross: Vec<&mcview_views::homonyms::CrossTypeCopy> = if es_simbolo {
+        r.cross_type.iter().filter(|c| cross_del_simbolo(r, c)).collect()
+    } else {
+        r.cross_type.iter().collect()
+    };
+    if !cross.is_empty() {
         println!("\n  ── COPIAS ENTRE TIPOS — mismo nombre en tipos distintos, casi idénticas ──");
         println!("    (caveat: misma medida de forma que los homónimos — describe copias, nunca dictamina; las `impl Trait` y las variantes por plataforma no entran)");
-        for c in &r.cross_type {
+        for c in cross {
             println!(
                 "    {}  {} ↔ {}  {} ↔ {} (similitud {:.2})",
                 display(&c.name),

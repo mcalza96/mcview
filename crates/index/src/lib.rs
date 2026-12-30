@@ -1205,9 +1205,16 @@ impl Index {
         if !ids.is_empty() {
             // T-RUST-19GK: the rows of its namesakes too, which tell the
             // files that use a different function of that name.
+            // T-RUST-19GY devolución 4: también las filas que llegan a
+            // las versiones superiores de los métodos contenedores de
+            // la cadena de cada destino (los `super().m()` que busca
+            // la vista); sin ellas la respuesta en caliente cortaba
+            // llamadas que la fría mantenía. La decodificación sigue
+            // trayendo solo ese subconjunto, nunca el archivo entero.
             let d = self.derived.as_ref().expect("derived ensured");
-            let ids = mentions::con_homonimos(&d.views, ids);
-            self.load_call_sites_to(&ids);
+            let mut ids_carga = mentions::con_homonimos(&d.views, ids.clone());
+            ids_carga.extend(mcview_views::orient::candidatos_contenedores(&d.views, &ids));
+            self.load_call_sites_to(&ids_carga);
         }
         // The same proof-line reader `--impact` uses (one read per file).
         let line_text = self.line_text_reader();

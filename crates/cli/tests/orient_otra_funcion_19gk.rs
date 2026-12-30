@@ -597,6 +597,17 @@ fn nota_solo_otra_y_ninguna_otra_19gk() {
     assert!(nota.contains("checking"), "{nota}");
 }
 
+/// `file:line` of each call in `reached_via`: calls made through the base.
+fn llamadas_por_la_base(v: &Value) -> Vec<String> {
+    objetivo(v)["reached_via"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|base| base["uses"].as_array().into_iter().flatten())
+        .map(|u| format!("{}:{}", u["file"].as_str().unwrap(), u["line"]))
+        .collect()
+}
+
 #[test]
 fn metodo_heredado_queda_por_revisar_19gk() {
     let d = fixture("otra-funcion-herencia-19gk");
@@ -633,12 +644,19 @@ fn metodo_heredado_queda_por_revisar_19gk() {
     );
     let v = brief(&d.0, "src/hija.py::pintar");
     let m = por_archivo(menciones(&v));
-    // Called on the base: it may be `Hija` at run time.
-    assert_eq!(m["src/por_base.py"], None, "{v}");
+    // Called on the base: it may be `Hija` at run time. It has its own list,
+    // so it is not left among the names to check.
+    assert!(!m.contains_key("src/por_base.py"), "{v}");
+    assert_eq!(llamadas_por_la_base(&v), ["src/por_base.py:4"], "{v}");
     // An unrelated class, and the base's own definition, are other functions.
     assert_eq!(m["src/por_ajena.py"].as_deref(), Some("src/ajena.py::pintar"), "{v}");
     assert_eq!(m["src/base.py"].as_deref(), Some("src/base.py::pintar"), "{v}");
-    assert!(!nota_de(&v).contains("none left to check"), "{v}");
+    // The call that may be `Hija` is already listed above.
+    assert_eq!(
+        nota_de(&v),
+        "3 remaining production files use a different function named pintar; none left to check",
+        "{v}"
+    );
 }
 
 #[test]
@@ -663,7 +681,8 @@ fn metodo_de_trait_queda_por_revisar_19gk() {
     );
     let v = brief(&d.0, "src/hija.rs::pintar");
     let m = por_archivo(menciones(&v));
-    assert_eq!(m["src/usa.rs"], None, "{v}");
+    assert!(!m.contains_key("src/usa.rs"), "{v}");
+    assert_eq!(llamadas_por_la_base(&v), ["src/usa.rs:3"], "{v}");
     assert_eq!(m["src/forma.rs"].as_deref(), Some("src/forma.rs::pintar"), "{v}");
 }
 

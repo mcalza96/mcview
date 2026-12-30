@@ -503,6 +503,7 @@ impl<'a> Pase<'a> {
             method: self.texto(campo).to_owned(),
             receiver: if texto.len() <= TEXTO_CORTO { texto.to_owned() } else { String::new() },
             steps,
+            exact_construction: false,
         });
     }
 }

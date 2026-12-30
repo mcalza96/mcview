@@ -41,6 +41,10 @@ pub(crate) struct SiteCtx {
     /// Enmienda 2, punto 4: site from inside a Rust macro body
     /// (weak lexical channel): no marked row, hence no `why`.
     pub macro_site: bool,
+    /// T-RUST-19GY devolución 2: el receptor salió solo de
+    /// construcciones escritas de esta misma clase; ver
+    /// `CallSite::exact_construction`.
+    pub exact_construction: bool,
 }
 
 /// Foto del sitio al entrar a resolverlo: si al salir no hay fila nueva
@@ -197,6 +201,7 @@ impl BuildOut<'_> {
                     proof: None,
                     strong: false,
                     not_call: false,
+                    exact_construction: false,
                     chosen: Vec::new(),
                     extra: Vec::new(),
                 });
@@ -217,6 +222,7 @@ impl BuildOut<'_> {
         resolution: &str,
         receiver_type: Option<String>,
         proof: Option<String>,
+        exact_construction: bool,
     ) {
         self.site_suppressed = false;
         self.site = Some(SiteCtx {
@@ -230,6 +236,7 @@ impl BuildOut<'_> {
             import_own_read: self.site_import_own_read,
             import_nested_reads: std::mem::take(&mut self.site_import_nested_reads),
             macro_site: self.site_en_macro,
+            exact_construction,
         });
     }
 
@@ -361,6 +368,7 @@ impl BuildOut<'_> {
                                     && !metodo_nativo
                                     && ctx.resolution != "by-name-only",
                                 not_call: marcada,
+                                exact_construction: ctx.exact_construction,
                                 chosen: chosen.to_vec(),
                                 extra: extra.to_vec(),
                             });
@@ -434,6 +442,7 @@ impl BuildOut<'_> {
                                 proof: ctx.proof.clone(),
                                 strong: true,
                                 not_call: false,
+                                exact_construction: ctx.exact_construction,
                                 chosen: chosen.to_vec(),
                                 extra: extra.to_vec(),
                             });
@@ -453,6 +462,7 @@ impl BuildOut<'_> {
                             proof: ctx.proof.clone(),
                             strong: unambiguous && ctx.resolution != "by-name-only",
                             not_call: true,
+                            exact_construction: ctx.exact_construction,
                             chosen: chosen.to_vec(),
                             extra: extra.to_vec(),
                         });

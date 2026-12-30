@@ -5464,6 +5464,7 @@ pub fn extract_rust_for_path(rel: &str, src: &str) -> Option<FileFacts> {
                                             method: name.clone(),
                                             receiver,
                                             steps: steps.iter().map(|s| s.en_hecho()).collect(),
+                                            exact_construction: false,
                                         });
                                     }
                                 }

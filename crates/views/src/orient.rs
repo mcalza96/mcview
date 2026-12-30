@@ -2368,6 +2368,30 @@ pub struct SymbolUse {
     pub why: String,
 }
 
+/// T-RUST-19GY: los usos firmes del método de una base (directa o
+/// indirecta) que el método destino redefine o implementa y que
+/// pueden despachar a esta redefinición. No suman a `firm_users` ni
+/// a `uses`: «puede llegar aquí, no es seguro que llegue». `symbol`
+/// es el nombre del método base y `owner` el tipo que lo define;
+/// `uses` son los usos firmes de ese método base tal como los lista
+/// `symbol_targets` para él (misma función, sin otro resolvedor),
+/// ya sin los que van justo a la base (`super().m()`, `super.m()`,
+/// una ruta `Trait::m` calificada a otro tipo) ni los cuyo receptor
+/// ya se resolvió a otra clase concreta que no puede llegar aquí.
+/// Omitida del JSON cuando no hay ninguno.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReachedVia {
+    pub symbol: String,
+    pub owner: String,
+    pub file: String,
+    pub line: u32,
+    /// Firm uses of the base method that may run this override.
+    pub uses: Vec<SymbolUse>,
+    /// `uses.len()`: every call that may reach this override through
+    /// this base method (the terminal shows at most 8 rows).
+    pub total: usize,
+}
+
 /// T-RUST-19GT: una función que importa el símbolo dentro de su
 /// cuerpo y nunca lo usa fuera de la sentencia de import. No es un
 /// uso: no cuenta en `firm_users`/`uses` ni en `--impact`; se lista
@@ -2454,6 +2478,12 @@ pub struct SymbolTarget {
     pub uses: Vec<SymbolUse>,
     /// Ambiguous uses (weak edges only), apart and not counted above.
     pub ambiguous_uses: Vec<SymbolUse>,
+    /// T-RUST-19GY: calls to a base method this method overrides or
+    /// implements that may dispatch to it, apart and never counted
+    /// in `firm_users`/`uses`. Omitted from JSON when empty, so a
+    /// target that overrides nothing serializes exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reached_via: Vec<ReachedVia>,
     /// Who keeps the symbol alive without using it: the trait or type it
     /// belongs to and, in Rust, the other methods of its `impl`. Not uses.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -3924,6 +3954,1267 @@ where
     out
 }
 
+/// T-RUST-19GY: el último segmento escrito de un nombre (`a::b::m`
+/// o `a.b.m` → `m`; los genéricos se cortan en `<`).
+fn ultimo_segmento(nombre: &str) -> String {
+    let cabeza = nombre.split('<').next().unwrap_or(nombre).trim();
+    let ultimo = cabeza.rsplit("::").next().unwrap_or(cabeza);
+    ultimo.rsplit('.').next().unwrap_or(ultimo).trim().to_owned()
+}
+
+fn es_tipo_en_vistas(s: &crate::graph::Symbol) -> bool {
+    matches!(s.kind.as_str(), "class" | "type" | "interface")
+}
+
+/// T-RUST-19GY: el contenedor inmediato de `s` en su archivo cuando
+/// ese contenedor es un tipo (la clase o interfaz que lo define);
+/// una función anidada dentro de un método no hereda el tipo del
+/// método que la contiene, así que ahí no hay dueño.
+fn dueno_inmediato<'g>(
+    por_archivo: &BTreeMap<&'g str, Vec<&'g crate::graph::Symbol>>,
+    s: &'g crate::graph::Symbol,
+) -> Option<&'g crate::graph::Symbol> {
+    let mut mejor: Option<&crate::graph::Symbol> = None;
+    for c in por_archivo.get(s.file.as_str()).into_iter().flatten() {
+        if c.id == s.id || c.line > s.line || c.end == 0 || c.end < s.end {
+            continue;
+        }
+        let gana = match mejor {
+            None => true,
+            Some(m) => {
+                let span_c = c.end - c.line;
+                let span_m = m.end - m.line;
+                span_c < span_m || (span_c == span_m && c.line > m.line)
+            }
+        };
+        if gana {
+            mejor = Some(c);
+        }
+    }
+    mejor.filter(|c| es_tipo_en_vistas(c))
+}
+
+/// T-RUST-19GY devolución 1: los tipos base transitivos de `inicio`
+/// recorriendo solo `bases_directas` (la herencia real publicada por
+/// el grafo: la cabecera de la declaración). Nada de aristas de
+/// mención: un campo anotado o un parámetro que nombra a otro tipo
+/// no lo convierte en base.
+fn ancestros_tipo(graph: &Graph, inicio: &str) -> BTreeSet<String> {
+    let mut vistos: BTreeSet<String> = BTreeSet::new();
+    let mut pila: Vec<String> = vec![inicio.to_owned()];
+    while let Some(actual) = pila.pop() {
+        for d in graph.bases_directas.get(actual.as_str()).into_iter().flatten() {
+            if vistos.insert(d.clone()) {
+                pila.push(d.clone());
+            }
+        }
+    }
+    vistos.remove(inicio);
+    vistos
+}
+
+/// T-RUST-19GY devolución 1: el único tipo llamado `nombre` (último
+/// segmento). Con más de un candidato no se afirma ninguno.
+fn tipo_unico_por_nombre<'g>(
+    tipos: &[&'g crate::graph::Symbol],
+    nombre: &str,
+) -> Option<&'g crate::graph::Symbol> {
+    let mut candidatos = tipos.iter().filter(|s| ultimo_segmento(&s.name) == nombre);
+    let uno = candidatos.next()?;
+    candidatos.next().is_none().then_some(*uno)
+}
+
+/// T-RUST-19GY devolución 1: `true` si el dueño que el extractor
+/// calculó para `m` (`dueno`, solo un nombre) es el tipo `tipo_id`.
+/// El nombre pelado no basta con homónimos: solo afirma si tras
+/// acotar (un solo candidato en el proyecto, mismo módulo definidor
+/// en Rust o mismo directorio en Go) queda ese id; si hay más de un
+/// candidato, no se afirma nada.
+fn dueno_llega_a_id(
+    graph: &Graph,
+    tipos: &[&crate::graph::Symbol],
+    m: &crate::graph::Symbol,
+    tipo_id: &str,
+    tipo_nombre: &str,
+) -> bool {
+    let Some(d) = graph.dueno.get(&m.id) else { return false };
+    let buscado = ultimo_segmento(d);
+    if buscado != tipo_nombre {
+        return false;
+    }
+    let candidatos: Vec<&crate::graph::Symbol> = tipos
+        .iter()
+        .copied()
+        .filter(|s| ultimo_segmento(&s.name) == buscado)
+        .collect();
+    if candidatos.len() == 1 {
+        return candidatos[0].id == tipo_id;
+    }
+    // Mismo módulo definidor que el método (Rust).
+    let acotados: Vec<&crate::graph::Symbol> = match graph.symmod.get(&m.id) {
+        Some(modulo_m) => candidatos
+            .iter()
+            .copied()
+            .filter(|s| graph.symmod.get(&s.id) == Some(modulo_m))
+            .collect(),
+        None => Vec::new(),
+    };
+    if acotados.len() == 1 {
+        return acotados[0].id == tipo_id;
+    }
+    if !m.file.ends_with(".go") {
+        return false;
+    }
+    // Mismo directorio (el paquete de Go).
+    fn dir_de(archivo: &str) -> &str {
+        archivo.rsplit_once('/').map_or("", |(d, _)| d)
+    }
+    let en_dir: Vec<&crate::graph::Symbol> = candidatos
+        .iter()
+        .copied()
+        .filter(|s| dir_de(&s.file) == dir_de(&m.file))
+        .collect();
+    en_dir.len() == 1 && en_dir[0].id == tipo_id
+}
+
+/// T-RUST-19GY devolución 3: el id del tipo dueño de un método, por
+/// contención (Python/TypeScript, y los métodos de un trait en Rust)
+/// o por el `dueno` que el extractor calculó resuelto a un único id
+/// (`dueno_llega_a_id`: mismo criterio de homónimos que el resto de
+/// la vista). Sin dueño afirmable no se devuelve ninguno.
+fn dueno_id_de<'g>(
+    graph: &Graph,
+    por_archivo: &BTreeMap<&'g str, Vec<&'g crate::graph::Symbol>>,
+    tipos: &[&'g crate::graph::Symbol],
+    m: &'g crate::graph::Symbol,
+) -> Option<String> {
+    if let Some(c) = dueno_inmediato(por_archivo, m) {
+        return Some(c.id.clone());
+    }
+    let buscado = ultimo_segmento(graph.dueno.get(&m.id)?);
+    tipos
+        .iter()
+        .filter(|s| ultimo_segmento(&s.name) == buscado)
+        .find(|s| dueno_llega_a_id(graph, tipos, m, &s.id, &buscado))
+        .map(|s| s.id.clone())
+}
+
+/// T-RUST-19GY devolución 3: ¿este método llama a la versión
+/// superior de sí mismo entre los `candidatos` (métodos del mismo
+/// nombre de antepasados en el camino a la dueña del método
+/// contenedor)? Vale la prueba grabada (`sup|`/`cls|`/`path|`: en
+/// Python `super().m()` y `Base.m(self)`, en Rust la ruta al trait)
+/// y, en TypeScript, la línea escrita `super.m()`, que el grafo
+/// graba como anotación sobre la base (mismo criterio que
+/// `es_super_en_via`). Sin lector de líneas no se afirma por texto.
+///
+/// Devolución 4: el resultado es de tres valores. `Some(true)` si
+/// una fila cargada a un candidato trae la prueba (o la línea lo
+/// dice), `Some(false)` si la fila a un candidato está cargada y no
+/// es de la versión superior, o si el cuerpo del método se pudo
+/// leer entero y no escribe ninguna llamada a la versión superior.
+/// `None` si la fila necesaria no está cargada y el cuerpo no se
+/// puede leer: con el grafo leído del disco el subconjunto de
+/// sitios puede no traerla, y por falta de dato nunca se corta.
+///
+/// Devolución 6: se corta solo con certeza. Aunque haya una fila a
+/// un candidato sin prueba de `super`, el cuerpo leído manda
+/// cuando muestra una forma dudosa, y entonces no se corta
+/// (`None`): `super(X, self).m`/`super(X, cls).m` (sin resolver a
+/// cuál llega), `super` indirecto (`getattr(super(), "m")`,
+/// `s = super(); s.m()`, `super` y `.m` en líneas distintas) o una
+/// llamada a otro método propio (`self.x()`/`this.x()`, en Rust
+/// también `Trait::x(self)`) cuyo cuerpo sí llama a la versión
+/// superior de `m`, un solo nivel (`nivel` 1 al entrar, 0 al
+/// revisar ese otro método). Sin cuerpo leído se conserva el
+/// criterio de la devolución 4 (fila a candidato: no llama; sin
+/// fila ni cuerpo: no se afirma nada).
+#[allow(clippy::too_many_arguments)]
+fn llama_version_superior(
+    graph: &Graph,
+    idx: &crate::graph::SymbolIndex,
+    leer_linea: Option<&dyn Fn(&str, u32) -> String>,
+    metodo_id: &str,
+    nombre: &str,
+    candidatos: &BTreeSet<String>,
+    metodos_por_tipo: &BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    dueno_tipo: &str,
+    nivel: u32,
+) -> Option<bool> {
+    let origen = idx.get(metodo_id);
+    let mut fila_a_candidato = false;
+    // Devolución 6, forma 3 por filas: destinos de llamadas sobre el
+    // propio objeto (prueba `propio`) o por ruta (`path|`, en Rust
+    // `Trait::x(self)`), distintas de `nombre`, que pueden ser el
+    // otro método propio a revisar.
+    let mut otros_por_filas: BTreeSet<String> = BTreeSet::new();
+    if let Some(filas) = graph.call_sites.get(metodo_id) {
+        for sitio in filas {
+            if nivel > 0 && sitio.name != nombre {
+                let es_propio_o_ruta = sitio.proof.as_deref().is_some_and(|p| {
+                    p.starts_with("path|") || p.split('|').any(|seg| seg == "propio")
+                });
+                if es_propio_o_ruta {
+                    otros_por_filas.extend(sitio.targets.iter().cloned());
+                    otros_por_filas.extend(sitio.weak_targets.iter().cloned());
+                }
+            }
+            if !sitio.targets.iter().any(|t| candidatos.contains(t))
+                && !sitio.weak_targets.iter().any(|t| candidatos.contains(t))
+            {
+                continue;
+            }
+            fila_a_candidato = true;
+            if let Some(p) = sitio.proof.as_deref() {
+                if p.starts_with("sup|") || p.starts_with("cls|") || p.starts_with("path|") {
+                    return Some(true);
+                }
+            }
+            if let (Some(leer), Some(origen)) = (leer_linea, origen) {
+                let texto = leer(&origen.file, sitio.line);
+                if texto.contains(&format!("super().{nombre}"))
+                    || texto.contains(&format!("super.{nombre}"))
+                {
+                    return Some(true);
+                }
+            }
+        }
+    }
+    // El cuerpo escrito (sin espacios, para que `super()` partido
+    // en varias líneas también cuente) se lee siempre que se pueda:
+    // una fila a un candidato sin prueba no basta para cortar si el
+    // cuerpo muestra una forma dudosa de las de arriba (caso
+    // `super(Lado, self)` de la devolución 6, donde la fila débil
+    // llegaba a candidatos y el cuerpo decía lo contrario).
+    let (leer, origen) = match (leer_linea, origen) {
+        (Some(leer), Some(origen)) => (leer, origen),
+        _ => return fila_a_candidato.then_some(false),
+    };
+    let mut cuerpo = String::new();
+    let mut leido = false;
+    for linea in origen.line..=origen.line.max(origen.end) {
+        let texto = leer(&origen.file, linea);
+        leido |= !texto.trim().is_empty();
+        cuerpo.extend(texto.chars().filter(|c| !c.is_whitespace()));
+    }
+    if !leido {
+        return fila_a_candidato.then_some(false);
+    }
+    let escribe_superior = cuerpo.contains(&format!("super().{nombre}"))
+        || cuerpo.contains(&format!("super.{nombre}"))
+        || (nombre == "constructor" && cuerpo.contains("super("))
+        || {
+            // Nombre del tipo dueño de cada candidato: del `dueno`
+            // del grafo cuando lo trae (métodos de `impl`), y si no
+            // (el método de un trait no lo trae) del mapa de la
+            // cadena, que ya liga cada tipo con sus métodos.
+            let nombres_candidatos: Vec<String> = candidatos
+                .iter()
+                .filter_map(|cid| {
+                    if let Some(d) = graph.dueno.get(cid) {
+                        return Some(ultimo_segmento(d));
+                    }
+                    metodos_por_tipo.iter().find_map(|(tid, metodos)| {
+                        let contiene = metodos
+                            .get(nombre)
+                            .is_some_and(|ids| ids.contains(cid));
+                        contiene
+                            .then(|| idx.get(tid.as_str()))
+                            .flatten()
+                            .map(|s| ultimo_segmento(&s.name))
+                    })
+                })
+                .collect();
+            // `Trait.m(...)` y, en Rust, `Trait::m(self)` o
+            // `<dyn Trait>::m(self)` / `<Tipo as Trait>::m(self)`.
+            nombres_candidatos.iter().any(|dn| {
+                cuerpo.contains(&format!("{dn}.{nombre}("))
+                    || cuerpo.contains(&format!("{dn}::{nombre}("))
+                    || cuerpo.contains(&format!("{dn}>::{nombre}("))
+            })
+        };
+    // `super(F, self).m(...)`: un `super(` seguido, sin otra llamada
+    // de por medio, de `).m(` (con lo ya pegado sin espacios).
+    let escribe_super_clase = !escribe_superior
+        && cuerpo.match_indices("super(").any(|(i, _)| {
+            let resto = &cuerpo[i + "super(".len()..];
+            let hasta = resto.find(");").unwrap_or(resto.len()).min(60);
+            resto.get(..hasta).is_some_and(|t| t.contains(&format!(").{nombre}(")))
+        });
+    if escribe_superior || escribe_super_clase {
+        return Some(true);
+    }
+    // Devolución 6, forma 3: una llamada a otro método de la misma
+    // clase (`self.x()`, `this.x()`, `cls.x()`, o en Rust
+    // `Ruta::x(self)`) cuyo cuerpo sí llama a la versión superior.
+    // Los nombres salen de las filas de arriba y del cuerpo pegado,
+    // y los ids, de los métodos del tipo dueño ya armados para la
+    // cadena (nada de recorrer todo el proyecto). Un solo nivel:
+    // al revisar el otro método no se vuelve a expandir esta forma.
+    let mut duda_otro = false;
+    if nivel > 0 {
+        let mut por_revisar: BTreeSet<String> = otros_por_filas;
+        for patron in ["self.", "this.", "cls.", "::"] {
+            for (i, _) in cuerpo.match_indices(patron) {
+                let resto = &cuerpo[i + patron.len()..];
+                let ident: String = resto
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                if ident.is_empty() || ident == nombre {
+                    continue;
+                }
+                if resto[ident.len()..].starts_with('(') {
+                    if let Some(ids) =
+                        metodos_por_tipo.get(dueno_tipo).and_then(|m| m.get(&ident))
+                    {
+                        por_revisar.extend(ids.iter().cloned());
+                    }
+                }
+            }
+        }
+        por_revisar.retain(|id| id != metodo_id);
+        for id in por_revisar {
+            match llama_version_superior(
+                graph,
+                idx,
+                leer_linea,
+                &id,
+                nombre,
+                candidatos,
+                metodos_por_tipo,
+                dueno_tipo,
+                0,
+            ) {
+                Some(true) => return Some(true),
+                None => duda_otro = true,
+                Some(false) => {}
+            }
+        }
+    }
+    // Devolución 6, formas 1 y 2: hay duda y no se corta.
+    // 1. `super(X, self).m` / `super(X, cls).m`: un `super(` con
+    //    argumentos (una coma dentro) seguido de `).m`.
+    let forma_super_con_clase = cuerpo.match_indices("super(").any(|(i, _)| {
+        let resto = &cuerpo[i + "super(".len()..];
+        resto
+            .find(&format!(").{nombre}"))
+            .is_some_and(|j| resto[..j].contains(','))
+    });
+    // 2. `super` como valor (asignado, pasado a `getattr`, devuelto)
+    //    mientras el cuerpo nombra a `m` como llamada o como texto
+    //    entrecomillado: el acceso real puede ser ese `super` con
+    //    otro nombre o en otra línea. `super().otro()` y
+    //    `super.otro()` son accesos directos a otro método y no
+    //    cuentan; los directos a `m` ya volvieron `Some(true)`.
+    let menciona_m = cuerpo.contains(&format!(".{nombre}("))
+        || cuerpo.contains(&format!("\"{nombre}\""))
+        || cuerpo.contains(&format!("'{nombre}'"));
+    let super_como_valor = cuerpo.match_indices("super").any(|(i, _)| {
+        let antes_ok = i == 0
+            || !cuerpo[..i]
+                .chars()
+                .last()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.');
+        if !antes_ok {
+            return false;
+        }
+        let resto = &cuerpo[i + "super".len()..];
+        // Frontera tras `super`: si sigue un identificador, es otro
+        // nombre (`superClase`), no el `super` de la herencia.
+        if resto
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+        {
+            return false;
+        }
+        if resto.starts_with(&format!("().{nombre}"))
+            || resto.starts_with(&format!(".{nombre}"))
+        {
+            return false;
+        }
+        (resto.starts_with("()") && !resto.starts_with("()."))
+            || (!resto.starts_with('(') && !resto.starts_with('.'))
+    });
+    if forma_super_con_clase || (menciona_m && super_como_valor) || duda_otro {
+        return None;
+    }
+    Some(false)
+}
+
+/// T-RUST-19GY devolución 4: los métodos de la versión superior que
+/// un definidor puede llamar para que la cadena de `super()` llegue
+/// a la dueña: los métodos llamados `c_name` de cada antepasado del
+/// definidor que está en el camino hacia la dueña (ella incluida).
+/// Es el conjunto que `llama_version_superior` consulta; el índice
+/// carga también sus filas de sitios (ver
+/// [`candidatos_contenedores`]).
+fn candidatos_de_definidor(
+    graph: &Graph,
+    metodos_por_tipo: &BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    ancestros: &BTreeMap<String, BTreeSet<String>>,
+    r_id: &str,
+    c_owner: &str,
+    c_name: &str,
+) -> BTreeSet<String> {
+    let mut candidatos: BTreeSet<String> = BTreeSet::new();
+    for a_id in ancestros_consulta(ancestros, graph, r_id).iter() {
+        let en_camino = a_id.as_str() == c_owner
+            || ancestros_consulta(ancestros, graph, a_id.as_str()).contains(c_owner);
+        if en_camino {
+            if let Some(ids_a) = metodos_por_tipo.get(a_id.as_str()).and_then(|m| m.get(c_name)) {
+                candidatos.extend(ids_a.iter().cloned());
+            }
+        }
+    }
+    candidatos
+}
+
+/// T-RUST-19GY devolución 3: los pares (dueño, método) de la cadena
+/// del destino cuyo método nunca corre sobre una instancia del
+/// destino: hay un definidor más derivado que la dueña (en la
+/// propia cadena) que redefine el método sin que la cadena de
+/// llamadas a la versión superior llegue hasta la dueña. Si no se
+/// puede saber, el par no se corta y la llamada se mantiene.
+/// `metodos_por_tipo` liga cada tipo con sus métodos directos por
+/// nombre (contención o `dueno` resuelto a id).
+fn calcular_contenedores_cortados(
+    graph: &Graph,
+    idx: &crate::graph::SymbolIndex,
+    metodos_por_tipo: &BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    ancestros: &BTreeMap<String, BTreeSet<String>>,
+    cadena: &BTreeSet<String>,
+    leer_linea: Option<&dyn Fn(&str, u32) -> String>,
+) -> BTreeSet<(String, String)> {
+    let mut cortados: BTreeSet<(String, String)> = BTreeSet::new();
+    for c_owner in cadena {
+        let Some(metodos_c) = metodos_por_tipo.get(c_owner) else { continue };
+        for c_name in metodos_c.keys() {
+            let mut definidores: Vec<(String, Vec<String>)> = Vec::new();
+            for r_id in cadena {
+                if r_id == c_owner {
+                    continue;
+                }
+                if !ancestros_consulta(ancestros, graph, r_id).contains(c_owner) {
+                    continue;
+                }
+                if let Some(ids) = metodos_por_tipo.get(r_id).and_then(|m| m.get(c_name)) {
+                    definidores.push((r_id.clone(), ids.clone()));
+                }
+            }
+            if definidores.is_empty() {
+                continue;
+            }
+            // Devolución 4: se corta solo si algún definidor
+            // afirma que no llama (`Some(false)`); si en alguno no
+            // se puede saber (`None`, falta la fila y el cuerpo no
+            // se pudo leer), el par no se corta.
+            let algun_no_llama = definidores.iter().any(|(r_id, ids)| {
+                let candidatos =
+                    candidatos_de_definidor(graph, metodos_por_tipo, ancestros, r_id, c_owner, c_name);
+                if candidatos.is_empty() {
+                    // Sin versión superior que llamar: no llama.
+                    return true;
+                }
+                let mut desconocido = false;
+                let llama = ids.iter().any(|id| {
+                    match llama_version_superior(
+                        graph,
+                        idx,
+                        leer_linea,
+                        id,
+                        c_name,
+                        &candidatos,
+                        metodos_por_tipo,
+                        r_id,
+                        1,
+                    ) {
+                        Some(true) => true,
+                        Some(false) => false,
+                        None => {
+                            desconocido = true;
+                            false
+                        }
+                    }
+                });
+                !llama && !desconocido
+            });
+            if algun_no_llama {
+                cortados.insert((c_owner.clone(), c_name.clone()));
+            }
+        }
+    }
+    cortados
+}
+
+/// T-RUST-19GY: un método base ya localizado (interno, no se serializa).
+struct MetodoBase {
+    id: String,
+    dueno: Option<String>,
+    dueno_nombre: String,
+    escrito: String,
+    file: String,
+    line: u32,
+}
+
+/// T-RUST-19GY: qué bases redefine un destino y con qué tipos puede
+/// relacionarse un receptor para que la llamada sí pueda llegarle.
+/// Devolución 3: `cadena` es la clase del destino y sus antepasados
+/// en `bases_directas` (en Rust, el tipo de la `impl` y el trait con
+/// sus supertraits), y `contenedores_cortados` los pares
+/// (dueño, método) cuyo método nunca corre sobre el destino porque
+/// un definidor anterior en esa cadena lo redefine sin llamar a la
+/// versión superior.
+struct BasesDeDestino {
+    metodos: Vec<MetodoBase>,
+    relacionados: BTreeSet<String>,
+    nombres_relacionados: BTreeSet<String>,
+    cadena: BTreeSet<String>,
+    contenedores_cortados: BTreeSet<(String, String)>,
+}
+
+/// T-RUST-19GY: los métodos llamados `escrito` del tipo `tipo_id`
+/// (por contención, siempre por id; en Rust también por el dueño que
+/// el extractor calculó, `aceptar_dueno`, resuelto a id en
+/// `dueno_llega_a_id` — nunca por el nombre pelado a secas).
+fn metodos_del_tipo<'g>(
+    graph: &Graph,
+    por_archivo: &BTreeMap<&'g str, Vec<&'g crate::graph::Symbol>>,
+    por_nombre: &BTreeMap<String, Vec<&'g crate::graph::Symbol>>,
+    tipos: &[&'g crate::graph::Symbol],
+    tipo_id: &str,
+    tipo_nombre: &str,
+    escrito: &str,
+    excluir: &str,
+    aceptar_dueno: bool,
+) -> Vec<MetodoBase> {
+    let mut out = Vec::new();
+    for m in por_nombre.get(escrito).into_iter().flatten() {
+        if m.id == excluir {
+            continue;
+        }
+        let por_contencion =
+            dueno_inmediato(por_archivo, m).is_some_and(|c| c.id == tipo_id);
+        let por_dueno =
+            aceptar_dueno && dueno_llega_a_id(graph, tipos, m, tipo_id, tipo_nombre);
+        if por_contencion || por_dueno {
+            out.push(MetodoBase {
+                id: m.id.clone(),
+                dueno: Some(tipo_id.to_owned()),
+                dueno_nombre: tipo_nombre.to_owned(),
+                escrito: ultimo_segmento(&m.name),
+                file: m.file.clone(),
+                line: m.line,
+            });
+        }
+    }
+    out
+}
+
+/// T-RUST-19GY devolución 5: los antepasados de un tipo ya calculados
+/// una vez por tipo de la cadena (antes se recalculaban dentro de los
+/// tres bucles de cortes y candidatos). Si un tipo no está en el mapa
+/// se calcula en el momento, para no cambiar ninguna respuesta.
+fn ancestros_consulta<'a>(
+    ancestros: &'a BTreeMap<String, BTreeSet<String>>,
+    graph: &Graph,
+    id: &str,
+) -> std::borrow::Cow<'a, BTreeSet<String>> {
+    match ancestros.get(id) {
+        Some(s) => std::borrow::Cow::Borrowed(s),
+        None => std::borrow::Cow::Owned(ancestros_tipo(graph, id)),
+    }
+}
+
+/// T-RUST-19GY devolución 5: igual que [`ancestros_consulta`] pero
+/// guardando el resultado en el mapa, para calcularlo una sola vez.
+fn ancestros_guardados(
+    ancestros: &mut BTreeMap<String, BTreeSet<String>>,
+    graph: &Graph,
+    id: &str,
+) -> BTreeSet<String> {
+    if let Some(s) = ancestros.get(id) {
+        return s.clone();
+    }
+    let s = ancestros_tipo(graph, id);
+    ancestros.insert(id.to_owned(), s.clone());
+    s
+}
+
+/// T-RUST-19GY devolución 5: la cadena de un destino y los datos que
+/// la vista necesita para llenarla, con un solo criterio (antes
+/// `cadena_del_destino` repetía el de `bases_de_destinos` y ambos
+/// podían divergir). `contencion` es la clase que contiene al
+/// destino y sus antepasados, en ese orden; `dueno_impl` y
+/// `traits_rust` son el tipo y los traits de un método de `impl`
+/// en Rust, ya resueltos por id.
+#[derive(Default)]
+struct DatosCadena {
+    cadena: BTreeSet<String>,
+    contencion: Vec<String>,
+    dueno_impl: Option<(String, String)>,
+    traits_rust: BTreeSet<String>,
+}
+
+/// T-RUST-19GY devolución 5: lo que la carga de sitios y la vista
+/// comparten por consulta: la cadena de cada destino, los métodos
+/// directos solo de los tipos de esas cadenas (con sus antepasados)
+/// y los antepasados calculados una vez por tipo. Si ninguna cadena
+/// pasa de un tipo no hay nada que cortar ni cargar, y no se arman
+/// los métodos de todo el proyecto como antes.
+struct CadenaYMetodos<'g> {
+    destinos: BTreeMap<String, DatosCadena>,
+    ancestros: BTreeMap<String, BTreeSet<String>>,
+    metodos_por_tipo: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    por_archivo: BTreeMap<&'g str, Vec<&'g crate::graph::Symbol>>,
+    tipos: Vec<&'g crate::graph::Symbol>,
+}
+
+fn cadena_y_metodos<'g>(
+    graph: &'g Graph,
+    idx: &crate::graph::SymbolIndex<'g>,
+    ids: &BTreeSet<String>,
+) -> CadenaYMetodos<'g> {
+    let vacio = CadenaYMetodos {
+        destinos: BTreeMap::new(),
+        ancestros: BTreeMap::new(),
+        metodos_por_tipo: BTreeMap::new(),
+        por_archivo: BTreeMap::new(),
+        tipos: Vec::new(),
+    };
+    let destinos_simb: Vec<(&String, &crate::graph::Symbol)> = ids
+        .iter()
+        .filter_map(|id| idx.get(id.as_str()).map(|s| (id, s)))
+        .collect();
+    if destinos_simb.is_empty() {
+        return vacio;
+    }
+    // La lista global de tipos solo hace falta con destinos Rust
+    // (homónimos) o para resolver dueños al armar los métodos.
+    let mut tipos: Vec<&crate::graph::Symbol> = Vec::new();
+    let mut tipos_listos = false;
+    if destinos_simb.iter().any(|(_, s)| s.file.ends_with(".rs")) {
+        tipos = graph.symbols.iter().filter(|s| es_tipo_en_vistas(s)).collect();
+        tipos_listos = true;
+    }
+    // Dueño inmediato solo en los archivos de los destinos.
+    let archivos_destino: BTreeSet<&str> =
+        destinos_simb.iter().map(|(_, s)| s.file.as_str()).collect();
+    let mut por_archivo_destino: BTreeMap<&str, Vec<&crate::graph::Symbol>> = BTreeMap::new();
+    for s in &graph.symbols {
+        if archivos_destino.contains(s.file.as_str()) {
+            por_archivo_destino.entry(s.file.as_str()).or_default().push(s);
+        }
+    }
+    let mut ancestros: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut destinos: BTreeMap<String, DatosCadena> = BTreeMap::new();
+    for (id, t) in &destinos_simb {
+        let mut datos = DatosCadena::default();
+        // Devolución 3: en Go no hay cadena (una estructura incrustada
+        // ejecuta siempre el método del tipo incrustado).
+        if !t.file.ends_with(".go") {
+            // Python/TypeScript (y un método de trait en Rust): el tipo
+            // que contiene al destino y sus antepasados transitivos.
+            if let Some(owner) = dueno_inmediato(&por_archivo_destino, t) {
+                let anc = ancestros_guardados(&mut ancestros, graph, &owner.id);
+                datos.contencion.push(owner.id.clone());
+                datos.contencion.extend(anc);
+                datos.cadena.extend(datos.contencion.iter().cloned());
+            }
+            // Rust: un método de `impl Trait for Tipo`. El tipo dueño
+            // (por `dueno`, solo si su nombre es único) encabeza la
+            // cadena; el trait sale de `impl_traits` solo si es un
+            // único candidato (por las bases directas del dueño o por
+            // nombre único en el proyecto), con sus supertraits.
+            if t.file.ends_with(".rs") {
+                let traits: Vec<String> = graph
+                    .impl_traits
+                    .get(t.id.as_str())
+                    .cloned()
+                    .unwrap_or_default();
+                if let Some(d) = graph.dueno.get(t.id.as_str()).cloned() {
+                    let nombre_tipo = ultimo_segmento(&d);
+                    if let Some(owner) = tipo_unico_por_nombre(&tipos, &nombre_tipo) {
+                        datos.dueno_impl = Some((owner.id.clone(), nombre_tipo));
+                        datos.cadena.insert(owner.id.clone());
+                        let nombres_impl: BTreeSet<String> =
+                            traits.iter().map(|n| ultimo_segmento(n)).collect();
+                        let candidatos: Vec<&String> = graph
+                            .bases_directas
+                            .get(&owner.id)
+                            .into_iter()
+                            .flatten()
+                            .filter(|b| {
+                                idx.get(b.as_str()).is_some_and(|s| {
+                                    nombres_impl.contains(&ultimo_segmento(&s.name))
+                                })
+                            })
+                            .collect();
+                        if candidatos.len() == 1 {
+                            datos.traits_rust.insert(candidatos[0].clone());
+                        }
+                    }
+                }
+                for nombre_trait in &traits {
+                    let buscado = ultimo_segmento(nombre_trait);
+                    if let Some(tipo) = tipo_unico_por_nombre(&tipos, &buscado) {
+                        datos.traits_rust.insert(tipo.id.clone());
+                    }
+                }
+                let traits_ids: Vec<String> = datos.traits_rust.iter().cloned().collect();
+                for trait_id in traits_ids {
+                    datos.cadena.insert(trait_id.clone());
+                    let anc = ancestros_guardados(&mut ancestros, graph, &trait_id);
+                    datos.cadena.extend(anc);
+                }
+            }
+        }
+        destinos.insert((*id).clone(), datos);
+    }
+    // Tipos que pueden aparecer al cortar: la cadena y los antepasados
+    // de cada tipo de la cadena, calculados una vez por tipo.
+    let tipos_cadena: BTreeSet<String> = destinos
+        .values()
+        .flat_map(|d| d.cadena.iter().cloned())
+        .collect();
+    let mut relevantes: BTreeSet<String> = tipos_cadena.clone();
+    for tipo_id in &tipos_cadena {
+        let anc = ancestros_guardados(&mut ancestros, graph, tipo_id);
+        relevantes.extend(anc);
+    }
+    let hay_corte = destinos.values().any(|d| d.cadena.len() > 1);
+    if hay_corte {
+        for tipo_id in &relevantes {
+            let _ = ancestros_guardados(&mut ancestros, graph, tipo_id);
+        }
+        if !tipos_listos {
+            tipos = graph.symbols.iter().filter(|s| es_tipo_en_vistas(s)).collect();
+        }
+    }
+    // Métodos base que la vista puede buscar (contención con bases o
+    // trait de Rust): hacen falta los archivos de esos tipos.
+    let potencial_metodos = destinos
+        .values()
+        .any(|d| d.contencion.len() > 1 || !d.traits_rust.is_empty());
+    let mut por_archivo: BTreeMap<&str, Vec<&crate::graph::Symbol>> = BTreeMap::new();
+    let mut metodos_por_tipo: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
+    if hay_corte || potencial_metodos {
+        let mut archivos: BTreeSet<&str> = BTreeSet::new();
+        let mut nombres_relevantes: BTreeSet<String> = BTreeSet::new();
+        for tipo_id in &relevantes {
+            if let Some(s) = idx.get(tipo_id.as_str()) {
+                archivos.insert(s.file.as_str());
+                nombres_relevantes.insert(ultimo_segmento(&s.name));
+            }
+        }
+        if hay_corte {
+            // En Rust (y Go) un método de la cadena puede vivir en otro
+            // archivo: su dueño escrito lo delata. Esos archivos también
+            // entran, y ningún otro.
+            for (metodo_id, dueno) in &graph.dueno {
+                if !nombres_relevantes.contains(&ultimo_segmento(dueno)) {
+                    continue;
+                }
+                if let Some(s) = idx.get(metodo_id.as_str()) {
+                    if matches!(s.kind.as_str(), "function" | "method") {
+                        archivos.insert(s.file.as_str());
+                    }
+                }
+            }
+        }
+        for s in &graph.symbols {
+            if archivos.contains(s.file.as_str()) {
+                por_archivo.entry(s.file.as_str()).or_default().push(s);
+            }
+        }
+        if hay_corte {
+            // Mismo criterio de dueño que antes (`dueno_id_de`), pero
+            // solo sobre los archivos de arriba: un método cuyo dueño
+            // es un tipo relevante está en el archivo de ese tipo (por
+            // contención) o su `dueno` nombra a ese tipo.
+            let mut acumulado: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+            for s in &graph.symbols {
+                if !archivos.contains(s.file.as_str())
+                    || !matches!(s.kind.as_str(), "function" | "method")
+                {
+                    continue;
+                }
+                if let Some(owner_id) = dueno_id_de(graph, &por_archivo, &tipos, s) {
+                    if relevantes.contains(&owner_id) {
+                        acumulado
+                            .entry((owner_id, ultimo_segmento(&s.name)))
+                            .or_default()
+                            .insert(s.id.clone());
+                    }
+                }
+            }
+            for ((owner, nombre), metodos) in acumulado {
+                metodos_por_tipo
+                    .entry(owner)
+                    .or_default()
+                    .insert(nombre, metodos.into_iter().collect());
+            }
+        }
+    }
+    CadenaYMetodos {
+        destinos,
+        ancestros,
+        metodos_por_tipo,
+        por_archivo,
+        tipos,
+    }
+}
+
+/// T-RUST-19GY devolución 4: los destinos cuyas filas de
+/// `call_sites` debe cargar el índice además de las de los propios
+/// destinos: las versiones superiores (`candidatos`) de los métodos
+/// contenedores de la cadena de cada destino en `ids`. Sin esas
+/// filas, `llama_version_superior` no veía un `super().m()` ya
+/// guardado en disco (su destino es la versión superior, no el
+/// destino consultado) y cortaba la llamada. Solo se nombran los
+/// ids: el subconjunto se sigue decodificando sin traer el archivo
+/// entero de sitios.
+pub fn candidatos_contenedores(graph: &Graph, ids: &BTreeSet<String>) -> BTreeSet<String> {
+    let idx = graph.index();
+    let datos = cadena_y_metodos(graph, &idx, ids);
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    // Devolución 5: con cadenas de un solo tipo no hay contenedores
+    // que cortar y `cadena_y_metodos` ni siquiera armó los métodos.
+    if datos.metodos_por_tipo.is_empty() {
+        return out;
+    }
+    for det in datos.destinos.values() {
+        // Devolución 6, forma 3: en caliente también hacen falta
+        // las filas que llegan a los métodos propios de cada tipo
+        // de la cadena (el `self.x()` del definidor llega a un
+        // método que no es el destino, su base ni un candidato);
+        // sin ellas la forma 3 solo se vería en frío. Siguen siendo
+        // solo los tipos de la cadena, ya armados arriba.
+        for tipo_id in &det.cadena {
+            if let Some(metodos) = datos.metodos_por_tipo.get(tipo_id) {
+                for ids in metodos.values() {
+                    out.extend(ids.iter().cloned());
+                }
+            }
+        }
+        for c_owner in &det.cadena {
+            let Some(metodos_c) = datos.metodos_por_tipo.get(c_owner) else { continue };
+            for c_name in metodos_c.keys() {
+                for r_id in &det.cadena {
+                    if r_id == c_owner
+                        || !ancestros_consulta(&datos.ancestros, graph, r_id).contains(c_owner)
+                    {
+                        continue;
+                    }
+                    if datos
+                        .metodos_por_tipo
+                        .get(r_id)
+                        .and_then(|m| m.get(c_name))
+                        .is_none()
+                    {
+                        continue;
+                    }
+                    out.extend(candidatos_de_definidor(
+                        graph,
+                        &datos.metodos_por_tipo,
+                        &datos.ancestros,
+                        r_id,
+                        c_owner,
+                        c_name,
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// T-RUST-19GY devolución 1: las bases (directas e indirectas del
+/// proyecto) que redefine cada destino, desde el grafo ya leído. La
+/// herencia sale solo de `bases_directas` (la cabecera declarada,
+/// publicada por el grafo y el blob v13): Python/TypeScript por
+/// contención clase→método, Rust por el trait de cada
+/// `impl Trait for Tipo` (que en `bases_directas` del tipo es su base
+/// directa). Nunca de una arista de mención. Devolución 3: en Go no
+/// se afirma nada (una estructura incrustada ejecuta siempre el
+/// método del tipo incrustado) y la respuesta vuelve a ser la de
+/// antes de este ticket, byte por byte.
+fn bases_de_destinos(
+    graph: &Graph,
+    idx: &crate::graph::SymbolIndex,
+    ids: &BTreeSet<String>,
+    leer_linea: Option<&dyn Fn(&str, u32) -> String>,
+) -> BTreeMap<String, BasesDeDestino> {
+    // Devolución 5: la cadena y los métodos de la cadena salen de la
+    // misma función que usa la carga de sitios; aquí solo se rellenan
+    // los relacionados y los métodos base de cada destino.
+    let datos = cadena_y_metodos(graph, idx, ids);
+    // Métodos por nombre solo para los nombres buscados, y solo si hay
+    // bases que buscar (contención con antepasados o trait de Rust).
+    let potencial_metodos = datos
+        .destinos
+        .values()
+        .any(|d| d.contencion.len() > 1 || !d.traits_rust.is_empty());
+    let mut por_nombre: BTreeMap<String, Vec<&crate::graph::Symbol>> = BTreeMap::new();
+    if potencial_metodos {
+        let escritos: BTreeSet<String> = ids
+            .iter()
+            .filter_map(|id| idx.get(id.as_str()))
+            .map(|s| ultimo_segmento(&s.name))
+            .collect();
+        for s in &graph.symbols {
+            if matches!(s.kind.as_str(), "function" | "method") {
+                let nombre = ultimo_segmento(&s.name);
+                if escritos.contains(&nombre) {
+                    por_nombre.entry(nombre).or_default().push(s);
+                }
+            }
+        }
+    }
+    // Inversa de `bases_directas` (solo ese dato), para los
+    // descendientes. Solo hace falta si un destino con contención
+    // puede tener métodos base (sus relacionados sí se miran entonces).
+    let necesita_hijos = datos.destinos.values().any(|d| {
+        !d.contencion.is_empty() && (d.contencion.len() > 1 || !d.traits_rust.is_empty())
+    });
+    let mut hijos: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    if necesita_hijos {
+        for (src, dests) in &graph.bases_directas {
+            if idx.get(src.as_str()).is_some_and(es_tipo_en_vistas) {
+                for d in dests {
+                    if idx.get(d.as_str()).is_some_and(es_tipo_en_vistas) {
+                        hijos.entry(d.as_str()).or_default().push(src.as_str());
+                    }
+                }
+            }
+        }
+    }
+    let mut out: BTreeMap<String, BasesDeDestino> = BTreeMap::new();
+    for id in ids {
+        let Some(t) = idx.get(id.as_str()) else { continue };
+        let escrito = ultimo_segmento(&t.name);
+        let mut info = BasesDeDestino {
+            metodos: Vec::new(),
+            relacionados: BTreeSet::new(),
+            nombres_relacionados: BTreeSet::new(),
+            cadena: BTreeSet::new(),
+            contenedores_cortados: BTreeSet::new(),
+        };
+        // Devolución 3: en Go una estructura incrustada no despacha
+        // a quien la contiene; sin `reached_via` la respuesta queda
+        // byte por byte como antes de este ticket.
+        if t.file.ends_with(".go") {
+            out.insert(id.clone(), info);
+            continue;
+        }
+        let agrega = |metodos: Vec<MetodoBase>, info: &mut BasesDeDestino| {
+            for m in metodos {
+                if !info.metodos.iter().any(|previo| previo.id == m.id) {
+                    info.metodos.push(m);
+                }
+            }
+        };
+        if let Some(det) = datos.destinos.get(id.as_str()) {
+            // Python/TypeScript (y un método de trait en Rust): el tipo
+            // que contiene al destino y sus bases transitivas.
+            if !det.contencion.is_empty() {
+                let owner_id = det.contencion[0].clone();
+                // Descendientes: una instancia de una subclase del
+                // destino sí corre esta redefinición.
+                let mut pila: Vec<String> = vec![owner_id.clone()];
+                let mut descendientes: BTreeSet<String> = BTreeSet::new();
+                while let Some(actual) = pila.pop() {
+                    for h in hijos.get(actual.as_str()).into_iter().flatten() {
+                        if descendientes.insert((*h).to_owned()) {
+                            pila.push((*h).to_owned());
+                        }
+                    }
+                }
+                for tipo_id in &det.contencion {
+                    info.relacionados.insert(tipo_id.clone());
+                    // Devolución 3: la cadena del destino (su clase y sus
+                    // antepasados, sin descendientes) manda en los cortes.
+                    info.cadena.insert(tipo_id.clone());
+                    if let Some(s) = idx.get(tipo_id.as_str()) {
+                        info.nombres_relacionados.insert(ultimo_segmento(&s.name));
+                    }
+                }
+                for tipo_id in &descendientes {
+                    info.relacionados.insert(tipo_id.clone());
+                    if let Some(s) = idx.get(tipo_id.as_str()) {
+                        info.nombres_relacionados.insert(ultimo_segmento(&s.name));
+                    }
+                }
+                for tipo_id in &det.contencion[1..] {
+                    let Some(s) = idx.get(tipo_id.as_str()) else { continue };
+                    let nombre = ultimo_segmento(&s.name);
+                    let metodos = metodos_del_tipo(
+                        graph,
+                        &datos.por_archivo,
+                        &por_nombre,
+                        &datos.tipos,
+                        tipo_id,
+                        &nombre,
+                        &escrito,
+                        id.as_str(),
+                        false,
+                    );
+                    agrega(metodos, &mut info);
+                }
+            }
+            // Rust: un método de `impl Trait for Tipo`. El trait y sus
+            // supertraits ya vienen resueltos en `det`; el método del
+            // trait se busca por contención o por `dueno` resuelto a id.
+            if t.file.ends_with(".rs") {
+                if let Some((owner_id, nombre_tipo)) = &det.dueno_impl {
+                    info.relacionados.insert(owner_id.clone());
+                    // Devolución 3: el tipo de la `impl` encabeza la
+                    // cadena del destino en Rust.
+                    info.cadena.insert(owner_id.clone());
+                    info.nombres_relacionados.insert(nombre_tipo.clone());
+                }
+                for trait_id in &det.traits_rust {
+                    let mut cadena_trait: Vec<String> = vec![trait_id.clone()];
+                    cadena_trait.extend(
+                        ancestros_consulta(&datos.ancestros, graph, trait_id)
+                            .iter()
+                            .cloned(),
+                    );
+                    for tipo_id in &cadena_trait {
+                        info.relacionados.insert(tipo_id.clone());
+                        // Devolución 3: el trait y sus supertraits siguen
+                        // en la cadena del destino.
+                        info.cadena.insert(tipo_id.clone());
+                        if let Some(s) = idx.get(tipo_id.as_str()) {
+                            info.nombres_relacionados.insert(ultimo_segmento(&s.name));
+                        }
+                    }
+                    for tipo_id in &cadena_trait {
+                        let Some(s) = idx.get(tipo_id.as_str()) else { continue };
+                        let nombre = ultimo_segmento(&s.name);
+                        let metodos = metodos_del_tipo(
+                            graph,
+                            &datos.por_archivo,
+                            &por_nombre,
+                            &datos.tipos,
+                            tipo_id,
+                            &nombre,
+                            &escrito,
+                            id.as_str(),
+                            true,
+                        );
+                        agrega(metodos, &mut info);
+                    }
+                }
+            }
+            // Devolución 3: los contenedores cortados de este destino,
+            // de su cadena ya llenada y los métodos directos por tipo.
+            // Devolución 5: con un solo tipo en la cadena no hay nadie
+            // que redefina el contenedor; no hay nada que cortar.
+            if det.cadena.len() > 1 {
+                info.contenedores_cortados = calcular_contenedores_cortados(
+                    graph,
+                    idx,
+                    &datos.metodos_por_tipo,
+                    &datos.ancestros,
+                    &det.cadena,
+                    leer_linea,
+                );
+            }
+        }
+        info.metodos
+            .sort_by(|a, b| a.dueno_nombre.cmp(&b.dueno_nombre).then_with(|| a.id.cmp(&b.id)));
+        out.insert(id.clone(), info);
+    }
+    out
+}
+
+/// T-RUST-19GY: va justo a la base, no despacha a la redefinición:
+/// una llamada `super().m()` (Python: la prueba `sup|` que el grafo
+/// grabó), `super.m()` (TypeScript: el grafo la registra como una
+/// anotación sobre la base, y la línea real grabada trae la forma
+/// escrita), o la ruta de vuelta en `why` cuando la prueba habla.
+///
+/// Devolución 6: el texto se mira por el receptor de la llamada a
+/// este método, no por la línea entera: un comentario final
+/// (`return b.m()  # super().m()`) no vuelve super a la llamada
+/// normal que lo precede. Se recorta primero el comentario de fin
+/// de línea (fuera de comillas) y después solo cuenta un `.m` cuyo
+/// receptor inmediato es `super` (`super.m` en TypeScript) o
+/// `super(...)` (en Python, con o sin argumentos).
+fn es_super_en_via(
+    graph: &Graph,
+    uso: &SymbolUse,
+    origen: Option<&str>,
+    base_id: &str,
+    metodo: &str,
+) -> bool {
+    if let Some(o) = origen {
+        if let Some(sitio) = sitio_de_uso(graph, o, base_id, uso.line) {
+            if sitio.proof.as_deref().is_some_and(|p| p.starts_with("sup|")) {
+                return true;
+            }
+        }
+    }
+    if uso.why.starts_with("super(") {
+        return true;
+    }
+    let texto = uso.text.trim();
+    // Parte de código antes del comentario final de la línea.
+    let mut fin = texto.len();
+    let mut comilla: Option<char> = None;
+    let mut escapar = false;
+    for (i, c) in texto.char_indices() {
+        if escapar {
+            escapar = false;
+            continue;
+        }
+        match comilla {
+            Some(_) if c == '\\' => escapar = true,
+            Some(q) if c == q => comilla = None,
+            Some(_) => {}
+            None if c == '"' || c == '\'' => comilla = Some(c),
+            None if c == '#' => {
+                fin = i;
+                break;
+            }
+            None if c == '/' && texto[i + 1..].starts_with('/') => {
+                fin = i;
+                break;
+            }
+            None => {}
+        }
+    }
+    let codigo = &texto[..fin];
+    let aguja = format!(".{metodo}");
+    // El receptor es `super` como token completo: el carácter
+    // anterior no es de identificador ni un punto.
+    let es_super_token = |cabeza: &str| -> bool {
+        let Some(cabeza) = cabeza.strip_suffix("super") else {
+            return false;
+        };
+        !cabeza
+            .chars()
+            .last()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.')
+    };
+    codigo.match_indices(&aguja).any(|(i, _)| {
+        let tras = &codigo[i + aguja.len()..];
+        if tras
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+        {
+            return false;
+        }
+        let antes = codigo[..i].trim_end();
+        if es_super_token(antes) {
+            return true;
+        }
+        if !antes.ends_with(')') {
+            return false;
+        }
+        // El `(` que abre el paréntesis final del receptor, contando
+        // hacia atrás: en `super(...)` la cabeza es `super`.
+        let mut profundidad = 0i32;
+        let mut apertura = None;
+        for (j, ch) in antes.char_indices().rev() {
+            match ch {
+                ')' => profundidad += 1,
+                '(' => {
+                    profundidad -= 1;
+                    if profundidad == 0 {
+                        apertura = Some(j);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        apertura.is_some_and(|j| es_super_token(antes[..j].trim_end()))
+    })
+}
+
+/// T-RUST-19GY: el receptor de esta llamada ya se resolvió a un
+/// tipo concreto del proyecto que no puede ser el destino (ni su
+/// base, ni una subclase suya): la llamada no llega a la
+/// redefinición buscada. Sin sitio grabado, sin tipo de receptor o
+/// con un tipo fuera del proyecto no se excluye nada: no hay con
+/// qué afirmar la otra clase. Una ruta `<Tipo as Trait>::m`
+/// calificada a otro tipo tampoco llega (la del propio destino
+/// sería uso firme directo, no de la base). Una construcción exacta
+/// de la base (devolución 2) tampoco llega: el objeto es la base.
+#[allow(clippy::too_many_arguments)]
+fn receptor_puede_llegar(
+    graph: &Graph,
+    tipos_por_nombre: &BTreeMap<String, Vec<&crate::graph::Symbol>>,
+    origen: Option<&str>,
+    base_id: &str,
+    linea: u32,
+    relacionados: &BTreeSet<String>,
+    nombres_relacionados: &BTreeSet<String>,
+) -> bool {
+    let Some(o) = origen else { return false };
+    let Some(sitio) = sitio_de_uso(graph, o, base_id, linea) else {
+        return true;
+    };
+    if sitio.resolution == "trait" {
+        return true;
+    }
+    // T-RUST-19GY devolución 2: el objeto salió solo de construcciones
+    // escritas de esta misma clase (`x = Base()`); nunca corre la
+    // redefinición de una subclase.
+    if sitio.exact_construction {
+        return false;
+    }
+    if let Some(prueba) = sitio.proof.as_deref() {
+        // T-RUST-19GY: `Base.m(...)` escrita con la clase — va justo
+        // a ese método, no despacha a la redefinición de una
+        // subclase (en Python es la llamada sin ligar; el grafo la
+        // marca `cls|`).
+        if prueba.starts_with("cls|") {
+            return false;
+        }
+        if let Some(resto) = prueba.strip_prefix("path|") {
+            if let Some((cabeza, _)) = resto.split_once(" as ") {
+                let tipo = ultimo_segmento(cabeza.trim_start_matches('<').trim());
+                return nombres_relacionados.contains(&tipo);
+            }
+            return true;
+        }
+    }
+    let Some(rt) = sitio
+        .receiver_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+    else {
+        return true;
+    };
+    let mut limpio = rt;
+    loop {
+        let siguiente = limpio
+            .trim_start_matches('&')
+            .trim_start()
+            .strip_prefix("dyn ")
+            .or_else(|| limpio.trim_start_matches('&').trim_start().strip_prefix("impl "))
+            .unwrap_or_else(|| limpio.trim_start_matches('&').trim_start());
+        if siguiente == limpio {
+            break;
+        }
+        limpio = siguiente;
+    }
+    let nombre = ultimo_segmento(limpio);
+    if nombre.is_empty() || nombres_relacionados.contains(&nombre) {
+        return true;
+    }
+    match tipos_por_nombre.get(&nombre) {
+        None => true,
+        Some(candidatos) => candidatos.iter().any(|c| relacionados.contains(&c.id)),
+    }
+}
+
 /// One [`SymbolTarget`] per id in `ids` (T-RUST-19EV): state plus its own
 /// uses, from the reverse index [`reverse_firm_uses`] /
 /// [`reverse_ambiguous_uses`] — so the distinct files here count the
@@ -3962,8 +5253,40 @@ where
         }
     }
     let prueba = leer_linea.map(|leer| PruebaDeUso { leer, nombres: &nombres });
-    let (firm, import_only) = reverse_firm_uses(graph, cfg, test_sym, Some(ids), prueba.as_ref());
+    // T-RUST-19GY: las bases que cada destino redefine, del grafo ya
+    // leído; sus usos firmes se piden en el mismo índice inverso
+    // que los del destino (la MISMA función, sin otro resolvedor).
+    let bases = bases_de_destinos(graph, &idx, ids, leer_linea);
+    let mut buscados: BTreeSet<String> = ids.clone();
+    for info in bases.values() {
+        for m in &info.metodos {
+            buscados.insert(m.id.clone());
+        }
+    }
+    let (firm, import_only) =
+        reverse_firm_uses(graph, cfg, test_sym, Some(&buscados), prueba.as_ref());
     let ambiguous = reverse_ambiguous_uses(graph, cfg, test_sym, Some(ids), prueba.as_ref());
+    // Devolución 5: esas tablas solo se usan para filtrar filas de un
+    // método base; sin ninguna fila firme en ellos no se arman.
+    let hay_que_filtrar = bases.values().any(|info| {
+        info.metodos
+            .iter()
+            .any(|m| firm.get(&m.id).is_some_and(|filas| !filas.is_empty()))
+    });
+    let mut tipos_por_nombre: BTreeMap<String, Vec<&crate::graph::Symbol>> = BTreeMap::new();
+    // Devolución 3: por archivo y tipos, para el dueño del método que
+    // contiene una llamada sobre el propio objeto.
+    let mut por_archivo_origen: BTreeMap<&str, Vec<&crate::graph::Symbol>> = BTreeMap::new();
+    let mut tipos_origen: Vec<&crate::graph::Symbol> = Vec::new();
+    if hay_que_filtrar {
+        for s in &graph.symbols {
+            por_archivo_origen.entry(s.file.as_str()).or_default().push(s);
+            if es_tipo_en_vistas(s) {
+                tipos_por_nombre.entry(ultimo_segmento(&s.name)).or_default().push(s);
+                tipos_origen.push(s);
+            }
+        }
+    }
     ids.iter()
         .filter_map(|id| {
             let s = idx.get(id)?;
@@ -3990,6 +5313,107 @@ where
                 .filter(|u| u.product && u.via.is_empty())
                 .map(|u| u.file.as_str())
                 .collect();
+            // T-RUST-19GY: los usos firmes de cada método base que
+            // pueden despachar aquí, con los filtros del ticket:
+            // fuera los enlaces de contención y los sintéticos (el
+            // tipo que mantiene vivo a su método no es una llamada),
+            // los `super().m()`/`super.m()` y las rutas calificadas
+            // a otro tipo (van justo a la base), los usos por
+            // constante (nombran la función base exacta, como el
+            // conteo ya los aparta) y los de receptor ya resuelto a
+            // otra clase concreta que no puede llegar aquí, y (devolución
+            // 3) las del propio objeto cuyo contenedor está cortado en
+            // la cadena del destino. Una llamada a `B.m` en una cadena
+            // A→B→C sale solo en la entrada de B: es el uso firme de B,
+            // no de A.
+            let mut reached_via: Vec<ReachedVia> = Vec::new();
+            if let Some(info) = bases.get(id) {
+                for mb in &info.metodos {
+                    let Some(filas) = firm.get(&mb.id) else { continue };
+                    let mut via_uses: Vec<SymbolUse> = Vec::new();
+                    for x in filas {
+                        if !x.u.via.is_empty() || x.u.module_ref {
+                            continue;
+                        }
+                        let Some(origen) = x.origin.as_deref() else { continue };
+                        if only_a_link(graph, &idx, origen, &mb.id) {
+                            continue;
+                        }
+                        // La fila del propio tipo base (su clase
+                        // contiene al método) no es una llamada,
+                        // salvo que traiga un sitio de llamada real
+                        // en su línea: en TypeScript el constructor
+                        // no es símbolo y sus llamadas salen del
+                        // símbolo de la clase (devolución 4).
+                        let es_contenedor = mb.dueno.as_deref() == Some(origen)
+                            || idx.get(origen).is_some_and(|o| {
+                                es_tipo_en_vistas(o)
+                                    && o.file == mb.file
+                                    && o.line <= mb.line
+                                    && o.end >= mb.line
+                                    && o.end > 0
+                            });
+                        let llamada_real = sitio_de_uso(graph, origen, &mb.id, x.u.line)
+                            .is_some_and(|s| s.strong && !s.not_call);
+                        if es_contenedor && !llamada_real {
+                            continue;
+                        }
+                        if es_super_en_via(graph, &x.u, Some(origen), &mb.id, &mb.escrito) {
+                            continue;
+                        }
+                        if !receptor_puede_llegar(
+                            graph,
+                            &tipos_por_nombre,
+                            Some(origen),
+                            &mb.id,
+                            x.u.line,
+                            &info.relacionados,
+                            &info.nombres_relacionados,
+                        ) {
+                            continue;
+                        }
+                        // Devolución 3: una llamada sobre el propio
+                        // objeto (prueba con segmento `propio`) cuyo
+                        // método contenedor está redefinido en la
+                        // cadena del destino sin llegar a la versión
+                        // de la dueña nunca corre sobre el destino.
+                        // Sobre otro objeto la marca no viene y la
+                        // llamada no cambia; sin dueño afirmable del
+                        // contenedor tampoco se corta nada.
+                        let es_propio = sitio_de_uso(graph, origen, &mb.id, x.u.line)
+                            .and_then(|s| s.proof.as_deref())
+                            .is_some_and(|p| p.split('|').any(|seg| seg == "propio"));
+                        if es_propio {
+                            if let Some(sym_origen) = idx.get(origen) {
+                                if let Some(owner_id) = dueno_id_de(
+                                    graph,
+                                    &por_archivo_origen,
+                                    &tipos_origen,
+                                    sym_origen,
+                                ) {
+                                    let clave =
+                                        (owner_id, ultimo_segmento(&sym_origen.name));
+                                    if info.contenedores_cortados.contains(&clave) {
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                        via_uses.push(x.u.clone());
+                    }
+                    if !via_uses.is_empty() {
+                        let total = via_uses.len();
+                        reached_via.push(ReachedVia {
+                            symbol: mb.escrito.clone(),
+                            owner: mb.dueno_nombre.clone(),
+                            file: mb.file.clone(),
+                            line: mb.line,
+                            uses: via_uses,
+                            total,
+                        });
+                    }
+                }
+            }
             Some(SymbolTarget {
                 symbol: s.name.clone(),
                 file: s.file.clone(),
@@ -4000,6 +5424,7 @@ where
                 firm_users_production: firm_prod.len(),
                 uses,
                 ambiguous_uses,
+                reached_via,
                 linked: part(true),
                 import_only: import_only.get(id).cloned().unwrap_or_default(),
                 name_mentions: None,

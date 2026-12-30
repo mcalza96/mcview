@@ -331,8 +331,39 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
                 st.uses.iter().filter(|u| u.same_file).collect();
             let external: Vec<&mcview_views::orient::SymbolUse> =
                 st.uses.iter().filter(|u| !u.same_file).collect();
-            if st.uses.is_empty() && st.ambiguous_uses.is_empty() {
+            // T-RUST-19GY: llamadas firmes al método de una base
+            // que pueden despachar a esta redefinición o
+            // implementación. No son usos firmes de este símbolo: van
+            // después de ellos, y con ellas nunca se dice
+            // «nobody uses».
+            let imprimir_via = |st: &mcview_views::orient::SymbolTarget| {
+                for v in &st.reached_via {
+                    let uno = if v.total == 1 { "call" } else { "calls" };
+                    let dueno = if v.owner.is_empty() {
+                        display(&v.symbol)
+                    } else {
+                        format!("{}.{}", display(&v.owner), display(&v.symbol))
+                    };
+                    println!(
+                        "    reached through {} ({}:{}): {} {uno} can run this override:",
+                        display(&dueno),
+                        display(&v.file),
+                        v.line,
+                        v.total
+                    );
+                    for u in v.uses.iter().take(TOPE_USOS) {
+                        println!("      {}", uso_linea(u));
+                    }
+                    if v.uses.len() > TOPE_USOS {
+                        println!("      … and {} more", v.uses.len() - TOPE_USOS);
+                    }
+                }
+            };
+            if st.uses.is_empty() && st.ambiguous_uses.is_empty() && st.reached_via.is_empty() {
                 println!("    firm uses: none — nobody uses this symbol.");
+            } else if st.uses.is_empty() && !st.reached_via.is_empty() {
+                println!("    firm uses: none written on this class.");
+                imprimir_via(st);
             } else if st.uses.is_empty() {
                 println!("    firm uses: none — only the ambiguous ones below.");
             } else {
@@ -365,6 +396,11 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
                             same.len() - TOPE_USOS
                         );
                     }
+                }
+                // T-RUST-19GY: con usos firmes propios, la sección
+                // por la base sale igual, después de ellos.
+                if !st.reached_via.is_empty() {
+                    imprimir_via(st);
                 }
             }
             if !st.ambiguous_uses.is_empty() {

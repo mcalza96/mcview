@@ -3,26 +3,82 @@
 
 use crate::{DeferredReceiver, ReceiverStep};
 use serde::{de::Error, Deserialize, Deserializer, Serializer};
-
-type Row<S> = (u32, S, S, Vec<Vec<S>>);
+use serde::ser::{Serialize, SerializeSeq};
 
 /// Written after a return that is not unwrapped.
 const WRAPPED: &str = "w";
+/// T-RUST-19GY devolución 2: quinto elemento de la fila solo cuando
+/// `exact_construction` es verdadera; sin él la fila es la de siempre.
+const EXACTA: &str = "ctor";
+
+/// Una fila como secuencia de 4 elementos, o de 5 si lleva la marca.
+struct Fila<'a>(&'a DeferredReceiver);
+
+impl Serialize for Fila<'_> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let d = self.0;
+        let mut seq = s.serialize_seq(Some(4 + d.exact_construction as usize))?;
+        seq.serialize_element(&d.line)?;
+        seq.serialize_element(&d.method)?;
+        seq.serialize_element(&d.receiver)?;
+        seq.serialize_element(&d.steps.iter().map(write).collect::<Vec<_>>())?;
+        if d.exact_construction {
+            seq.serialize_element(EXACTA)?;
+        }
+        seq.end()
+    }
+}
+
+/// Fila leída: acepta la forma vieja de 4 y la nueva de 5.
+struct FilaLeida(DeferredReceiver);
+
+impl<'de> Deserialize<'de> for FilaLeida {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Visita;
+        impl<'de> serde::de::Visitor<'de> for Visita {
+            type Value = FilaLeida;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("una fila [línea, método, receptor, pasos]")
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let line: u32 = seq.next_element()?.ok_or_else(|| A::Error::custom("fila"))?;
+                let method: String = seq.next_element()?.ok_or_else(|| A::Error::custom("fila"))?;
+                let receiver: String =
+                    seq.next_element()?.ok_or_else(|| A::Error::custom("fila"))?;
+                let pasos: Vec<Vec<String>> =
+                    seq.next_element()?.ok_or_else(|| A::Error::custom("fila"))?;
+                let marca: Option<String> = seq.next_element()?;
+                let exact_construction = match marca.as_deref() {
+                    None => false,
+                    Some(EXACTA) => true,
+                    Some(_) => return Err(A::Error::custom("marca")),
+                };
+                let steps = pasos
+                    .into_iter()
+                    .map(|p| read(p).ok_or_else(|| A::Error::custom("step")))
+                    .collect::<Result<_, _>>()?;
+                Ok(FilaLeida(DeferredReceiver {
+                    line,
+                    method,
+                    receiver,
+                    steps,
+                    exact_construction,
+                }))
+            }
+        }
+        d.deserialize_seq(Visita)
+    }
+}
 
 pub fn serialize<S: Serializer>(rows: &[DeferredReceiver], s: S) -> Result<S::Ok, S::Error> {
-    s.collect_seq(rows.iter().map(|d| -> Row<String> {
-        (d.line, d.method.clone(), d.receiver.clone(), d.steps.iter().map(write).collect())
-    }))
+    s.collect_seq(rows.iter().map(Fila))
 }
 
 pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<DeferredReceiver>, D::Error> {
-    Vec::<Row<String>>::deserialize(d)?
-        .into_iter()
-        .map(|(line, method, receiver, steps)| {
-            let steps = steps.into_iter().map(|s| read(s).ok_or_else(|| D::Error::custom("step")));
-            Ok(DeferredReceiver { line, method, receiver, steps: steps.collect::<Result<_, _>>()? })
-        })
-        .collect()
+    Vec::<FilaLeida>::deserialize(d)?.into_iter().map(|f| Ok(f.0)).collect()
 }
 
 fn write(step: &ReceiverStep) -> Vec<String> {
@@ -90,10 +146,25 @@ mod tests {
             ReceiverStep::FreeReturn { name: t("make"), module: t("shop"), unwrapped: true },
             ReceiverStep::Super { owner: t("Mezcla"), owner_path: t("Mezcla") },
         ];
-        let row = DeferredReceiver { line: 7, method: t("keep"), receiver: t("\"x\""), steps };
+        let row = DeferredReceiver {
+            line: 7,
+            method: t("keep"),
+            receiver: t("\"x\""),
+            steps,
+            exact_construction: true,
+        };
         let facts = TypeFacts { deferred_receivers: vec![row], ..TypeFacts::default() };
         let text = serde_json::to_string(&facts).unwrap();
         assert_eq!(serde_json::from_str::<TypeFacts>(&text).unwrap(), facts);
+    }
+
+    #[test]
+    fn una_fila_vieja_sin_marca_lee_como_no_exacta() {
+        let text = r#"{"deferred_receivers":[[1,"m","x",[["t","Caja","m::Caja"]]]]}"#;
+        let facts: TypeFacts = serde_json::from_str(text).unwrap();
+        assert_eq!(facts.deferred_receivers[0].exact_construction, false);
+        // Y al escribirla no lleva el quinto elemento, como antes.
+        assert_eq!(serde_json::to_string(&facts).unwrap(), text);
     }
 
     #[test]

@@ -215,6 +215,13 @@ fn a_views_graph() -> Graph {
             .iter()
             .map(|(k, v)| (k.clone(), set_to_vec(v)))
             .collect(),
+        // T-RUST-19GY devolución 1: la herencia real, como en
+        // `to_views_graph`.
+        bases_directas: g
+            .bases_directas
+            .iter()
+            .map(|(k, v)| (k.clone(), set_to_vec(v)))
+            .collect(),
         symmod: g.symmod.clone(),
         crate_names: g.crate_names.clone(),
         analyzed_files: g.analyzed_files.iter().cloned().collect(),

@@ -27,6 +27,8 @@ const NADA: &str = "None";
 /// afirma nada con esa anotación.
 const TOPE_MARCAS: usize = 8;
 const TOPE_PROFUNDIDAD: usize = 8;
+/// T-RUST-19HC: una fábrica conserva sus retornos si son de 2 a 8 clases.
+const TOPE_VARIOS: usize = 8;
 
 /// ¿Trae `t` una marca de contenedor al principio (`[]` o `{}`)?
 fn empieza_contenedor(t: &str) -> bool {
@@ -52,6 +54,33 @@ fn declarable(t: &str) -> bool {
     }
     let nombre = core.rsplit("::").next().unwrap_or(core);
     nombre != "Any" && nombre != "object" && nombre != "..."
+}
+
+/// T-RUST-19HC: un tipo de retorno que puede ser una de varias clases del
+/// proyecto: declarable, sin contenedor, sin `[]`/`()`, con cabeza en
+/// mayúscula (la convención de clase de `ctor_de`); `Self` no entra
+/// (el `return self` inferido ya llega con el nombre de su clase).
+fn tipo_varios_elegible(t: &str) -> bool {
+    if !declarable(t) || empieza_contenedor(t) {
+        return false;
+    }
+    let sin_llamada = t.strip_suffix("()").unwrap_or(t);
+    let cabeza = sin_llamada.rsplit("::").next().unwrap_or(sin_llamada);
+    // Vuelta 3: `_Azul` cuenta como clase: se saltan los `_` iniciales.
+    cabeza != "Self"
+        && cabeza
+            .trim_start_matches('_')
+            .chars()
+            .next()
+            .is_some_and(char::is_uppercase)
+}
+
+/// T-RUST-19HC: decoradores que no cambian el retorno (solo el acceso
+/// al método); cualquier otro deja la función como hasta hoy.
+fn decoradores_que_conservan(decoradores: &[&str]) -> bool {
+    decoradores
+        .iter()
+        .all(|d| matches!(d.rsplit('.').next(), Some("staticmethod" | "classmethod")))
 }
 
 /// Un tipo ya escrito tal cual (`escribir`), normalizado: el
@@ -161,6 +190,13 @@ pub(crate) fn tipos_python(raiz: Node, src: &str) -> TypeFacts {
             p.out.retorno(line, &nombre, "", tipo);
         }
     }
+    // T-RUST-19HC vuelta 2: una fila por clase de cada alias de
+    // unión de módulo que siga en pie.
+    for (nombre, (line, tipos)) in std::mem::take(&mut p.alias_varios) {
+        for tipo in tipos {
+            p.out.retorno(line, &nombre, "", tipo);
+        }
+    }
     for ((dueno, campo), valor) in std::mem::take(&mut p.campos) {
         if let Some(tipo) = valor {
             p.out.campo(&dueno, "", &campo, tipo);
@@ -170,6 +206,7 @@ pub(crate) fn tipos_python(raiz: Node, src: &str) -> TypeFacts {
     TypeFacts {
         decl_fields: p.out.decl_fields,
         fn_returns: p.out.fn_returns,
+        fn_returns_concretos: p.out.fn_returns_concretos,
         deferred_receivers: p.out.deferred_receivers,
         method_owners: p.metodos,
     }
@@ -196,6 +233,18 @@ struct Funcion {
     retorno: Visto,
     /// Algún `return` devuelve algo que no es `self`.
     otro: bool,
+    /// T-RUST-19HC: tipos distintos que devuelven los `return` con
+    /// valor legibles como clase del proyecto, en orden de aparición.
+    devueltos: Vec<String>,
+    /// T-RUST-19HC: algún `return` con valor no se leyó así (o hubo
+    /// más de `TOPE_VARIOS`): la lista no vale y manda la regla de hoy.
+    confuso: bool,
+    /// T-RUST-19HC vuelta 2: el tipo único declarado (`-> Pintor`),
+    /// si lo hay y no es `Self`; con él, las clases concretas de
+    /// `devueltos` viajan en la lista aparte de concretas.
+    declarada: Option<String>,
+    /// Algún `yield`: lo que sale no es el retorno de la función.
+    genera: bool,
 }
 
 /// Lo que se ha visto de un valor: nada, un tipo, o dos que no coinciden.
@@ -249,6 +298,11 @@ struct Pase<'a> {
     retornos_escritos: HashMap<String, String>,
     /// El primer argumento de `super()` en cada clase abierta.
     bases: HashMap<String, Option<String>>,
+    /// T-RUST-19HC vuelta 2: alias de unión de nivel de módulo
+    /// (`Alguno = Rojo | Verde`): nombre → (línea, clases ya
+    /// resueltas en este archivo). Se emiten al final como filas
+    /// del nombre, igual que las variables de módulo.
+    alias_varios: BTreeMap<String, (u32, Vec<String>)>,
     metodos: Vec<MethodOwner>,
     out: Tipos,
 }
@@ -393,17 +447,12 @@ impl<'a> receptor::Visita<'a> for Pase<'a> {
             "yield" => {
                 if let Some(f) = self.funcion_abierta() {
                     f.escrita = true;
+                    f.genera = true;
                 }
             }
             "return_statement" => {
-                let Some(v) = nombrados(n).into_iter().next().filter(|v| v.kind() != "none") else {
-                    return;
-                };
-                let tipo = self.expresion(v, HONDO).and_then(|c| receptor::escribir(&c));
-                let yo = self.texto(v) == "self";
-                if let Some(f) = self.funcion_abierta() {
-                    f.retorno.sumar(tipo);
-                    f.otro |= !yo;
+                if let Some(v) = nombrados(n).into_iter().next() {
+                    self.registrar_retorno(v);
                 }
             }
             k if es_comprension(k) => {
@@ -551,6 +600,65 @@ impl<'a> Pase<'a> {
         let mut lector = Lector { resto: self.texto(n) };
         let tipo = self.union(&mut lector, 0)?;
         lector.pieza().is_none().then_some(tipo)
+    }
+
+    /// T-RUST-19HC: una unión de 2 a 8 clases del proyecto escrita como
+    /// retorno (`A | B`, `A | B | None` o `Union[A, B]`). Cada parte
+    /// debe leerse con [`tipo_varios_elegible`]; si no, `None` y la
+    /// función queda como hasta hoy (sin `FnReturn`).
+    fn anotacion_varios(&self, n: Node) -> Option<Vec<String>> {
+        let texto = self.texto(n).trim().trim_matches(|c| c == '"' || c == '\'');
+        let mut partes: Vec<String> = Vec::new();
+        let suma = |t: String, partes: &mut Vec<String>| {
+            if t != NADA && !partes.contains(&t) {
+                partes.push(t);
+            }
+        };
+        let es_union = texto
+            .find('[')
+            .filter(|_| texto.ends_with(']'))
+            .is_some_and(|i| texto[..i].trim().rsplit('.').next() == Some("Union"));
+        if es_union {
+            let inicio = texto.find('[').unwrap();
+            let dentro = &texto[inicio + 1..texto.len() - 1];
+            let mut prof = 0i32;
+            let mut desde = 0usize;
+            let mut cortes: Vec<&str> = Vec::new();
+            for (i, c) in dentro.char_indices() {
+                match c {
+                    '[' | '(' | '<' => prof += 1,
+                    ']' | ')' | '>' => prof -= 1,
+                    ',' if prof == 0 => {
+                        cortes.push(&dentro[desde..i]);
+                        desde = i + 1;
+                    }
+                    _ => {}
+                }
+            }
+            cortes.push(&dentro[desde..]);
+            for corte in cortes {
+                let mut lector = Lector { resto: corte };
+                let t = self.atomo(&mut lector, 0)?;
+                if lector.pieza().is_some() {
+                    return None;
+                }
+                suma(t, &mut partes);
+            }
+        } else {
+            let mut lector = Lector { resto: texto };
+            loop {
+                suma(self.atomo(&mut lector, 0)?, &mut partes);
+                if !lector.toma('|') {
+                    break;
+                }
+            }
+            if lector.pieza().is_some() {
+                return None;
+            }
+        }
+        ((2..=TOPE_VARIOS).contains(&partes.len())
+            && partes.iter().all(|t| tipo_varios_elegible(t)))
+        .then_some(partes)
     }
 
     /// `A | None` es `A`; dos tipos distintos no son uno.
@@ -747,6 +855,11 @@ impl<'a> Pase<'a> {
 
     fn llamada(&self, n: Node<'a>, hondo: u8) -> Option<Cadena> {
         let funcion = n.child_by_field_name("function")?;
+        // T-RUST-19HC: `elige(k)(…)` llama lo que devuelve `elige(k)`;
+        // el grafo solo lo lee si eso es una fábrica de varias clases.
+        if funcion.kind() == "call" {
+            return receptor::construccion(self.expresion(funcion, hondo)?);
+        }
         if funcion.kind() == "attribute" {
             return receptor::retorno(
                 self.expresion(funcion.child_by_field_name("object")?, hondo)?,
@@ -1033,6 +1146,23 @@ impl<'a> Pase<'a> {
             Some(Cuerpo::Clase(_)) => self.anotar_campo(nombre, cadena, &origen),
             Some(Cuerpo::Funcion(_)) => self.ligar_local(nombre, cadena, &origen),
             None => {
+                // T-RUST-19HC vuelta 2: alias de unión de módulo
+                // (`Alguno = Rojo | Verde`, `Union[...]`): se guarda
+                // entero y se emite al final como las variables; una
+                // reasignación de otro tipo lo borra (abajo).
+                if n.child_by_field_name("type").is_none() {
+                    if let Some(tipos) =
+                        valor.and_then(|v| self.anotacion_varios(v))
+                    {
+                        let clave = nombre.to_owned();
+                        self.alias_varios
+                            .insert(clave.clone(), (linea(n), tipos));
+                        self.variables.insert(clave.clone(), (linea(n), None));
+                        self.variables_declaradas.remove(&clave);
+                        return;
+                    }
+                }
+                self.alias_varios.remove(nombre);
                 if cadena.as_deref() == Some(&receptor::raiz(NADA)[..]) {
                     return;
                 }
@@ -1243,14 +1373,29 @@ impl<'a> Pase<'a> {
                 });
             }
         }
+        // T-RUST-19HC: unión anotada de varias clases. Como en lo
+        // inferido, solo sin decoradores que cambien el retorno y sin
+        // `async` (el receptor sería la corrutina, no su resultado).
+        let varios = (decoradores_que_conservan(&decoradores)
+            && !self.texto(n).trim_start().starts_with("async"))
+            .then(|| escrito.and_then(|t| self.anotacion_varios(t)))
+            .flatten();
         if let Some(tipo) = &tipo {
             let mismo = escrito.is_some_and(|t| receptor::nombra(self.texto(t), "Self"));
             self.anotar_retorno(n, nombre, &clase, &decoradores, tipo.clone(), mismo);
+        } else if let Some(tipos) = &varios {
+            self.anotar_retornos_varios(n, nombre, &clase, tipos, false);
         } else if clase.is_none() && !self.cuerpos.is_empty() {
             self.ambitos.ligar(nombre, None);
         }
+        // T-RUST-19HC vuelta 2: con un tipo único declarado (no
+        // `Self`), las clases concretas que devuelva el cuerpo
+        // viajarán con él al salir (ver `salir_funcion`).
+        let mismo_self =
+            escrito.is_some_and(|t| receptor::nombra(self.texto(t), "Self"));
         self.cuerpos.push(Cuerpo::Funcion(Funcion {
             escrita: escrito.is_some(),
+            declarada: tipo.clone().filter(|_| !mismo_self),
             ..Funcion::default()
         }));
         self.locales_declarados.push(HashMap::new());
@@ -1326,6 +1471,52 @@ impl<'a> Pase<'a> {
         }
     }
 
+    /// Un `return` de la función abierta. T-RUST-19HC vuelta 2:
+    /// `return Rojo() if c else Verde()` cuenta como dos `return`
+    /// (cada rama por su lado); un paréntesis se abre. `return None`
+    /// no cuenta ni envenena, como hasta hoy; cualquier otro valor
+    /// que no se lea como clase del proyecto invalida la lista
+    /// entera de devueltos (como hoy).
+    fn registrar_retorno(&mut self, v: Node<'a>) {
+        match v.kind() {
+            "none" => return,
+            "conditional_expression" => {
+                let partes = nombrados(v);
+                for rama in [partes.first(), partes.get(2)] {
+                    if let Some(rama) = rama {
+                        self.registrar_retorno(*rama);
+                    }
+                }
+                return;
+            }
+            "parenthesized_expression" => {
+                if let Some(dentro) = nombrados(v).into_iter().next() {
+                    self.registrar_retorno(dentro);
+                }
+                return;
+            }
+            _ => {}
+        }
+        let tipo = self.expresion(v, HONDO).and_then(|c| receptor::escribir(&c));
+        let yo = self.texto(v) == "self";
+        if let Some(f) = self.funcion_abierta() {
+            match &tipo {
+                Some(t) if t == NADA => {}
+                Some(t) if tipo_varios_elegible(t) => {
+                    if !f.devueltos.contains(t) {
+                        f.devueltos.push(t.clone());
+                        if f.devueltos.len() > TOPE_VARIOS {
+                            f.confuso = true;
+                        }
+                    }
+                }
+                _ => f.confuso = true,
+            }
+            f.retorno.sumar(tipo);
+            f.otro |= !yo;
+        }
+    }
+
     fn anotar_retorno(
         &mut self,
         n: Node<'a>,
@@ -1349,6 +1540,45 @@ impl<'a> Pase<'a> {
         }
     }
 
+    /// T-RUST-19HC: una fila `FnReturn` por clase devuelta, con el
+    /// mismo dueño que [`anotar_retorno`] para un solo tipo. Una
+    /// función anidada (sin símbolo de módulo) no emite nada, como hoy.
+    /// Con `concretos` cada fila además se copia a la lista aparte
+    /// de concretas (vuelta 3): son las clases que devuelve el
+    /// cuerpo junto al tipo declarado, sin tocar `wrapped`.
+    fn anotar_retornos_varios(
+        &mut self,
+        n: Node<'a>,
+        nombre: &str,
+        clase: &Option<Option<String>>,
+        tipos: &[String],
+        concretos: bool,
+    ) {
+        let emite = |yo: &mut Self, dueno: &str, tipo: &String| {
+            yo.out.retorno(linea(n), nombre, dueno, tipo.clone());
+            if concretos {
+                if let Some(r) = yo.out.fn_returns.last() {
+                    let r = r.clone();
+                    yo.out.fn_returns_concretos.push(r);
+                }
+            }
+        };
+        match clase {
+            Some(Some(dueno)) => {
+                for tipo in tipos {
+                    emite(self, dueno, tipo);
+                }
+            }
+            Some(None) => {}
+            None if self.cuerpos.is_empty() => {
+                for tipo in tipos {
+                    emite(self, "", tipo);
+                }
+            }
+            None => {}
+        }
+    }
+
     fn anotar_campo_de(&mut self, dueno: &str, campo: &str, tipo: String) {
         let clave = (dueno.to_owned(), campo.to_owned());
         let declarada = declarable(&tipo).then(|| tipo.clone());
@@ -1362,16 +1592,61 @@ impl<'a> Pase<'a> {
         self.locales_declarados.pop();
         self.ambitos.cerrar();
         let Some(Cuerpo::Funcion(f)) = self.cuerpos.pop() else { return };
-        let Visto::Tipo(tipo) = f.retorno else { return };
-        if f.escrita || tipo == NADA {
-            return;
-        }
         let nombre = n.child_by_field_name("name").map(|x| self.texto(x)).unwrap_or("");
         let clase = match self.cuerpos.last() {
             Some(Cuerpo::Clase(c)) => Some(c.clone()),
             _ => None,
         };
         let decoradores = self.decoradores(n);
+        // T-RUST-19HC vuelta 2: anotada con un solo tipo (`-> Pintor`)
+        // pero el cuerpo devuelve de 1 a 8 clases concretas legibles:
+        // esas filas viajan en la lista de concretas y la del declarado se reemite la
+        // última, para que el grafo la siga leyendo como hasta hoy
+        // (`valores` pisa con la última) y además sepa las concretas.
+        // Solo donde `anotar_retorno` emite fila (método o módulo);
+        // una anidada queda como hoy.
+        let emite_filas = matches!(clase, Some(Some(_)))
+            || (clase.is_none() && self.cuerpos.is_empty());
+        if emite_filas
+            && !f.genera
+            && !f.confuso
+            && !f.devueltos.is_empty()
+            && f.devueltos.len() <= TOPE_VARIOS
+            && decoradores_que_conservan(&decoradores)
+            && !self.texto(n).trim_start().starts_with("async")
+        {
+            if let Some(declarada) = &f.declarada {
+                self.anotar_retornos_varios(n, nombre, &clase, &f.devueltos, true);
+                let mismo = n
+                    .child_by_field_name("return_type")
+                    .is_some_and(|t| receptor::nombra(self.texto(t), "Self"));
+                self.anotar_retorno(
+                    n,
+                    nombre,
+                    &clase,
+                    &decoradores,
+                    declarada.clone(),
+                    mismo,
+                );
+                return;
+            }
+        }
+        // T-RUST-19HC: todos los `return` con valor leídos como clase
+        // del proyecto (2 a 8, sin decorador que cambie el retorno ni
+        // `async`): una fila por clase. Si no, la regla de siempre.
+        if !f.escrita
+            && !f.confuso
+            && (2..=TOPE_VARIOS).contains(&f.devueltos.len())
+            && decoradores_que_conservan(&decoradores)
+            && !self.texto(n).trim_start().starts_with("async")
+        {
+            self.anotar_retornos_varios(n, nombre, &clase, &f.devueltos, false);
+            return;
+        }
+        let Visto::Tipo(tipo) = f.retorno else { return };
+        if f.escrita || tipo == NADA {
+            return;
+        }
         self.anotar_retorno(n, nombre, &clase, &decoradores, tipo, !f.otro);
     }
 

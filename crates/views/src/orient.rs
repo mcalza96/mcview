@@ -2378,6 +2378,13 @@ pub struct ReachedVia {
     /// `uses.len()`: every call that may reach this override through
     /// this base method (the terminal shows at most 8 rows).
     pub total: usize,
+    /// T-RUST-19HC: true when `symbol`/`owner`/`file`/`line` name a
+    /// factory function (not a base method): the calls reach this
+    /// method only when that function returns this class. Omitted
+    /// from JSON when false, so inheritance entries serialize exactly
+    /// as before.
+    #[serde(default, skip_serializing_if = "es_falso")]
+    pub factory_return: bool,
 }
 
 /// T-RUST-19GT: una función que importa el símbolo dentro de su
@@ -2729,6 +2736,15 @@ fn frase_de_prueba(
         "var" => {
             let owner = partes.next().unwrap_or("");
             rt.map(|t| format!("receiver is {t}{}", dueno_de(owner)))
+        }
+        // T-RUST-19HC: `fab|<sid de la fábrica>` (solo Python): el
+        // receptor sale de esa fábrica y este método llega solo si
+        // devuelve esta clase; no es un método heredado.
+        "fab" => {
+            let sid = partes.next().filter(|s| !s.is_empty())?;
+            let nombre = ultimo_segmento(sid.rsplit(':').next().unwrap_or(sid));
+            (!nombre.is_empty())
+                .then(|| format!("from {nombre}() when it returns this class"))
         }
         // T-RUST-19GB enmienda 2: `ctor|Clase[|prueba]` es el enlace
         // sintético de construcción (`Clase(...)` -> `__init__`): la
@@ -3710,31 +3726,6 @@ where
     (out, out_import)
 }
 
-/// The ambiguous uses of every symbol, indexed by destination: the
-/// weak leftovers `symbol_targets` lists apart (edges and module
-/// references with no firm counterpart), with the same trimming and
-/// ordering. `--impact` counts them on the way; it never follows them.
-fn reverse_ambiguous_uses<F>(
-    graph: &Graph,
-    cfg: &ProjectConfig,
-    test_sym: &F,
-    wanted: Option<&BTreeSet<String>>,
-    prueba: Option<&PruebaDeUso<'_>>,
-) -> BTreeMap<String, Vec<SymbolUse>>
-where
-    F: Fn(&str, u32, &str) -> bool,
-{
-    reverse_ambiguous_uses_detalle(graph, cfg, test_sym, wanted, prueba)
-        .into_iter()
-        .map(|(dest, filas)| {
-            (
-                dest,
-                filas.into_iter().map(|x| x.u).collect::<Vec<SymbolUse>>(),
-            )
-        })
-        .collect()
-}
-
 /// One ambiguous use as `--impact` carries it (T-RUST-19GM): the
 /// row — always with its base line, exactly as `--orient` has
 /// always produced it — plus the using symbol's id (`None` at
@@ -3753,7 +3744,7 @@ struct UsoAmbiguo {
     linea_es_definicion: bool,
 }
 
-/// [`reverse_ambiguous_uses`] keeping the using/destination ids
+/// [`reverse_ambiguous_uses_detalle`] keeping the using/destination ids
 /// and the definition flag. The lines are exactly the ones this
 /// index has always produced (a `call_order` site or the
 /// caller's definition; a table line at module level).
@@ -5210,7 +5201,7 @@ fn receptor_puede_llegar(
 
 /// One [`SymbolTarget`] per id in `ids` (T-RUST-19EV): state plus its own
 /// uses, from the reverse index [`reverse_firm_uses`] /
-/// [`reverse_ambiguous_uses`] — so the distinct files here count the
+/// [`reverse_ambiguous_uses_detalle`] — so the distinct files here count the
 /// brief's `firm_users`, with the same product cut; same-file uses
 /// ride along flagged `same_file`. T-RUST-19EY: indirect uses through
 /// a module-level constant ride along in `uses` flagged with `via`;
@@ -5258,7 +5249,11 @@ where
     }
     let (firm, import_only) =
         reverse_firm_uses(graph, cfg, test_sym, Some(&buscados), prueba.as_ref());
-    let ambiguous = reverse_ambiguous_uses(graph, cfg, test_sym, Some(ids), prueba.as_ref());
+    // T-RUST-19HC: con detalle (origen de cada fila) para apartar los
+    // usos que llegan por una fábrica de varias clases; el resto sale
+    // exactamente como antes.
+    let ambiguous_det =
+        reverse_ambiguous_uses_detalle(graph, cfg, test_sym, Some(ids), prueba.as_ref());
     // Devolución 5: esas tablas solo se usan para filtrar filas de un
     // método base; sin ninguna fila firme en ellos no se arman.
     let hay_que_filtrar = bases.values().any(|info| {
@@ -5291,8 +5286,70 @@ where
                 all.filter(|x| is_link(x) == linked).map(|x| x.u.clone()).collect()
             };
             let uses = part(false);
-            let ambiguous_uses: Vec<SymbolUse> =
-                ambiguous.get(id).cloned().unwrap_or_default();
+            // T-RUST-19HC: los usos ambiguos cuya llamada registrada
+            // lleva la prueba `fab|<sid>` son llamadas a través de una
+            // fábrica de varias clases: salen de `ambiguous_uses` y
+            // van a `reached_via` (abajo), nunca a `uses`. Sin origen
+            // o sin sitio registrado quedan ambiguos, como hoy.
+            let mut ambiguous_uses: Vec<SymbolUse> = Vec::new();
+            let mut fab_uses: BTreeMap<String, Vec<SymbolUse>> = BTreeMap::new();
+            for fila in ambiguous_det.get(id).into_iter().flatten() {
+                // El sitio registrado se busca por origen y destino
+                // (no por la línea de la fila, que a veces es la de la
+                // definición del llamante): si en esa línea hay
+                // sitios, mandan los de la línea; si las fábricas de
+                // los candidatos no coinciden en una sola, duda.
+                let fab = fila.origen.as_deref().and_then(|o| {
+                    let sitios = graph.call_sites.get(o)?;
+                    let con_destino: Vec<&crate::graph::CallSite> = sitios
+                        .iter()
+                        .filter(|s| {
+                            s.targets.iter().any(|t| t == id)
+                                || s.weak_targets.iter().any(|t| t == id)
+                        })
+                        .collect();
+                    if con_destino.is_empty() {
+                        return None;
+                    }
+                    let en_linea: Vec<&&crate::graph::CallSite> = con_destino
+                        .iter()
+                        .filter(|s| s.line == fila.u.line)
+                        .collect();
+                    let base: Vec<&&crate::graph::CallSite> = if en_linea.is_empty() {
+                        con_destino.iter().collect()
+                    } else {
+                        en_linea
+                    };
+                    let mut sids: Vec<String> = Vec::new();
+                    let mut linea_sitio: Option<u32> = None;
+                    for s in &base {
+                        if let Some(p) = s.proof.as_deref() {
+                            if let Some(sid) = p.strip_prefix("fab|") {
+                                if idx.get(sid).is_some() {
+                                    if !sids.iter().any(|x| x == sid) {
+                                        sids.push(sid.to_owned());
+                                    }
+                                    if linea_sitio.is_none() {
+                                        linea_sitio = Some(s.line);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    (sids.len() == 1)
+                        .then(|| (sids.into_iter().next().unwrap(), linea_sitio.unwrap_or(fila.u.line)))
+                });
+                match fab {
+                    Some((sid, linea_sitio))
+                        if !fila.u.module_ref && fila.u.via.is_empty() =>
+                    {
+                        let mut uso = fila.u.clone();
+                        uso.line = linea_sitio;
+                        fab_uses.entry(sid).or_default().push(uso);
+                    }
+                    _ => ambiguous_uses.push(fila.u.clone()),
+                }
+            }
             // T-RUST-19EY: los usos con `via` se listan pero no suman:
             // `firm_users` sigue contando solo la evidencia firme
             // directa (aristas y referencias de módulo), como siempre.
@@ -5403,9 +5460,47 @@ where
                             line: mb.line,
                             uses: via_uses,
                             total,
+                            factory_return: false,
                         });
                     }
                 }
+            }
+            // T-RUST-19HC: las entradas de fábrica, tras las de
+            // herencia, agrupadas por el `sid` exacto de la función
+            // que devuelve varias clases (nunca por nombre pelado).
+            let mut por_archivo_fab: Option<BTreeMap<&str, Vec<&crate::graph::Symbol>>> =
+                None;
+            for (sidfab, usos_fab) in &fab_uses {
+                let Some(m) = idx.get(sidfab.as_str()) else { continue };
+                let total = usos_fab.len();
+                // El dueño de una fábrica-método: el `dueno` publicado
+                // si está (Rust/TS), o la clase que lo contiene
+                // (Python no publica `dueno` de métodos).
+                let owner = match graph.dueno.get(sidfab.as_str()) {
+                    Some(o) => ultimo_segmento(o),
+                    None => {
+                        let por_archivo = por_archivo_fab.get_or_insert_with(|| {
+                            let mut mapa: BTreeMap<&str, Vec<&crate::graph::Symbol>> =
+                                BTreeMap::new();
+                            for s in &graph.symbols {
+                                mapa.entry(s.file.as_str()).or_default().push(s);
+                            }
+                            mapa
+                        });
+                        dueno_inmediato(por_archivo, m)
+                            .map(|s| ultimo_segmento(&s.name))
+                            .unwrap_or_default()
+                    }
+                };
+                reached_via.push(ReachedVia {
+                    symbol: ultimo_segmento(&m.name),
+                    owner,
+                    file: m.file.clone(),
+                    line: m.line,
+                    uses: usos_fab.clone(),
+                    total,
+                    factory_return: true,
+                });
             }
             Some(SymbolTarget {
                 symbol: s.name.clone(),
@@ -5430,7 +5525,7 @@ where
 /// evidence [`reverse_firm_uses`] lists, cut to direct symbol-to-symbol
 /// uses — a module reference (an import or a re-export) and an indirect
 /// `via` use never count as direct — plus the ambiguous uses
-/// [`reverse_ambiguous_uses`] keeps apart. A use from the symbol itself
+/// [`reverse_ambiguous_uses_detalle`] keeps apart. A use from the symbol itself
 /// (recursion) is already gone from both reverse indexes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UseTally {

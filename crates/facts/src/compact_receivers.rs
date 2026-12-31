@@ -96,6 +96,7 @@ fn write(step: &ReceiverStep) -> Vec<String> {
         }
         ReceiverStep::FreeReturn { name, module, unwrapped } => row("r", &[name, module], *unwrapped),
         ReceiverStep::Super { owner, owner_path } => row("s", &[owner, owner_path], true),
+        ReceiverStep::Construct => row("c", &[], true),
     }
 }
 
@@ -119,6 +120,7 @@ fn read(row: Vec<String>) -> Option<ReceiverStep> {
         },
         "r" => ReceiverStep::FreeReturn { name: part()?, module: part()?, unwrapped: part().is_none() },
         "s" => ReceiverStep::Super { owner: part()?, owner_path: part()? },
+        "c" => ReceiverStep::Construct,
         _ => return None,
     })
 }

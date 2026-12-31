@@ -218,6 +218,7 @@ pub(crate) fn tipos_rust<'a>(raiz: Node<'a>, src: &'a str, v: Vista<'a>) -> Type
     TypeFacts {
         decl_fields: p.out.decl_fields,
         fn_returns: p.out.fn_returns,
+        fn_returns_concretos: Vec::new(),
         deferred_receivers: p.out.deferred_receivers,
         method_owners: p.metodos,
     }

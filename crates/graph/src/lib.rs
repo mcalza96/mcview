@@ -5191,8 +5191,9 @@ fn evaluar_cadena(
                 retorno_libre(g, idx, ctx, rets, name, module, *unwrapped, Some(rel))?
             }
             // T-RUST-19GA: solo Python emite este paso, y esta
-            // cadena es la de Rust.
-            Step::Super { .. } => return None,
+            // cadena es la de Rust. T-RUST-19HC: `Construct` también
+            // es solo de Python; aquí no resuelve nada.
+            Step::Super { .. } | Step::Construct => return None,
         });
     }
     cur
@@ -5234,7 +5235,11 @@ fn tipo_de_receptor_diferido(
                 resoluciones.insert(match d.steps.first() {
                     Some(Step::Root { .. } | Step::Super { .. }) => "annotation",
                     Some(Step::Field { .. }) => "field",
-                    Some(Step::FreeReturn { .. } | Step::MethodReturn { .. }) => "return",
+                    Some(
+                        Step::FreeReturn { .. }
+                        | Step::MethodReturn { .. }
+                        | Step::Construct,
+                    ) => "return",
                     Some(Step::AssocReturn {
                         owner,
                         owner_path,
@@ -10024,11 +10029,13 @@ fn emitir_receptor(
     let destinos = sym_ids(idx, d.metodos.clone());
     if !destinos.is_empty() {
         let cuota = fuerza / destinos.len() as f64;
-        let firme = idx.one_destination(&destinos);
+        // T-RUST-19HC: una llamada a través de una fábrica de varias
+        // clases nunca es firme, aunque una sola define el método.
+        let firme = idx.one_destination(&destinos) && d.fabrica.is_none();
         out.begin_site(
             nombre,
             d.origen,
-            Some(d.tipo.clone()),
+            if d.fabrica.is_some() { None } else { Some(d.tipo.clone()) },
             d.prueba.clone(),
             d.exact_construction,
         );

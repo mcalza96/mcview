@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.11] - 2026-12-31
+
+`--orient` of a function answers only for the function, MCP answers are shorter, and
+`mcview update` renews the opencode plugin.
+
+These changes were checked against real projects and with tests, not with agents:
+no saving in tokens per task, cost or time is claimed. Measured one change at a time,
+`--orient` took up to about 9% longer. The first run after updating rebuilds the cache.
+
+### Added
+
+- `--orient` on a method that overrides one from a base class or trait lists the calls
+  that can reach it through the base, with file and line (`reached_via` in JSON), apart
+  from its firm users. Python, TypeScript and Rust.
+- Python `--orient` follows functions that return one of several project classes
+  (`factory_return: true` in `reached_via`). They never count as firm uses.
+
+### Changed
+
+- `--orient` of a function no longer repeats the brief of its whole file, in the terminal
+  and in the default MCP answer: the file is reduced to its counts, with how to ask for
+  the rest. `--json`, `full: true`, `--impact` and questions about a file, module or
+  folder are unchanged.
+- MCP answers that were pretty-printed carry no indentation: the same JSON value with
+  24% to 34% fewer tokens in the most used ones (`o200k_base` tokenizer).
+
+### Fixed
+
+- `mcview update` renews the global opencode plugin when it comes from an earlier
+  published version, with a backup; a modified one is left alone and named. `mcview
+  doctor` recognizes the current plugin. When mcview is already up to date, `update`
+  still ends without checking the plugin or the skill copies.
+- TypeScript `--orient`: a class no longer counts as a user of its own members, and using
+  one member of an object that groups functions counts for that member only.
+- TypeScript `--orient` follows names that an index file imports and then exports.
+- Go and Python `--orient`: calls to a project's own function named like a builtin
+  (`max`, `open`) are no longer dropped.
+- `--exists` lists the first three places of a repeated name by path and line, so the same
+  question gives the same answer in every copy of a repository.
+
+### Known limits
+
+- TypeScript `--orient` accuracy still depends on the project: on four new projects, one
+  reached 90% in both precision and coverage.
+
 ## [0.7.10] - 2026-12-29
 
 `--orient` answers more kinds of targets and shows where a name is really used.

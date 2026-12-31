@@ -2224,20 +2224,45 @@ fn solo_importa(
 
 /// Whether `src -> dst` exists only because the graph keeps `dst` alive
 /// through `src` (a trait or type and its methods, the methods of one `impl`
-/// among themselves): no written use says so. A class is left as it was: it
-/// is also what `new` calls, and its link cannot tell one from the other.
+/// among themselves): no written use says so. A class counts here too
+/// (T-RUST-19HD): the TS class→method link is containment the same way, and
+/// a written use in the class body (constructor, field initializer, static
+/// block, decorator) still leaves a real site, counted with multiplicity so
+/// a same-line real use is not swallowed by the synthetic entry at the
+/// method's line.
 pub(crate) fn only_a_link(
     graph: &Graph,
     idx: &crate::graph::SymbolIndex,
     src: &str,
     dst: &str,
 ) -> bool {
-    idx.get(src).is_some_and(|s| s.kind != "class")
-        && graph
-            .synthetic_call_order
-            .get(src)
-            .is_some_and(|ss| ss.iter().any(|(_, t)| t == dst))
-        && call_site_with(graph, idx, src, dst).is_none()
+    let Some(s) = idx.get(src) else {
+        return false;
+    };
+    let sinteticos = graph.synthetic_call_order.get(src);
+    let Some(ss) = sinteticos.filter(|ss| ss.iter().any(|(_, t)| t == dst)) else {
+        return false;
+    };
+    // Real site: a call_order entry to `dst` inside `src` that outnumbers
+    // the synthetic entries at the same line (the link is added once per
+    // pair; each written use adds its own entry).
+    let cuenta = |orden: &Vec<(u32, String)>| {
+        let mut por_linea: std::collections::BTreeMap<i64, usize> =
+            std::collections::BTreeMap::new();
+        for (l, _) in orden.iter().filter(|(_, t)| *t == dst) {
+            *por_linea.entry(*l as i64).or_default() += 1;
+        }
+        por_linea
+    };
+    let sint = cuenta(ss);
+    let hay_real = graph.call_order.get(src).is_some_and(|orden| {
+        cuenta(orden).iter().any(|(l, n)| {
+            *l >= s.line as i64
+                && (s.end == 0 || *l <= s.end as i64)
+                && *n > sint.get(l).copied().unwrap_or(0)
+        })
+    });
+    !hay_real
 }
 
 /// For every symbol in `files`, the distinct symbols outside `files` that

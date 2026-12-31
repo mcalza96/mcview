@@ -74,7 +74,11 @@ struct Facts {
     /// `(line, name, fuerza, lexico, path, origin, es_llamada)` en orden
     /// de walk (`origin`: procedencia del receptor del extractor,
     /// T-RUST-19BE; `es_llamada`: invocación real según el extractor).
-    ref_sites: Vec<(i64, String, f64, bool, String, String, bool)>,
+    ref_sites: Vec<SitioTupla>,
+    /// T-RUST-19HD (vuelta 5): sitios predeclarados de Go, misma tupla;
+    /// solo entran si el paquete del llamante define el nombre
+    /// ([`paquete_define_predeclarado_go`]).
+    predeclared_refs: Vec<SitioTupla>,
     /// `((line, name), [decorator names])` para cada def/class.
     decorators: Vec<((i64, String), Vec<String>)>,
     /// Si el archivo es un módulo ES (fila TypeScript, T-RUST-19C).
@@ -96,6 +100,23 @@ struct Facts {
     deferred_receivers: Vec<mcview_facts::DeferredReceiver>,
 }
 
+/// T-RUST-19HD (vuelta 6): forma interna única de un sitio; la usan
+/// `ref_sites` y `predeclared_refs`, que antes se convertían dos veces
+/// con la misma lista de campos.
+type SitioTupla = (i64, String, f64, bool, String, String, bool);
+
+fn tupla_sitio(r: &mcview_facts::RefSite) -> SitioTupla {
+    (
+        r.line as i64,
+        r.name.clone(),
+        r.fuerza,
+        r.lexico,
+        r.path.clone(),
+        r.origin.clone(),
+        r.is_call,
+    )
+}
+
 impl From<&mcview_facts::FileFacts> for Facts {
     fn from(f: &mcview_facts::FileFacts) -> Self {
         Facts {
@@ -112,21 +133,8 @@ impl From<&mcview_facts::FileFacts> for Facts {
                     )
                 })
                 .collect(),
-            ref_sites: f
-                .ref_sites
-                .iter()
-                .map(|r| {
-                    (
-                        r.line as i64,
-                        r.name.clone(),
-                        r.fuerza,
-                        r.lexico,
-                        r.path.clone(),
-                        r.origin.clone(),
-                        r.is_call,
-                    )
-                })
-                .collect(),
+            ref_sites: f.ref_sites.iter().map(tupla_sitio).collect(),
+            predeclared_refs: f.predeclared_refs.iter().map(tupla_sitio).collect(),
             decorators: f
                 .decorators
                 .iter()
@@ -3259,21 +3267,59 @@ fn resolve(
             (*line, name.clone(), path)
         })
         .collect();
+    // T-RUST-19HD (vuelta 5): los predeclarados de Go solo son sitios si
+    // el paquete del llamante (carpeta + nombre en los hechos) define ese
+    // nombre de verdad; la extracción ya aplicó el tapado por locales.
+    let predefs_paquete: BTreeSet<String> = if go_ctx.is_some() {
+        let dir = dir_de(rel).to_owned();
+        let paquete = facts
+            .symbols
+            .iter()
+            .find_map(|(_, _, _, _, m)| (!m.is_empty()).then(|| m.clone()))
+            .unwrap_or_default();
+        let llamante_es_test = rel.ends_with("_test.go");
+        facts
+            .predeclared_refs
+            .iter()
+            .map(|s| s.1.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter(|n| {
+                paquete_define_predeclarado_go(g, &dir, &paquete, llamante_es_test, n)
+            })
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
+    // Vuelta 6: una sola conversión de tupla a sitio para `ref_sites`
+    // y `predeclared_refs` (antes duplicada en ambas cadenas).
+    fn como_sitio<'a>(
+        s: &'a SitioTupla,
+        falso: &'a bool,
+    ) -> (&'a i64, &'a str, &'a f64, &'a bool, &'a str, &'a bool, &'a str, bool) {
+        let (line, name, fuerza, lexico, path, origin, es_llamada) = s;
+        (
+            line,
+            name.as_str(),
+            fuerza,
+            lexico,
+            path.as_str(),
+            falso,
+            origin.as_str(),
+            *es_llamada,
+        )
+    }
     let sitios = facts
         .ref_sites
         .iter()
-        .map(|(line, name, fuerza, lexico, path, origin, es_llamada)| {
-            (
-                line,
-                name.as_str(),
-                fuerza,
-                lexico,
-                path.as_str(),
-                &falso,
-                origin.as_str(),
-                *es_llamada,
-            )
-        })
+        .map(|s| como_sitio(s, &falso))
+        .chain(
+            facts
+                .predeclared_refs
+                .iter()
+                .filter(|s| predefs_paquete.contains(&s.1))
+                .map(|s| como_sitio(s, &falso)),
+        )
         .chain(macro_sitios.iter().map(|(line, name, path)| {
             (
                 line,
@@ -8416,10 +8462,46 @@ fn valores_ts(
                 .map(|m| valores::Miembro {
                     line: m.line,
                     name: m.name.as_str().into(),
+                    // Vuelta 4: la clave escrita de la pieza, tal cual
+                    // (vacía en un miembro sin pieza).
+                    clave: m.key.as_str().into(),
                     es: resolver_miembro_19ey(g, idx, &tablas, &imports, ts, rel, m),
                 })
                 .collect();
             out.miembros.insert((rel.clone(), nombre.clone()), miembros);
+            if tabla.opaque {
+                out.opacas.insert((rel.clone(), nombre.clone()));
+            }
+            // T-RUST-19HD (vuelta 3): la raíz anotada por el extractor
+            // se resuelve una vez por tabla. Un símbolo directo con ese
+            // nombre en el archivo definidor manda (la raíz ejecutada
+            // es ese símbolo, aunque el destino tenga además su tabla
+            // de piezas); sin directo, el mismo resolver de miembros
+            // (importado, otra tabla, global) — salvo que la raíz sea
+            // la propia tabla, que no se resuelve a sí misma.
+            if !tabla.root.is_empty() {
+                let directos = directos_por_nombre(g, rel, &tabla.root);
+                let es = if !directos.is_empty() {
+                    valores::Nombrado::Simbolos(directos.into())
+                } else if tabla.root == *nombre {
+                    valores::Nombrado::Simbolos([].into())
+                } else {
+                    resolver_miembro_19ey(
+                        g,
+                        idx,
+                        &tablas,
+                        &imports,
+                        ts,
+                        rel,
+                        &mcview_facts::ConstMember {
+                            name: tabla.root.clone(),
+                            line: tabla.line,
+                            ..Default::default()
+                        },
+                    )
+                };
+                out.raices.insert((rel.clone(), nombre.clone()), es);
+            }
         }
     }
     // T-RUST-19FJ: una constante exportada por un paquete propio se usa
@@ -8434,7 +8516,49 @@ fn valores_ts(
             })
             .clone()
     };
+    // T-RUST-19HD (vuelta 5, P1): una pieza escrita en cualquier archivo
+    // (`api.uno = …`, `[api.uno] = …`, `delete api.uno`,
+    // `Object.assign(api, …)` desde otro archivo) deja la tabla sin
+    // acotar en ninguna parte: opaca como el spread de la vuelta 2.
     for (rel, facts) in facts_by_file {
+        for nombre in &facts.mutated_consts {
+            let valor = if tablas.get(rel).is_some_and(|m| m.contains_key(nombre)) {
+                Some((rel.clone(), nombre.clone()))
+            } else if let Some((importado, spec)) =
+                imports.get(rel).and_then(|m| m.get(nombre))
+            {
+                resolver_spec_ts(rel, spec, g, ts, Some(importado.as_str()))
+                    .and_then(|sig| definir(ts, sig, importado))
+            } else {
+                None
+            };
+            if let Some(clave) = valor {
+                out.opacas.insert(clave);
+            }
+        }
+    }
+    for (rel, facts) in facts_by_file {
+        // T-RUST-19HD (vuelta 3): una ejecución pelada (`<Caja/>`,
+        // `Caja()`, `new Caja()`, `</Caja>`) ya viaja marcada como
+        // llamada en los `ref_sites` del archivo; cruzarla aquí por
+        // (línea, nombre) acota el uso a la raíz del `Object.assign`
+        // de la tabla sin tocar los hechos de extracción. Leer el
+        // valor entero en la misma línea colisiona como siempre por
+        // línea, igual que las piezas de la vuelta 1. Vuelta 5: la
+        // extracción marca esa colisión (`const_use_collisions`: ejecución
+        // pelada y lectura entera del mismo nombre en la misma línea) y
+        // aquí queda entero, como hoy.
+        let llamadas: BTreeSet<(u32, &str)> = facts
+            .ref_sites
+            .iter()
+            .filter(|s| s.is_call)
+            .map(|s| (s.line, s.name.as_str()))
+            .collect();
+        let colisiones: BTreeSet<(u32, &str)> = facts
+            .const_use_collisions
+            .iter()
+            .map(|c| (c.line, c.name.as_str()))
+            .collect();
         for uso in &facts.const_uses {
             if uso.spec.is_empty()
                 && idx
@@ -8463,6 +8587,10 @@ fn valores_ts(
                     line: uso.line,
                     name: uso.name.clone(),
                     valor,
+                    member: uso.member.clone(),
+                    root_only: uso.member.is_empty()
+                        && llamadas.contains(&(uso.line, uso.name.as_str()))
+                        && !colisiones.contains(&(uso.line, uso.name.as_str())),
                 });
             }
         }
@@ -9971,6 +10099,35 @@ impl GoCtx {
         self.generado.insert(rel.to_owned(), marca);
         marca
     }
+}
+
+/// T-RUST-19HD (vuelta 5): ¿el paquete `(dir, paquete)` define de verdad
+/// el predeclarado `nombre` (función, tipo o var de paquete, nunca un
+/// método ni un tipo local)? Un definidor en `_test.go` solo vale para un
+/// llamante test, como en [`destinos_en_dir`].
+fn paquete_define_predeclarado_go(
+    g: &Graph,
+    dir: &str,
+    paquete: &str,
+    llamante_es_test: bool,
+    nombre: &str,
+) -> bool {
+    if paquete.is_empty() {
+        return false;
+    }
+    g.by_name.get(nombre).is_some_and(|ids| {
+        ids.iter().any(|sid| {
+            let Some(s) = g.symbols.get(sid) else {
+                return false;
+            };
+            dir_de(&s.file) == dir
+                && misma_familia(&s.file, "go")
+                && g.symmod.get(sid).is_some_and(|m| m == paquete)
+                && !g.dueno.contains_key(sid)
+                && (s.kind != "type" || g.top_level.contains(sid))
+                && (llamante_es_test || !s.file.ends_with("_test.go"))
+        })
+    })
 }
 
 /// Símbolos de un nombre en los archivos de un dir (T-RUST-19AM): el

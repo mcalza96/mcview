@@ -2157,6 +2157,7 @@ fn linea_de(n: Node) -> u32 {
 /// Contexto del paseo de 19EY: en modo miembros recoge los nombres que
 /// el valor de una tabla nombra; en modo usos, los usos en ejecución de
 /// nombres plausibles de constante (`candidatos`).
+#[derive(Clone, Copy)]
 struct PaseoCtx<'a> {
     /// Local de namespace importado → especificador crudo.
     ns: &'a BTreeMap<String, String>,
@@ -2175,11 +2176,24 @@ struct PaseoCtx<'a> {
     /// valores nunca lo sigue (no trae valores).
     tipos_ns: &'a BTreeMap<String, String>,
     candidatos: &'a BTreeSet<String>,
+    /// T-RUST-19HD (vuelta 2): nombres pelados reasignados en alguna
+    /// parte del archivo (`api = otra`): leer `api.uno` ya no acota a
+    /// la pieza, porque el valor pudo cambiar de tabla; queda el
+    /// alcance entero de hoy.
+    reasignados: &'a BTreeSet<String>,
     /// Ids de los valores de las tablas de nivel de módulo: en modo usos
     /// no se bajan (esos nombres ya son miembros de su tabla, no usos).
     saltar: &'a BTreeSet<usize>,
     augmentacion: &'a [(usize, usize)],
     miembros: bool,
+    /// T-RUST-19HD (vuelta 4): en modo miembros, el primer objeto que
+    /// el paseo encuentra anota las claves de su superficie; por
+    /// debajo de una pieza se apaga (los anidados quedan como hoy).
+    claves: bool,
+    /// T-RUST-19HD (vuelta 5, P3): una clave repetida en el mismo objeto
+    /// o en las fuentes de un mismo `Object.assign` gana la última
+    /// pieza escrita; en una tabla opaca no se deduplica (entero).
+    dedup: bool,
 }
 
 /// T-RUST-19FL: el valor de un declarador desenvuelto de `await`:
@@ -2370,6 +2384,7 @@ fn paseo_tipo(
             name: name.to_owned(),
             line: linea_de(n),
             spec: spec.to_owned(),
+            key: String::new(),
         };
         if !members.contains(&m) {
             members.push(m);
@@ -2383,6 +2398,7 @@ fn paseo_tipo(
             line: linea_de(n),
             name: name.to_owned(),
             spec: spec.to_owned(),
+            member: String::new(),
         };
         if !uses.contains(&u) {
             uses.push(u);
@@ -2529,6 +2545,438 @@ fn paseo_tipo(
     }
 }
 
+/// T-RUST-19HD: una expresión pelada de paréntesis y envolturas
+/// `as`/`satisfies`/no-nula por fuera.
+fn sin_envoltura<'a>(valor: Node<'a>) -> Option<Node<'a>> {
+    let mut n = desnuda_parens(valor);
+    while matches!(n.kind(), "as_expression" | "satisfies_expression" | "non_null_expression") {
+        n = desnuda_parens(n.named_child(0)?);
+    }
+    Some(n)
+}
+
+/// T-RUST-19HD (vuelta 2): un objeto literal deja de ser acotable por
+/// pieza si en su superficie trae un spread (puede tapar a lo escrito,
+/// antes o después) o una clave calculada —pieza o método—: la pieza
+/// no está escrita tal cual. Solo manda la superficie.
+fn objeto_opaco(valor: Node) -> bool {
+    let Some(n) = sin_envoltura(valor).filter(|n| n.kind() == "object") else {
+        return false;
+    };
+    children_of(n).into_iter().filter(|h| h.is_named()).any(|h| {
+        h.kind() == "spread_element"
+            || (h.kind() == "pair"
+                && h.child_by_field_name("key").is_some_and(|k| {
+                    k.kind() == "computed_property_name"
+                }))
+            || (h.kind() == "method_definition"
+                && h.child_by_field_name("name").is_some_and(|k| {
+                    k.kind() == "computed_property_name"
+                }))
+    })
+}
+
+/// T-RUST-19HD (vuelta 3): los argumentos de una llamada pelada
+/// `Object.assign(…)` (sin paréntesis ni `as`/`satisfies` por fuera),
+/// en orden. `None` para cualquier otra expresión.
+fn argumentos_assign<'a>(valor: Node<'a>, src: &str) -> Option<Vec<Node<'a>>> {
+    let n = sin_envoltura(valor)?;
+    if n.kind() != "call_expression" {
+        return None;
+    }
+    let f = n.child_by_field_name("function")?;
+    if f.kind() != "member_expression" {
+        return None;
+    }
+    let (obj, prop) = (
+        f.child_by_field_name("object")?,
+        f.child_by_field_name("property")?,
+    );
+    if obj.kind() != "identifier" || text(obj, src) != "Object" || text(prop, src) != "assign" {
+        return None;
+    }
+    Some(
+        children_of(n.child_by_field_name("arguments")?)
+            .into_iter()
+            .filter(|h| h.is_named() && h.kind() != "comment")
+            .collect(),
+    )
+}
+
+/// T-RUST-19HD (vuelta 3): una fuente de `Object.assign` deja acotar
+/// por pieza y por raíz solo si es un objeto llano escrito ahí mismo
+/// (la misma raya de la vuelta 2: sin spread ni clave calculada en la
+/// superficie; un método escrito sí es una clave escrita, vuelta 4).
+fn fuente_assign_llana(fuente: Node) -> bool {
+    fuente.kind() == "object" && !objeto_opaco(fuente)
+}
+
+/// T-RUST-19HD (vuelta 4): la clave escrita de una pieza de objeto —
+/// identificador o literal de texto (`"uno": …`, `"uno"() { … }`)—.
+/// Una clave calculada no está escrita tal cual: `None`.
+fn clave_escrita(n: Node, src: &str) -> Option<String> {
+    match n.kind() {
+        "string" => string_value(n, src).filter(|s| !s.is_empty()),
+        "property_identifier" | "identifier" | "number" => {
+            let t = text(n, src);
+            (!t.is_empty()).then(|| t.to_owned())
+        }
+        _ => None,
+    }
+}
+
+/// T-RUST-19HD (vuelta 4): el paseo en modo miembros de un objeto
+/// anota la clave escrita de cada pieza de su superficie
+/// (`{ Boton: CajaBoton }`); el valor se pasea entero como hoy (un
+/// anidado queda como hoy). Una pieza que no
+/// nombra a nadie (`{ n: 3 }`, `{ Fuera: Base.Popup }`, un método
+/// vacío) se anota con nombre vacío y su clave: acota a nada.
+fn paseo_objeto_con_claves(
+    objeto: Node,
+    src: &str,
+    bound: &BTreeSet<String>,
+    dyn_bound: &BTreeMap<String, (String, bool)>,
+    ctx: &PaseoCtx,
+    members: &mut Vec<ConstMember>,
+) {
+    // Bajo una pieza las claves se apagan: un objeto anidado no se
+    // vuelve a anotar (queda como hoy, con la clave de fuera).
+    let mut sin_claves = *ctx;
+    sin_claves.claves = false;
+    let ctx = &sin_claves;
+    for hijo in children_of(objeto) {
+        if !hijo.is_named() || hijo.kind() == "comment" {
+            continue;
+        }
+        let (clave, valor) = match hijo.kind() {
+            "pair" => (
+                hijo.child_by_field_name("key").and_then(|k| clave_escrita(k, src)),
+                hijo.child_by_field_name("value"),
+            ),
+            "method_definition" => (
+                hijo.child_by_field_name("name").and_then(|k| clave_escrita(k, src)),
+                Some(hijo),
+            ),
+            "shorthand_property_identifier" => (Some(text(hijo, src).to_owned()), Some(hijo)),
+            _ => (None, Some(hijo)),
+        };
+        let Some(valor) = valor else { continue };
+        let mut tmp: Vec<ConstMember> = Vec::new();
+        let mut vacios: Vec<ConstUse> = Vec::new();
+        paseo_valor(valor, src, bound, dyn_bound, 0, ctx, &mut tmp, &mut vacios);
+        let clave = clave.unwrap_or_default();
+        // Vuelta 5 (P3): dentro del mismo objeto o del mismo
+        // `Object.assign` (el destino lleva solo lo de este grupo),
+        // una clave repetida gana la última pieza escrita.
+        if ctx.dedup && !clave.is_empty() {
+            members.retain(|m| m.key != clave);
+        }
+        if tmp.is_empty() {
+            if !clave.is_empty() {
+                let m = ConstMember {
+                    name: String::new(),
+                    line: linea_de(hijo),
+                    spec: String::new(),
+                    key: clave,
+                };
+                if !members.contains(&m) {
+                    members.push(m);
+                }
+            }
+            continue;
+        }
+        for mut m in tmp {
+            // Siempre, también si la clave coincide con el valor: así
+            // una pieza se distingue de un miembro sin pieza (un tipo
+            // del objeto entero), que no se acota a ninguna pieza.
+            if !clave.is_empty() {
+                m.key.clone_from(&clave);
+            }
+            if !members.contains(&m) {
+                members.push(m);
+            }
+        }
+    }
+}
+
+/// T-RUST-19HD (vuelta 3): el nombre que el primer argumento de un
+/// `Object.assign` nombra, si es seguro acotar a él: un identificador
+/// pelado de `calificadas` (función, clase, constante funcional o
+/// nombre importado del archivo), o ese mismo nombre dentro de un
+/// envoltorio de la lista fija (`forwardRef(Raiz)`, `memo(Raiz)`,
+/// `React.memo(Raiz)`). Cualquier otra forma (anónima, miembro,
+/// llamada desconocida) no nombra nada seguro: `None`, entero como hoy.
+fn nombre_raiz_assign(
+    arg: Node,
+    src: &str,
+    calificadas: &BTreeSet<String>,
+) -> Option<String> {
+    let mut n = arg;
+    loop {
+        n = sin_envoltura(n)?;
+        match n.kind() {
+            "identifier" => {
+                let nombre = text(n, src);
+                return calificadas.contains(nombre).then(|| nombre.to_owned());
+            }
+            "call_expression" => {
+                let f = n.child_by_field_name("function")?;
+                let ultimo = text(f, src).rsplit('.').next().unwrap_or("");
+                if !WRAP_FUNCTION.contains(&ultimo) {
+                    return None;
+                }
+                let args = n.child_by_field_name("arguments")?;
+                n = children_of(args)
+                    .into_iter()
+                    .find(|h| h.is_named() && h.kind() != "comment")?;
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// T-RUST-19HD (vuelta 2): nombres pelados que alguna asignación del
+/// archivo reasigna (`api = otra`, en cualquier ámbito): tras eso,
+/// `api.uno` ya no se sabe de qué tabla lee, así que no acota.
+/// Un `let api = …` inicial no es reasignación; un `api.uno = …`
+/// es de la pieza (lo cubre `bases_escritas_pieza`, único lugar que
+/// decide qué cuenta como escritura de una pieza), no del nombre.
+fn nombres_reasignados(nodes: &[Node], src: &str) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    for &n in nodes {
+        if n.kind() != "assignment_expression" {
+            continue;
+        }
+        if let Some(izq) = n.child_by_field_name("left") {
+            if izq.kind() == "identifier" {
+                out.insert(text(izq, src).to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// T-RUST-19HD (vuelta 5, P1): bases peladas a las que este archivo les
+/// escribe una pieza (`api.uno = …`, `[api.uno] = …`, `api.uno++`,
+/// `delete api.uno`, un `for` sobre la pieza o `Object.assign(api, …)`
+/// fuera de la construcción de su propia tabla en este archivo): tras
+/// eso, leer cualquier pieza ya no acota en ninguna parte. La
+/// construcción propia (el valor de un declarador o la instrucción de
+/// nivel de módulo sobre una tabla de este archivo) no cuenta.
+/// Vuelta 6: único lugar que decide qué es escritura de pieza; entran
+/// también las asignaciones compuestas (`+=`, `||=`, `&&=`, `??=`), la
+/// base entre paréntesis o con `as` (`(api).uno = …`) y el destino de un
+/// `Object.assign` pelado de paréntesis/`as`. Un declarador solo es
+/// construcción si el destino es tabla local (mismo criterio que la
+/// instrucción de módulo): `const x = Object.assign(apiAjena, …)`
+/// escribe la pieza de `apiAjena`.
+fn bases_escritas_pieza(
+    nodes: &[Node],
+    src: &str,
+    tablas_locales: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    fn base_de(n: Node, src: &str) -> Option<String> {
+        if !matches!(n.kind(), "member_expression" | "subscript_expression") {
+            return None;
+        }
+        let o = sin_envoltura(n.child_by_field_name("object")?)?;
+        (o.kind() == "identifier").then(|| text(o, src).to_owned())
+    }
+    fn en_destino(n: Node, src: &str, out: &mut BTreeSet<String>, prof: u32) {
+        if let Some(base) = base_de(n, src) {
+            out.insert(base);
+            return;
+        }
+        if prof > 100 {
+            // Vuelta 6 (F3): pasado el tope no se recursa más; una pila
+            // explícita sigue buscando la base en el resto del patrón,
+            // así el objeto queda entero como hoy, sin desbordar la
+            // pila ni perder la escritura (un patrón `[[[…]]]` de miles
+            // de niveles entraba en recursión sin límite). El tope es
+            // menor que el del paseo de valores: aquí solo se buscan
+            // bases y la pila explícita no cambia el resultado.
+            let mut pila = vec![n];
+            while let Some(cur) = pila.pop() {
+                if let Some(base) = base_de(cur, src) {
+                    out.insert(base);
+                } else {
+                    pila.extend(children_of(cur));
+                }
+            }
+            return;
+        }
+        for h in children_of(n) {
+            en_destino(h, src, out, prof + 1);
+        }
+    }
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    for &n in nodes {
+        match n.kind() {
+            "assignment_expression" | "augmented_assignment_expression" => {
+                if let Some(izq) = n.child_by_field_name("left") {
+                    en_destino(izq, src, &mut out, 0);
+                }
+            }
+            "update_expression" => {
+                if let Some(arg) = n.child_by_field_name("argument") {
+                    en_destino(arg, src, &mut out, 0);
+                }
+            }
+            "delete_expression" => {
+                if let Some(arg) = n.child_by_field_name("argument") {
+                    en_destino(arg, src, &mut out, 0);
+                }
+            }
+            "unary_expression" => {
+                let es_delete = n
+                    .child_by_field_name("operator")
+                    .is_some_and(|op| text(op, src) == "delete");
+                if es_delete {
+                    if let Some(arg) = n.child_by_field_name("argument") {
+                        en_destino(arg, src, &mut out, 0);
+                    }
+                }
+            }
+            "for_in_statement" => {
+                if let Some(izq) = n.child_by_field_name("left") {
+                    en_destino(izq, src, &mut out, 0);
+                }
+            }
+            "call_expression" => {
+                let Some(args) = argumentos_assign(n, src) else {
+                    continue;
+                };
+                let Some(destino_nodo) = args
+                    .first()
+                    .and_then(|a| sin_envoltura(*a))
+                    .filter(|d| args.len() >= 2 && d.kind() == "identifier")
+                else {
+                    continue;
+                };
+                let destino = text(destino_nodo, src).to_owned();
+                let mut cur = n;
+                let mut construccion = false;
+                while let Some(p) = cur.parent() {
+                    match p.kind() {
+                        "parenthesized_expression"
+                        | "as_expression"
+                        | "satisfies_expression"
+                        | "non_null_expression" => {
+                            cur = p;
+                        }
+                        "variable_declarator" => {
+                            construccion = tablas_locales.contains(&destino);
+                            break;
+                        }
+                        "expression_statement" => {
+                            if p.parent().is_some_and(|pp| pp.kind() == "program")
+                                && tablas_locales.contains(&destino)
+                            {
+                                construccion = true;
+                            }
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
+                if !construccion {
+                    out.insert(destino);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// T-RUST-19HD (vuelta 5, P2): `(línea, nombre)` donde el mismo nombre
+/// candidato se ejecuta pelado (`<Caja/>`, `Caja()`, `new Caja()`) y se
+/// lee entero como valor en la misma línea: ahí el uso queda entero,
+/// como hoy. La base de un miembro (`<Caja.Titulo/>`) no es lectura
+/// entera, y una ligadura tampoco.
+fn colisiones_entera_linea(
+    nodes: &[Node],
+    src: &str,
+    candidatos: &BTreeSet<String>,
+) -> Vec<ConstUse> {
+    let mut ejecutadas: BTreeSet<(u32, String)> = BTreeSet::new();
+    let mut enteras: BTreeSet<(u32, String)> = BTreeSet::new();
+    let mut memo: BTreeMap<(usize, String), bool> = BTreeMap::new();
+    for &n in nodes {
+        let es_shorthand = n.kind() == "shorthand_property_identifier";
+        if n.kind() != "identifier" && !es_shorthand {
+            continue;
+        }
+        let nombre = text(n, src);
+        if !candidatos.contains(nombre) || tapado_por_un_local(n, src, &mut memo) {
+            continue;
+        }
+        let Some(p) = n.parent() else {
+            continue;
+        };
+        let ejecutada = match p.kind() {
+            "call_expression" => p
+                .child_by_field_name("function")
+                .is_some_and(|f| f.id() == n.id()),
+            "new_expression" => p
+                .child_by_field_name("constructor")
+                .is_some_and(|f| f.id() == n.id()),
+            "jsx_opening_element"
+            | "jsx_self_closing_element"
+            | "jsx_closing_element" => {
+                p.child_by_field_name("name").is_some_and(|f| f.id() == n.id())
+                    && !nombre.starts_with(|c: char| c.is_lowercase())
+            }
+            _ => false,
+        };
+        if ejecutada {
+            ejecutadas.insert((linea_de(n), nombre.to_owned()));
+            continue;
+        }
+        if es_shorthand {
+            if p.kind() == "object" {
+                enteras.insert((linea_de(n), nombre.to_owned()));
+            }
+            continue;
+        }
+        if declares_kind(p.kind()).is_some() {
+            continue;
+        }
+        let ligadura = match p.kind() {
+            "catch_clause" | "pair_pattern" | "array_pattern" | "rest_pattern" => true,
+            "for_in_statement" => p
+                .child_by_field_name("left")
+                .is_some_and(|l| l.id() == n.id()),
+            "required_parameter" | "optional_parameter" | "assignment_pattern" => {
+                p.named_child(0).is_some_and(|f| f.id() == n.id())
+            }
+            "variable_declarator" => p
+                .child_by_field_name("name")
+                .is_some_and(|f| f.id() == n.id()),
+            "member_expression" => p
+                .child_by_field_name("object")
+                .is_some_and(|f| f.id() == n.id()),
+            "import_clause"
+            | "import_specifier"
+            | "export_clause"
+            | "export_specifier" => true,
+            _ => false,
+        };
+        if !ligadura {
+            enteras.insert((linea_de(n), nombre.to_owned()));
+        }
+    }
+    ejecutadas
+        .intersection(&enteras)
+        .map(|(line, name)| ConstUse {
+            line: *line,
+            name: name.clone(),
+            spec: String::new(),
+            member: String::new(),
+        })
+        .collect()
+}
+
 /// Paseo léxico de valores (19EY) con ligadura por función: al entrar a
 /// una función se suman sus ligados (`ts_bound`, el mismo criterio plano
 /// de `locales`) y su propio nombre, así un parámetro o local homónimo
@@ -2605,6 +3053,15 @@ fn paseo_valor(
         None
     };
     let eff_dyn: &BTreeMap<String, (String, bool)> = dyn_propios.as_ref().unwrap_or(dyn_bound);
+    // Base pelada a la que se puede acotar una lectura (vueltas 1-2):
+    // candidata no tapada, sin enlace dinámico ni reasignación.
+    let libre = |base: &str| {
+        !eff.contains(base)
+            && !eff_dyn.contains_key(base)
+            && ctx.dinamicos.get(base).is_none()
+            && ctx.candidatos.contains(base)
+            && !ctx.reasignados.contains(base)
+    };
     let anota_ns = |nombre: String, linea: u32, spec: &str,
                     members: &mut Vec<ConstMember>,
                     uses: &mut Vec<ConstUse>| {
@@ -2613,6 +3070,7 @@ fn paseo_valor(
                 name: nombre,
                 line: linea,
                 spec: spec.to_owned(),
+                key: String::new(),
             };
             if !members.contains(&m) {
                 members.push(m);
@@ -2622,7 +3080,8 @@ fn paseo_valor(
                 line: linea,
                 name: nombre,
                 spec: spec.to_owned(),
-            };
+                member: String::new(),
+                };
             if !uses.contains(&u) {
                 uses.push(u);
             }
@@ -2650,6 +3109,7 @@ fn paseo_valor(
                     name: nombre.to_owned(),
                     line: linea_de(n),
                     spec: dyn_spec.unwrap_or_default(),
+                    key: String::new(),
                 };
                 if !members.contains(&m) {
                     members.push(m);
@@ -2659,6 +3119,7 @@ fn paseo_valor(
                     line: linea_de(n),
                     name: nombre.to_owned(),
                     spec: dyn_spec.unwrap_or_default(),
+                    member: String::new(),
                 };
                 if !uses.contains(&u) {
                     uses.push(u);
@@ -2696,6 +3157,32 @@ fn paseo_valor(
                             );
                         }
                         return;
+                    }
+                }
+                // T-RUST-19HD: `api.uno` con la base candidata y sin
+                // tapar nombra solo la pieza `uno`; el grafo acota el
+                // uso a ella si la tabla la conoce. Namespace y
+                // dinámicos ya salieron arriba; cadena, subíndice y
+                // objeto entero siguen el paseo de hoy. Si la base se
+                // reasigna o se le escribe una pieza en el archivo, no
+                // acota (`libre` mira `reasignados`, que alimenta el
+                // único lugar que decide la escritura de pieza,
+                // `bases_escritas_pieza`): entra el paseo entero de
+                // hoy y no se pierde ningún uso.
+                if !ctx.miembros && o.kind() == "identifier" && libre(text(o, src)) {
+                    if let Some(p) = n.child_by_field_name("property") {
+                        if p.kind() == "property_identifier" {
+                            let u = ConstUse {
+                                line: linea_de(o),
+                                name: text(o, src).to_owned(),
+                                spec: String::new(),
+                                member: text(p, src).to_owned(),
+                                                };
+                            if !uses.contains(&u) {
+                                uses.push(u);
+                            }
+                            return;
+                        }
                     }
                 }
                 paseo_valor(o, src, eff, eff_dyn, prof + 1, ctx, members, uses);
@@ -2744,7 +3231,50 @@ fn paseo_valor(
                 paseo_tipo(t, src, eff, eff_dyn, prof + 1, ctx, members, uses);
             }
             if let Some(v) = n.child_by_field_name("value") {
-                paseo_valor(v, src, eff, eff_dyn, prof + 1, ctx, members, uses);
+                // T-RUST-19HD: `const { uno } = api` sencilla (solo
+                // abreviados, sin resto ni alias ni defecto) cuenta
+                // solo para `uno`. Cualquier otra forma, o una base que
+                // no es el identificador candidato pelado, sigue como
+                // hoy (el paseo del valor emite el uso entero).
+                let sencilla: Option<Vec<String>> = if !ctx.miembros
+                    && v.kind() == "identifier"
+                    && libre(text(v, src))
+                {
+                    n.child_by_field_name("name")
+                        .filter(|pat| pat.kind() == "object_pattern")
+                        .map(|pat| {
+                            children_of(pat)
+                                .into_iter()
+                                .filter(|h| h.is_named() && h.kind() != "comment")
+                                .collect::<Vec<_>>()
+                        })
+                        .and_then(|hijos| {
+                            (!hijos.is_empty()
+                                && hijos
+                                    .iter()
+                                    .all(|h| h.kind() == "shorthand_property_identifier_pattern"))
+                            .then(|| {
+                                hijos.iter().map(|h| text(*h, src).to_owned()).collect()
+                            })
+                        })
+                } else {
+                    None
+                };
+                if let Some(piezas) = sencilla {
+                    for pieza in piezas {
+                        let u = ConstUse {
+                            line: linea_de(v),
+                            name: text(v, src).to_owned(),
+                            spec: String::new(),
+                            member: pieza,
+                                        };
+                        if !uses.contains(&u) {
+                            uses.push(u);
+                        }
+                    }
+                } else {
+                    paseo_valor(v, src, eff, eff_dyn, prof + 1, ctx, members, uses);
+                }
             }
         }
         "export_statement" => {
@@ -2762,6 +3292,11 @@ fn paseo_valor(
                 paseo_valor(v, src, eff, eff_dyn, prof + 1, ctx, members, uses);
             }
         }
+        // Vuelta 4: en modo miembros, el primer objeto anotado pone la
+        // clave escrita de cada pieza; el resto baja como hoy.
+        "object" if ctx.miembros && ctx.claves => {
+            paseo_objeto_con_claves(n, src, eff, eff_dyn, ctx, members);
+        }
         "call_expression" => {
             // T-RUST-19FL: `import("…").then((m) => m.X)` — los usos del
             // callback que ya recoge 19EX nombran exportaciones del
@@ -2775,6 +3310,7 @@ fn paseo_valor(
                             name: nombre,
                             line: linea_de(nodo),
                             spec: lit.clone(),
+                            key: String::new(),
                         };
                         if !members.contains(&m) {
                             members.push(m);
@@ -2784,7 +3320,8 @@ fn paseo_valor(
                             line: linea_de(nodo),
                             name: nombre,
                             spec: lit.clone(),
-                        };
+                            member: String::new(),
+                                        };
                         if !uses.contains(&u) {
                             uses.push(u);
                         }
@@ -3167,7 +3704,12 @@ fn receptor_tabla_conocida(
     let nombre_raiz = text(raiz, src);
     let miembro = text(propiedad, src);
     let tabla = tablas.iter().find(|t| t.name == nombre_raiz)?;
-    if !tabla.members.iter().any(|m| m.name == miembro) {
+    // Vuelta 4: manda la clave escrita cuando difiere del valor.
+    let tiene = tabla
+        .members
+        .iter()
+        .any(|m| m.key == miembro || (m.key.is_empty() && m.name == miembro));
+    if !tiene {
         return None;
     }
     (!tapado_por_un_local(raiz, src, memo)).then(|| nombre_raiz.to_owned())
@@ -3315,6 +3857,54 @@ fn tablas_constantes(
 ) -> (Vec<ConstTable>, BTreeSet<usize>) {
     let mut tablas: Vec<ConstTable> = Vec::new();
     let mut saltar: BTreeSet<usize> = BTreeSet::new();
+    // T-RUST-19HD (vueltas 2-3, juntas): a la ejecución pelada de un
+    // `Object.assign` solo se acota a un nombre calificado (función,
+    // clase, constante funcional o importado) y solo una función o
+    // constante funcional (`apta`, con su línea) recibe piezas como
+    // instrucción. El resto, entero como hoy.
+    let mut calificadas: BTreeSet<String> = BTreeSet::new();
+    let mut apta: BTreeMap<String, u32> = BTreeMap::new();
+    {
+        let imports_top: Vec<Node> = children_of(raiz)
+            .into_iter()
+            .filter(|h| h.kind() == "import_statement")
+            .collect();
+        calificadas.extend(importes_valor(&imports_top, src, true).into_keys());
+        for hijo in children_of(raiz) {
+            let mut decls: Vec<Node> = Vec::new();
+            if hijo.kind() == "export_statement" {
+                decls.extend(children_of(hijo).into_iter().filter(|h| h.is_named()));
+            } else {
+                decls.push(hijo);
+            }
+            for decl in decls {
+                match decl.kind() {
+                    "function_declaration" | "generator_function_declaration" => {
+                        if let Some(nm) = declared_name(decl, src) {
+                            apta.entry(nm.clone()).or_insert_with(|| linea_de(decl));
+                            calificadas.insert(nm);
+                        }
+                    }
+                    "class_declaration" | "abstract_class_declaration" => {
+                        if let Some(nm) = declared_name(decl, src) {
+                            calificadas.insert(nm);
+                        }
+                    }
+                    "lexical_declaration" => {
+                        for d in children_of(decl) {
+                            if d.kind() == "variable_declarator" && is_functional(d, src) {
+                                if let Some(nm) = declared_name(d, src) {
+                                    apta.entry(nm.clone()).or_insert_with(|| linea_de(d));
+                                    calificadas.insert(nm);
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
     for hijo in children_of(raiz) {
         let decl = if hijo.kind() == "export_statement" {
             children_of(hijo)
@@ -3357,15 +3947,34 @@ fn tablas_constantes(
             }
             let mut members: Vec<ConstMember> = Vec::new();
             let mut usos_vacios: Vec<ConstUse> = Vec::new();
+            // Vuelta 2: un objeto con spread o clave calculada en la
+            // superficie no se acota por pieza (como hoy, entero).
+            // Vuelta 3: la forma declarada `const Caja =
+            // Object.assign(Raiz, { … })`: se anota la raíz calificada
+            // del primer argumento y, si alguna fuente no es llana, la
+            // tabla queda opaca como en la vuelta 2 (entero, como hoy).
+            // Vuelta 5 (P3): con la tabla opaca no se deduplica por clave.
+            let mut opaca = objeto_opaco(valor);
+            let mut raiz_tabla = String::new();
+            if let Some(args) = argumentos_assign(valor, src).filter(|a| a.len() >= 2) {
+                if args[1..].iter().any(|f| !fuente_assign_llana(*f)) {
+                    opaca = true;
+                }
+                raiz_tabla =
+                    nombre_raiz_assign(args[0], src, &calificadas).unwrap_or_default();
+            }
             let ctx = PaseoCtx {
                 ns,
                 dinamicos,
                 tipos,
                 tipos_ns,
                 candidatos: &BTreeSet::new(),
+                reasignados: &BTreeSet::new(),
                 saltar: &BTreeSet::new(),
                 augmentacion,
                 miembros: true,
+                claves: true,
+                dedup: !opaca,
             };
             let dyn_vacio: BTreeMap<String, (String, bool)> = BTreeMap::new();
             paseo_valor(
@@ -3399,7 +4008,152 @@ fn tablas_constantes(
                 line: linea_de(d),
                 members,
                 exports: Vec::new(),
+                opaque: opaca,
+                root: raiz_tabla,
             });
+        }
+    }
+    // T-RUST-19HD (vuelta 2): `Object.assign(destino, { … })` a nivel
+    // de módulo suma piezas a la tabla del destino declarado en este
+    // archivo (una `const` ya tabla, una `const` funcional o una
+    // función: el componente con subcomponentes). Así
+    // `<Caja.Titulo/>`, `<Caja.Titulo>…</Caja.Titulo>` y
+    // `Caja.Titulo` acotan a `Titulo` en el mismo archivo y en otro,
+    // como si las piezas vinieran del literal. Una fuente que no es
+    // un objeto llano (spread, clave calculada o no-objeto) no aporta
+    // piezas y deja la tabla opaca: entero, como hoy.
+    // Destino no declarado aquí o asignación dentro de una función:
+    // como hoy. Vuelta 3: si el destino mismo califica (función o
+    // constante funcional declarada aquí), se anota como raíz —su
+    // ejecución pelada queda acotada a él—; un destino objeto llano o
+    // pasar la tabla entera como valor siguen el alcance de hoy.
+    {
+        let sin_candidatos: BTreeSet<String> = BTreeSet::new();
+        let sin_saltar: BTreeSet<usize> = BTreeSet::new();
+        let dyn_vacio: BTreeMap<String, (String, bool)> = BTreeMap::new();
+        let ctx = PaseoCtx {
+            ns,
+            dinamicos,
+            tipos,
+            tipos_ns,
+            candidatos: &sin_candidatos,
+            reasignados: &sin_candidatos,
+            saltar: &sin_saltar,
+            augmentacion,
+            miembros: true,
+            claves: true,
+            dedup: true,
+        };
+        // Vuelta 5 (P3): claves por grupo (la declaración es el grupo 0 y
+        // cada instrucción `Object.assign` el suyo). Dentro de un grupo
+        // manda la última pieza; si la misma clave sale en dos grupos no
+        // se inventa un uso firme nuevo: no acota a nadie en esa clave.
+        let mut grupos: BTreeMap<usize, Vec<BTreeSet<String>>> = BTreeMap::new();
+        for (i, t) in tablas.iter().enumerate() {
+            grupos.insert(
+                i,
+                vec![t
+                    .members
+                    .iter()
+                    .filter(|m| !m.key.is_empty())
+                    .map(|m| m.key.clone())
+                    .collect()],
+            );
+        }
+        for hijo in children_of(raiz) {
+            if hijo.kind() != "expression_statement" {
+                continue;
+            }
+            let Some(call) = children_of(hijo)
+                .into_iter()
+                .find(|h| h.is_named() && h.kind() != "comment")
+            else {
+                continue;
+            };
+            if !augmentacion.is_empty() && bajo_augmentacion(call, augmentacion) {
+                continue;
+            }
+            let Some(args) = argumentos_assign(call, src) else { continue };
+            let Some(destino_nodo) = args
+                .first()
+                .and_then(|a| sin_envoltura(*a))
+                .filter(|d| args.len() >= 2 && d.kind() == "identifier")
+            else {
+                continue;
+            };
+            let destino = text(destino_nodo, src).to_owned();
+            let idx = match tablas.iter().position(|t| t.name == destino) {
+                Some(i) => i,
+                None => match apta.get(&destino) {
+                    Some(&linea) => {
+                        tablas.push(ConstTable {
+                            name: destino.clone(),
+                            line: linea,
+                            members: Vec::new(),
+                            exports: Vec::new(),
+                            opaque: false,
+                            root: String::new(),
+                        });
+                        tablas.len() - 1
+                    }
+                    None => continue,
+                },
+            };
+            grupos.entry(idx).or_insert_with(|| vec![BTreeSet::new()]);
+            let mut tmp_members: Vec<ConstMember> = Vec::new();
+            for fuente in &args[1..] {
+                if !fuente_assign_llana(*fuente) {
+                    tablas[idx].opaque = true;
+                    continue;
+                }
+                paseo_objeto_con_claves(
+                    *fuente,
+                    src,
+                    &sin_candidatos,
+                    &dyn_vacio,
+                    &ctx,
+                    &mut tmp_members,
+                );
+            }
+            let claves_grupo: BTreeSet<String> = tmp_members
+                .iter()
+                .filter(|m| !m.key.is_empty())
+                .map(|m| m.key.clone())
+                .collect();
+            tablas[idx].members.extend(tmp_members);
+            grupos
+                .entry(idx)
+                .or_insert_with(|| vec![BTreeSet::new()])
+                .push(claves_grupo);
+            // Vuelta 3: el primer argumento de esta llamada es el
+            // propio destino; si califica y la tabla aún no tiene raíz
+            // (una forma declarada anterior ya fijó la suya), queda
+            // anotado para la ejecución pelada de la vuelta 3.
+            if tablas[idx].root.is_empty() && calificadas.contains(&destino) {
+                tablas[idx].root = destino.clone();
+            }
+        }
+        for (idx, gs) in &grupos {
+            let Some(tabla) = tablas.get_mut(*idx) else {
+                continue;
+            };
+            if tabla.opaque {
+                continue;
+            }
+            let mut vistas: BTreeSet<&str> = BTreeSet::new();
+            let mut ambiguas: BTreeSet<String> = BTreeSet::new();
+            for g in gs {
+                for k in g {
+                    if !vistas.insert(k.as_str()) {
+                        ambiguas.insert(k.clone());
+                    }
+                }
+            }
+            if !ambiguas.is_empty() {
+                tabla
+                    .members
+                    .retain(|m| m.key.is_empty() || !ambiguas.contains(m.key.as_str()));
+            }
         }
     }
     // Nombres exportados locales de cada tabla (`export const T`,
@@ -3454,6 +4208,7 @@ fn usos_constantes(
     tipos: &BTreeMap<String, (String, String)>,
     tipos_ns: &BTreeMap<String, String>,
     candidatos: &BTreeSet<String>,
+    reasignados: &BTreeSet<String>,
     saltar: &BTreeSet<usize>,
     augmentacion: &[(usize, usize)],
 ) -> Vec<ConstUse> {
@@ -3465,9 +4220,12 @@ fn usos_constantes(
         tipos,
         tipos_ns,
         candidatos,
+        reasignados,
         saltar,
         augmentacion,
         miembros: false,
+        claves: false,
+        dedup: false,
     };
     // T-RUST-19FL: los enlaces dinámicos del nivel de programa valen
     // como ámbito inicial del paseo.
@@ -3820,7 +4578,13 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
             let campo = match p.kind() {
                 "call_expression" => "function",
                 "new_expression" => "constructor",
-                "jsx_opening_element" | "jsx_self_closing_element" => "name",
+                // T-RUST-19HD (vuelta 3): la etiqueta de cierre nombra
+                // al mismo componente ejecutado por la de apertura; sin
+                // marcarla, un uso pelado multilínea no se distingue de
+                // leer el valor entero en el grafo.
+                "jsx_opening_element" | "jsx_self_closing_element" | "jsx_closing_element" => {
+                    "name"
+                }
                 _ => return false,
             };
             p.child_by_field_name(campo).is_some_and(|f| f.id() == node.id())
@@ -4473,6 +5237,15 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         .chain(valor_importado.keys().cloned())
         .chain(dinamicos_bare.keys().cloned())
         .collect();
+    // Vuelta 5 (P1-P2): bases con piezas escritas en este archivo (no
+    // acotan ni aquí ni, vía el grafo, en ninguna parte) y líneas donde
+    // ejecución pelada y lectura entera comparten nombre.
+    let tablas_locales: BTreeSet<String> =
+        const_tables.iter().map(|t| t.name.clone()).collect();
+    let mutadas = bases_escritas_pieza(&nodes, src, &tablas_locales);
+    let mut no_acotan = nombres_reasignados(&nodes, src);
+    no_acotan.extend(mutadas.iter().cloned());
+    let const_use_collisions = colisiones_entera_linea(&nodes, src, &candidatos);
     let const_uses = usos_constantes(
         root,
         src,
@@ -4481,6 +5254,7 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         &tipos,
         &espacios_tipo_ns,
         &candidatos,
+        &no_acotan,
         &valores_tabla,
         &augmentacion,
     );
@@ -4534,6 +5308,9 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         type_aliases: Vec::new(),
         const_tables,
         const_uses,
+        predeclared_refs: Vec::new(),
+        mutated_consts: mutadas.into_iter().collect(),
+        const_use_collisions,
         py_imports: Vec::new(),
         file_imports,
         types: Default::default(),
@@ -4569,6 +5346,9 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
     let mut bordes: Vec<SuspenseBoundary> = Vec::new();
     let mut const_tables: Vec<ConstTable> = Vec::new();
     let mut const_uses: Vec<ConstUse> = Vec::new();
+    let mut mutated_consts: BTreeSet<String> = BTreeSet::new();
+    let mut const_use_collisions: Vec<ConstUse> = Vec::new();
+    let mut predeclared_refs: Vec<RefSite> = Vec::new();
     // Dueños de métodos y tipos de receptor de las islas.
     let mut tipado: (Vec<MethodOwner>, Vec<_>, Vec<_>, Vec<_>) = Default::default();
     for (code, base) in astro_chunks(src) {
@@ -4653,6 +5433,21 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
             u.line += base;
             u
         }));
+        mutated_consts.extend(std::mem::take(&mut facts.mutated_consts));
+        const_use_collisions.extend(
+            std::mem::take(&mut facts.const_use_collisions)
+                .into_iter()
+                .map(|mut u| {
+                    u.line += base;
+                    u
+                }),
+        );
+        predeclared_refs.extend(
+            std::mem::take(&mut facts.predeclared_refs).into_iter().map(|mut r| {
+                r.line += base;
+                r
+            }),
+        );
     }
     // Same invariants as one TypeScript extraction: symbols tightest-first
     // (stable), locales by `(line, name)`, ref sites in file order (chunks
@@ -4699,6 +5494,9 @@ pub fn extract_astro(src: &str) -> Option<FileFacts> {
         type_aliases: Vec::new(),
         const_tables,
         const_uses,
+        predeclared_refs,
+        mutated_consts: mutated_consts.into_iter().collect(),
+        const_use_collisions,
         py_imports: Vec::new(),
         file_imports,
         types: Default::default(),

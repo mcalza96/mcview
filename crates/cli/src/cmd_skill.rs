@@ -221,6 +221,21 @@ pub(crate) fn version_en(dest: &Path) -> Option<String> {
     }
 }
 
+/// ¿La copia ya trae lo de este binario, o es intacta y de uno más nuevo?
+/// Ahí no hay nada que refrescar ni que nombrar.
+fn al_dia(dest: &Path) -> bool {
+    use std::cmp::Ordering;
+    let contra_esta = version_en(dest).map(|v| crate::cmd_update::cmp_version(&v, version()));
+    match contra_esta {
+        Some(Ordering::Less) => false,
+        Some(Ordering::Greater) => copia_intacta(dest),
+        // Sin versión anotada, la copiaron a mano: vale por su contenido.
+        Some(Ordering::Equal) | None => EMBEBIDOS.iter().all(|(rel, contenido)| {
+            std::fs::read(dest.join(rel)).is_ok_and(|b| b == contenido.as_bytes())
+        }),
+    }
+}
+
 /// ¿Hay una copia de la skill en `dest` (con o sin manifiesto)?
 pub(crate) fn hay_copia(dest: &Path) -> bool {
     dest.join("SKILL.md").is_file() || dest.join(MANIFEST_FILE).is_file()
@@ -426,6 +441,26 @@ pub(crate) fn refrescar_instaladas(
     home: &Path,
     entorno: &EntornoAgentes,
 ) -> (Vec<String>, Vec<String>) {
+    refrescar(cwd, home, entorno, false)
+}
+
+/// Como [`refrescar_instaladas`], pero sin escribir ni nombrar las copias
+/// que ya están al día. Lo usa `update` cuando el binario es el de la
+/// última release: ahí lo normal es que no haya nada que refrescar.
+pub(crate) fn refrescar_atrasadas(
+    cwd: &Path,
+    home: &Path,
+    entorno: &EntornoAgentes,
+) -> (Vec<String>, Vec<String>) {
+    refrescar(cwd, home, entorno, true)
+}
+
+fn refrescar(
+    cwd: &Path,
+    home: &Path,
+    entorno: &EntornoAgentes,
+    solo_atrasadas: bool,
+) -> (Vec<String>, Vec<String>) {
     let mut vistos: Vec<PathBuf> = Vec::new();
     let mut refrescadas = Vec::new();
     let mut pendientes = Vec::new();
@@ -447,6 +482,9 @@ pub(crate) fn refrescar_instaladas(
             continue;
         }
         vistos.push(dest.clone());
+        if solo_atrasadas && al_dia(&dest) {
+            continue;
+        }
         let s = dest.display().to_string();
         // El consejo tiene que funcionar al copiarlo: `--project` si la
         // copia es la del proyecto, y `--force` cuando sin él el comando

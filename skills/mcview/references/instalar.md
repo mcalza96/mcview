@@ -97,7 +97,7 @@ the only command that uses the network.
 
 ```bash
 mcview update --check   # only says whether an update is available
-mcview update           # installs it; up to date exits 0 saying so
+mcview update           # installs it; up to date exits 0 saying so, and refreshes older skill copies
 mcview update --json    # the same, as one JSON object
 ```
 

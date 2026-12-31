@@ -22,6 +22,9 @@
 //!   de una versión publicada anterior (con respaldo), y nombra lo que queda
 //!   por hacer (reiniciar los servidores MCP abiertos; copias tocadas a mano
 //!   y un plugin de opencode modificado o ajeno, que no se toca).
+//! - Si el binario ya es el de la última release (y lo puso el instalador),
+//!   hace ese mismo refresco con lo que haya quedado atrasado: el binario pudo
+//!   llegar por otro camino que no toca esas copias. `--check` nunca escribe.
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -36,7 +39,9 @@ const SOPORTADOS: &str =
     "aarch64-apple-darwin aarch64-unknown-linux-musl x86_64-apple-darwin x86_64-unknown-linux-gnu x86_64-unknown-linux-musl x86_64-pc-windows-msvc";
 
 const AYUDA: &str = "usage: mcview update [--check] [--json]\n\
-     updates mcview itself to the latest release (the only command that uses the network);\n\
+     updates mcview itself to the latest release (the only command that uses the network)\n\
+     and refreshes the skill copies and the opencode plugin it installed, also when the\n\
+     installed release is already the latest; copies modified by hand are named, never overwritten;\n\
      --check only reports whether an update is available; --json prints one object.\n\
      Base URL: $MCVIEW_RELEASE_BASE (a mirror may publish LATEST there); target: $MCVIEW_TARGET.";
 
@@ -52,7 +57,7 @@ fn partes_version(v: &str) -> Vec<u64> {
     }).collect()
 }
 
-fn cmp_version(a: &str, b: &str) -> Ordering {
+pub(crate) fn cmp_version(a: &str, b: &str) -> Ordering {
     let (pa, pb) = (partes_version(a), partes_version(b));
     for i in 0..pa.len().max(pb.len()) {
         let ord = pa.get(i).copied().unwrap_or(0).cmp(&pb.get(i).copied().unwrap_or(0));
@@ -519,14 +524,14 @@ fn anotar_estado(estado: &Path, version: &str, sha: &str, url: &str) -> Result<(
     Ok(())
 }
 
+const REVISAR_A_MANO: &str =
+    "skill copies: check them with `mcview skill --setup claude|codex|opencode|grok` \
+     (a copy modified by hand needs --force)";
+
 /// Tras reemplazar, el binario nuevo refresca las copias de la skill: su
 /// contenido incrustado es el de la versión nueva, no el de quien corre.
 fn refrescar_con_nuevo(exe: &Path) -> (Vec<String>, Vec<String>) {
-    let manual = vec![
-        "skill copies: check them with `mcview skill --setup claude|codex|opencode|grok` \
-         (a copy modified by hand needs --force)"
-            .to_owned(),
-    ];
+    let manual = vec![REVISAR_A_MANO.to_owned()];
     let Ok(salida) = Command::new(exe)
         .args(["skill", "--refresh-installed", "--json"])
         .output()
@@ -544,6 +549,24 @@ fn refrescar_con_nuevo(exe: &Path) -> (Vec<String>, Vec<String>) {
         crate::cmd_skill::valor_json(&valor["refreshed"]),
         crate::cmd_skill::valor_json(&valor["pending"]),
     )
+}
+
+/// El binario ya es el de la última release: refresca, con su propio
+/// contenido, solo lo que quedó atrasado.
+fn refrescar_atrasadas() -> (Vec<String>, Vec<String>) {
+    let Some(home) = crate::cmd_skill::home_dir() else {
+        return (Vec::new(), vec![REVISAR_A_MANO.to_owned()]);
+    };
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let entorno = crate::cmd_skill::EntornoAgentes::desde_entorno();
+    crate::cmd_skill::refrescar_atrasadas(&cwd, &home, &entorno)
+}
+
+fn decir_refrescadas(refrescadas: &[String]) {
+    println!("skill copies and plugins refreshed:");
+    for r in refrescadas {
+        println!("  {r}");
+    }
 }
 
 /// Prueba el binario descargado copiándolo junto al actual
@@ -707,20 +730,34 @@ pub(crate) fn run(args: &[String]) -> i32 {
                 ),
             )
         };
+        // El binario puede estar al día y lo que instaló no: se refresca aquí
+        // también. Un build local no lo hace: su contenido no es el publicado.
+        let refresco = (orden == Ordering::Equal && !solo_comprobar && prov.propio)
+            .then(refrescar_atrasadas);
         if json {
-            println!(
-                "{}",
-                json!({
-                    "status": estado,
-                    "current_version": actual,
-                    "latest_version": ultima,
-                    "update_available": false,
-                    "check": solo_comprobar,
-                    "executable": exe.display().to_string(),
-                })
-            );
+            let mut v = json!({
+                "status": estado,
+                "current_version": actual,
+                "latest_version": ultima,
+                "update_available": false,
+                "check": solo_comprobar,
+                "executable": exe.display().to_string(),
+            });
+            if let Some((refrescadas, pendientes)) = &refresco {
+                v["skills_refreshed"] = json!(refrescadas);
+                v["skills_pending"] = json!(pendientes);
+            }
+            println!("{v}");
         } else {
             println!("{frase}");
+            if let Some((refrescadas, pendientes)) = &refresco {
+                if !refrescadas.is_empty() {
+                    decir_refrescadas(refrescadas);
+                }
+                for p in pendientes {
+                    println!("not touched: {p}");
+                }
+            }
         }
         return 0;
     }
@@ -907,10 +944,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         if refrescadas.is_empty() {
             println!("skill copies and plugins refreshed: none");
         } else {
-            println!("skill copies and plugins refreshed:");
-            for r in &refrescadas {
-                println!("  {r}");
-            }
+            decir_refrescadas(&refrescadas);
         }
         for n in &notas {
             println!("{n}");

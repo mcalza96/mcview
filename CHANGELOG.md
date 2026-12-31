@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `mcview update` also refreshes the skill copies and the global opencode plugin when
+  the binary is already the latest release. Before, it stopped at "up to date" and
+  left them at the older version if, for example, the binary had been renewed with the
+  install script. It names only what it changed; copies modified by hand are still named
+  and never touched, and `--check` still writes nothing. As with replacing the binary,
+  this is only for a binary the installer put there from a release: then the `--json`
+  answer also carries `skills_refreshed` and `skills_pending`.
+
 ## [0.7.11] - 2026-12-31
 
 `--orient` of a function answers only for the function, MCP answers are shorter, and

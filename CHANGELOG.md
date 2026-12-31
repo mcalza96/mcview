@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and never touched, and `--check` still writes nothing. As with replacing the binary,
   this is only for a binary the installer put there from a release: then the `--json`
   answer also carries `skills_refreshed` and `skills_pending`.
+- `--init` chooses Go when the project has no manifest at the root, its `go.mod` files are
+  in subfolders, and Go has more files than any other language, JavaScript included. Test,
+  example, tool, generated and third-party Go files do not count. Before, such a project was set up as
+  another language. Each module without a `main` is a library. From the root, uses across
+  packages are matched by name only, and `--init` says so and names the modules.
 
 ## [0.7.11] - 2026-12-31
 

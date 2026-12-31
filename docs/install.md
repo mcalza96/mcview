@@ -132,6 +132,11 @@ of `dirs` it declares the new `[roots] go_packages` key, one entry per package f
 no recursion (`go_packages = [".", "doc"]`), and the exported names of those packages —
 methods included — are its public API; nothing under `internal/` is API.
 
+A project with no manifest at the root and its `go.mod` files in subfolders is also set up as
+Go when Go has more files than any other language (since 0.7.12), without counting test,
+example, tool, generated and third-party Go files; the rule above then applies to each module. From the root, uses across packages are matched by name only: run `--init`
+inside a module for exact ones.
+
 `--init` also proposes `project.root` (since 0.7.0): it is `src/`, `app/`, `lib/` or `source/`
 only when *every* counted source file lives there. Tests, examples, tooling (`scripts/` and
 company), generated, external and excluded files do not count — and neither does loose root

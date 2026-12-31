@@ -1,9 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use mcview_views::signals::DIRS_TEST;
 
-use super::common::{cabecera_generada, Findings, AUX_DIRS, EXAMPLE_DIRS};
+use super::js::SOURCE_EXTS;
+use super::common::{cabecera_generada, Findings, WalkDir, AUX_DIRS, EXAMPLE_DIRS, EXTERNAL_DIR_NAMES};
 
 /// Ruta del módulo del `go.mod` de `root` (`module example.com/m`):
 /// `""` sin manifiesto o sin línea `module`. Solo la primera línea que
@@ -109,6 +110,63 @@ fn tiene_func(texto: &str, nombre: &str) -> bool {
     })
 }
 
+/// Carpetas de producto con su propio `go.mod` cuando la raíz no tiene
+/// manifiesto de ningún lenguaje y sus `.go` superan a cada uno de los otros
+/// (`otros` trae el mayor de `.py` y `.rs`; JavaScript se cuenta acá, junto a
+/// TypeScript). Vacío si no: ni una prueba, ni un ejemplo, ni código generado o
+/// de terceros deciden el lenguaje.
+pub(crate) fn modulos_anidados(
+    root: &Path,
+    walked: &[WalkDir],
+    go_files: &[String],
+    otros: usize,
+) -> Vec<String> {
+    const MANIFIESTOS: &[&str] = &["go.mod", "Cargo.toml", "pyproject.toml", "setup.py", "package.json"];
+    if MANIFIESTOS.iter().any(|m| root.join(m).is_file()) {
+        return Vec::new();
+    }
+    let ajeno = |rel: &str| fuera_de_producto(rel) || de_terceros(rel);
+    let mut modulos: Vec<String> = walked
+        .iter()
+        .filter(|d| d.files.iter().any(|f| f == "go.mod") && !ajeno(&format!("{}/go.mod", d.rel)))
+        .map(|d| d.rel.clone())
+        .collect();
+    modulos.sort();
+    let js = walked
+        .iter()
+        .flat_map(|d| &d.files)
+        .filter(|f| f.rsplit_once('.').is_some_and(|(_, e)| SOURCE_EXTS.contains(&e)))
+        .count();
+    let rivales = otros.max(js);
+    let mut propios: Vec<&String> = go_files
+        .iter()
+        .filter(|f| !f.ends_with("_test.go") && !ajeno(f) && !modulo_de(f, &modulos).is_empty())
+        .collect();
+    // La cabecera se lee solo si por la ruta ya ganaría.
+    if propios.len() > rivales {
+        propios.retain(|f| !std::fs::read_to_string(root.join(f)).is_ok_and(|t| cabecera_generada(&t)));
+    }
+    if propios.len() > rivales {
+        modulos
+    } else {
+        Vec::new()
+    }
+}
+
+/// `true` bajo una carpeta con nombre de código de terceros.
+fn de_terceros(rel: &str) -> bool {
+    rel.split('/').any(|s| EXTERNAL_DIR_NAMES.contains(&s))
+}
+
+/// El módulo más interno que contiene `rel` (`""` si ninguno).
+fn modulo_de<'a>(rel: &str, modulos: &'a [String]) -> &'a str {
+    modulos
+        .iter()
+        .filter(|m| rel.strip_prefix(m.as_str()).is_some_and(|r| r.starts_with('/')))
+        .max_by_key(|m| m.len())
+        .map_or("", |m| m.as_str())
+}
+
 /// Detección Go (T-ONB-01): lee la ruta del módulo del `go.mod` raíz y
 /// declara el producto. Cada archivo no generado, no de test, con
 /// `package main` y `func main()` —incluidos los `cmd/*/main.go`— va a
@@ -117,7 +175,10 @@ fn tiene_func(texto: &str, nombre: &str) -> bool {
 /// ningún `main` es una biblioteca: los paquetes que no estén bajo
 /// `internal/` se declaran en la clave nueva `[roots] go_packages`
 /// (carpetas de paquete, sin recursión), nunca en `dirs`.
-pub(crate) fn detect_go(root: &Path, go_files: &[String], out: &mut Findings) {
+///
+/// Con `modulos` en subcarpetas la regla vale por módulo: el que no tiene
+/// `main` es una biblioteca aunque otro lo tenga.
+pub(crate) fn detect_go(root: &Path, go_files: &[String], modulos: &[String], out: &mut Findings) {
     let module = go_module_of(root);
     if !module.is_empty() {
         out.notes.push(format!("go.mod module {module}"));
@@ -131,6 +192,9 @@ pub(crate) fn detect_go(root: &Path, go_files: &[String], out: &mut Findings) {
     let mut paquetes: BTreeMap<String, String> = BTreeMap::new();
     for rel in &rels {
         if rel.ends_with("_test.go") || fuera_de_producto(rel) {
+            continue;
+        }
+        if !modulos.is_empty() && de_terceros(rel) {
             continue;
         }
         let texto = match std::fs::read_to_string(root.join(rel)) {
@@ -153,24 +217,28 @@ pub(crate) fn detect_go(root: &Path, go_files: &[String], out: &mut Findings) {
         if rel.split('/').any(|s| s == "internal") {
             continue;
         }
+        // Un paquete fuera de todo módulo no es API de ninguno.
+        if !modulos.is_empty() && modulo_de(rel, modulos).is_empty() {
+            continue;
+        }
         let dir = rel
             .rsplit_once('/')
             .map(|(d, _)| d.to_string())
             .unwrap_or_else(|| ".".to_string());
         paquetes.entry(dir).or_insert_with(|| paquete.to_owned());
     }
-    if bins.is_empty() {
-        out.go_packages = paquetes
-            .into_iter()
-            .map(|(dir, paquete)| {
-                (
-                    dir,
-                    format!(
-                        "package {paquete} (library: the module has no main, its exported names are the API)"
-                    ),
-                )
-            })
-            .collect();
-    }
+    let con_main: BTreeSet<&str> = bins.iter().map(|(f, _)| modulo_de(f, modulos)).collect();
+    out.go_packages = paquetes
+        .into_iter()
+        .filter(|(dir, _)| !con_main.contains(modulo_de(&format!("{dir}/"), modulos)))
+        .map(|(dir, paquete)| {
+            (
+                dir,
+                format!(
+                    "package {paquete} (library: the module has no main, its exported names are the API)"
+                ),
+            )
+        })
+        .collect();
     out.go_bins = bins;
 }

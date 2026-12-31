@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use mcview_views::signals::{es_archivo_de_test, DIRS_TEST};
 use self::common::{Findings, has_real_root, under_src_root, walk, entry_file, detect_external, under_external, cuenta_para_raiz, WalkDir, Lector, EXAMPLE_DIRS, AUX_DIRS, SRC_DIRS};
 use self::python::{detect_py};
-use self::go::{detect_go};
+use self::go::{detect_go, modulos_anidados};
 use self::js::{detect_ts, js_framework_convention_dirs, js_nested_framework_package};
 use self::rust::{detect_rs, rust_root_counts};
 use self::render::{declaradas, render, findings_json, solo_raices_sin_producto};
@@ -111,15 +111,25 @@ fn notas_sin_medir(
     notas
 }
 
+/// `a/, b/, c/, +N more`: las primeras tres carpetas.
+fn nombra_hasta_tres(dirs: &[String]) -> String {
+    let mut out: Vec<String> = dirs.iter().take(3).map(|d| format!("{d}/")).collect();
+    if dirs.len() > 3 {
+        out.push(format!("+{} more", dirs.len() - 3));
+    }
+    out.join(", ")
+}
+
 // ------------------------------------------------------------------ detect
 
 /// Detección de `--init`. `generados` es el conjunto que el índice ya tiene
 /// (T-OPT-11): si viene, no se releen cabeceras para resolverlo. `declarada`
-/// es el `[project] root` de una config que ya existe: si viene, no se elige.
+/// es el `[project] root` y el lenguaje de una config que ya existe: si viene,
+/// la raíz no se elige.
 pub fn detect(
     root: &Path,
     generados: Option<&BTreeSet<String>>,
-    declarada: Option<&str>,
+    declarada: Option<(&str, &str)>,
 ) -> Findings {
     let walked = walk(root);
     // T-RUST-19AS: el código externo se aparta ANTES de contar: ni los
@@ -135,7 +145,6 @@ pub fn detect(
     let mut rs: Vec<String> = Vec::new();
     let mut go: Vec<String> = Vec::new();
     let mut has_cargo = root.join("Cargo.toml").is_file();
-    let has_go_mod = root.join("go.mod").is_file();
     for d in &walked {
         for f in &d.files {
             let rel = if d.rel == "." {
@@ -157,6 +166,15 @@ pub fn detect(
         }
     }
 
+    // Go sin `go.mod` en la raíz: al proponer una config nueva o cuando la que
+    // ya existe es de Go. A una de otro lenguaje no se le cambia.
+    let anidados = if declarada.is_none_or(|(_, lenguaje)| lenguaje == "go") {
+        modulos_anidados(root, &walked, &go, py.len().max(rs.len()))
+    } else {
+        Vec::new()
+    };
+    let has_go_mod = root.join("go.mod").is_file() || !anidados.is_empty();
+
     let mut out = Findings {
         language: if ts.len() > py.len() {
             "typescript".to_string()
@@ -167,7 +185,7 @@ pub fn detect(
         n_ts: ts.len(),
         n_rs: rs.len(),
         n_go: go.len(),
-        src_root: declarada.unwrap_or(".").to_string(),
+        src_root: declarada.map_or(".", |(raiz, _)| raiz).to_string(),
         external,
         ..Findings::default()
     };
@@ -216,7 +234,7 @@ pub fn detect(
         .map(|(d, _)| d)
         .collect();
     let files: &[String] = if !py.is_empty() { &py } else { &ts };
-    let candidatas = if declarada.is_none() { SRC_DIRS } else { &[] };
+    let candidatas = if declarada.is_none() && anidados.is_empty() { SRC_DIRS } else { &[] };
     // T-RUST-19FD (since 0.7.0): una candidata solo es la raíz cuando
     // TODO el código contable que se mediría desde `.` vive adentro
     // (`cuenta_para_raiz`: sin tests, ejemplos, herramientas, generado,
@@ -347,6 +365,14 @@ pub fn detect(
         // y frontend TS informa los dos lenguajes y elige Go.
         if has_go_mod && !go.is_empty() && go.len() > py.len() && go.len() > ts.len() && go.len() > rs.len() {
             out.language = "go".to_string();
+            if !anidados.is_empty() {
+                // La resolución de imports lee solo el `go.mod` de la raíz.
+                out.notes.push(format!(
+                    "no go.mod at the root; Go modules in: {}. From here, uses across packages \
+                     are matched by name only; run --init inside a module for exact ones",
+                    nombra_hasta_tres(&anidados)
+                ));
+            }
         }
     }
 
@@ -371,7 +397,7 @@ pub fn detect(
 
     match out.language.as_str() {
         "rust" => detect_rs(root, &walked, &mut out),
-        "go" => detect_go(root, &go, &mut out),
+        "go" => detect_go(root, &go, &anidados, &mut out),
         "typescript" => detect_ts(root, &walked, &mut out, &mut lector),
         _ => detect_py(root, &py, &mut out, &mut lector),
     }
@@ -462,7 +488,7 @@ fn raices_de_menos(
         .iter()
         .filter_map(|p| regex::Regex::new(p).ok())
         .collect();
-    let hallado = detect(base, generados, Some(&declarada));
+    let hallado = detect(base, generados, Some((&declarada, &cfg.language)));
     // Sin raíces reales `--init` no escribe `dirs`: esa config está al día.
     if cfg.root_dirs.is_empty() && !has_real_root(&hallado) {
         return None;
@@ -765,7 +791,8 @@ pub fn run(json: bool, force: bool) -> i32 {
         if !findings.go_module.is_empty() {
             println!("  module {}", display(&findings.go_module));
         }
-        for n in findings.notes.iter().filter(|n| n.contains("sin medir")) {
+        let shown = |n: &&String| n.contains("sin medir") || n.starts_with("no go.mod");
+        for n in findings.notes.iter().filter(shown) {
             println!("  {}", display(n));
         }
     } else {

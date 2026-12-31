@@ -472,9 +472,11 @@ pub fn render(root: &Path, f: &Findings) -> String {
     }
 
     if !f.go_packages.is_empty() {
-        l.push(
-            "# Go library packages: this module has no `main`, so it is a library and".into(),
-        );
+        l.push(if f.go_bins.is_empty() {
+            "# Go library packages: this module has no `main`, so it is a library and".into()
+        } else {
+            "# Go library packages: their modules have no `main`, so each is a library and".into()
+        });
         l.push("# its API is the exported names of these packages. One entry per package".into());
         l.push("# folder, declared here and NOT in `dirs`: no recursion (a subfolder is".into());
         l.push("# not covered), and nothing under `internal/` is API.".into());

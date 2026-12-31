@@ -1291,7 +1291,7 @@ fn js_exports_wildcard_patterns(pkg_src: &str) -> Vec<String> {
 }
 
 /// Extensiones de código fuente en orden canónico (retorno M-571).
-const SOURCE_EXTS: &[&str] = &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
+pub(crate) const SOURCE_EXTS: &[&str] = &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
 
 /// Extensiones fuente que publica el comodín (retorno M-571): las que salen
 /// de mapear cada patrón con `*` igual que la entrada principal (p. ej.

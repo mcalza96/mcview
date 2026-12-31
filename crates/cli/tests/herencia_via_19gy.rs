@@ -453,9 +453,9 @@ fn typescript_llamada_por_la_base_y_super_fuera() {
     );
     let target = objetivo("src/hijo.ts", hijo, "runKabalTs()");
     let st = destino(&dir, &target);
-    // El uso concreto sigue firme; el de la base va aparte. (En TS
-    // la clase misma cuenta como archivo firme, como hoy.)
-    assert_eq!(st["firm_users"], 2, "{st}");
+    // El uso concreto sigue firme; el de la base va aparte. (La clase
+    // misma no cuenta como usuaria de su propio método.)
+    assert_eq!(st["firm_users"], 1, "{st}");
     let via = st["reached_via"].as_array().expect("reached_via TS");
     assert_eq!(via.len(), 1, "{via:?}");
     assert_eq!(via[0]["owner"], "KabalBaseTs", "{via:?}");

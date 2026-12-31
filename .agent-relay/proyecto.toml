@@ -51,7 +51,7 @@ zonas = [".agent-relay/**", "selfcheck/**", ".github/workflows/**"]
 [mapa]
 consulta = "mcview --orient {q} --no-twins"
 alta = ["codegraph context {titulo} -p {proyecto} --no-code -n 40", "mcview --orient {file}"]
-duplicados = "mcview --diff {base}"
+duplicados = "mcview --diff {base} --json"
 preparar = [{ listo = "mcview.toml", comando = "mcview --init" }, { listo = ".codegraph", comando = "codegraph init -i" }]
 compactacion = ["codegraph context {files} -p {proyecto} --no-code -n 30", "mcview --orient {principal} --no-twins"]
 herramientas = ["mcview", "codegraph"]

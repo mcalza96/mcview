@@ -998,14 +998,67 @@ fn ambientales(nodes: &[Node], src: &str) -> Vec<String> {
 /// `export * from "spec"` → (`*`, `*`, `spec`); `export * as ns from
 /// "spec"` → (`ns`, `*`, `spec`). `export { default as Y }` y
 /// `export { default }` viajan con `imported == "default"`, igual que la
-/// fila de imports. Sin `source` no hay reexport (es export local).
-fn reexportaciones(nodes: &[Node], src: &str) -> Vec<Reexport> {
+/// fila de imports.
+///
+/// T-RUST-19HE: sin `source`, un nombre exportado que liga un `import` del
+/// archivo emite la misma fila; declarado o no importado no está en el
+/// mapa y sigue siendo local. Un namespace (`import * as ns`) queda fuera:
+/// su fila haría de `const c = ns.crea()` un uso de todo el módulo.
+fn reexportaciones(
+    nodes: &[Node],
+    src: &str,
+    enlazados: &BTreeMap<String, (String, String)>,
+) -> Vec<Reexport> {
+    // Fila (`exported`, importado, spec) si `local` lo liga un import de
+    // `enlazados` (valor, default o solo-tipo).
+    let fila_de =
+        |out: &mut Vec<Reexport>, exported: String, local: &str| {
+            if let Some((imported, spec)) = enlazados.get(local) {
+                let fila =
+                    Reexport { exported, imported: imported.clone(), spec: spec.clone() };
+                if !out.contains(&fila) {
+                    out.push(fila);
+                }
+            }
+        };
     let mut out: Vec<Reexport> = Vec::new();
     for &n in nodes {
         if n.kind() != "export_statement" {
             continue;
         }
         let Some(fuente) = n.child_by_field_name("source") else {
+            // Sin `source`: `export default X` (token `default`, el local
+            // de `default_exported_name`) o `export { local as exp }`.
+            if children_of(n).iter().any(|h| !h.is_named() && h.kind() == "default") {
+                if let Some(local) = default_exported_name(n, src) {
+                    fila_de(&mut out, "default".to_owned(), &local);
+                }
+                continue;
+            }
+            for h in children_of(n) {
+                if h.kind() != "export_clause" {
+                    continue;
+                }
+                for esp in children_of(h) {
+                    if esp.kind() != "export_specifier" {
+                        continue;
+                    }
+                    let Some(local) = esp
+                        .child_by_field_name("name")
+                        .map(|x| text(x, src).to_owned())
+                        .filter(|s| !s.is_empty())
+                    else {
+                        continue;
+                    };
+                    let exp = esp
+                        .child_by_field_name("alias")
+                        .map(|a| text(a, src).to_owned())
+                        .unwrap_or_else(|| local.clone());
+                    if !exp.is_empty() {
+                        fila_de(&mut out, exp, &local);
+                    }
+                }
+            }
             continue;
         };
         let Some(spec) = string_value(fuente, src) else {
@@ -2576,6 +2629,15 @@ fn objeto_opaco(valor: Node) -> bool {
     })
 }
 
+/// T-RUST-19HE: si el valor es un solo objeto (escrito tal cual o armado
+/// con `Object.assign`), donde una clave repetida pisa a la anterior. En
+/// una lista, una condicional o los argumentos de una llamada cada objeto
+/// tiene sus propias claves y ninguna pisa a la de otro.
+fn un_solo_objeto(valor: Node, src: &str) -> bool {
+    sin_envoltura(valor).is_some_and(|n| n.kind() == "object")
+        || argumentos_assign(valor, src).is_some()
+}
+
 /// T-RUST-19HD (vuelta 3): los argumentos de una llamada pelada
 /// `Object.assign(…)` (sin paréntesis ni `as`/`satisfies` por fuera),
 /// en orden. `None` para cualquier otra expresión.
@@ -3974,7 +4036,7 @@ fn tablas_constantes(
                 augmentacion,
                 miembros: true,
                 claves: true,
-                dedup: !opaca,
+                dedup: !opaca && un_solo_objeto(valor, src),
             };
             let dyn_vacio: BTreeMap<String, (String, bool)> = BTreeMap::new();
             paseo_valor(
@@ -5222,7 +5284,16 @@ fn extract_with_rel(src: &str, rel: Option<&str>) -> Option<FileFacts> {
         }
     }
     let ambiente = ambientales(&nodes, src);
-    let reexps = reexportaciones(&nodes, src);
+    // T-RUST-19HE: mapas del export sin `source` — valor (con los `require`
+    // JS de `importes`) primero, solo-tipo detrás.
+    let mut enlazados_reexport: BTreeMap<String, (String, String)> = importes
+        .iter()
+        .map(|(local, enlace)| (local.clone(), (enlace.imported.clone(), enlace.spec.clone())))
+        .collect();
+    for (local, (importado, spec)) in &tipos {
+        enlazados_reexport.entry(local.clone()).or_insert_with(|| (importado.clone(), spec.clone()));
+    }
+    let reexps = reexportaciones(&nodes, src, &enlazados_reexport);
     // T-RUST-19H: esperas por función, límites Suspense y directiva.
     let esperas = esperas_por_funcion(&symbols, &por_nodo, src);
     let bordes = limites_suspense(&candidatos_suspense, src);

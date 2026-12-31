@@ -432,6 +432,12 @@ pub enum ReceiverStep {
         owner: String,
         owner_path: String,
     },
+    /// T-RUST-19HC (solo Python): llamar el valor que sale de la cadena
+    /// anterior (`elige(k)(…)`): construir una de las clases que esa
+    /// cadena devuelve. Sin datos: el grafo lo lee solo cuando la
+    /// cadena trae varias clases de una fábrica (ver `paso` allí); en
+    /// cualquier otro caso el sitio queda como hasta hoy, sin destino.
+    Construct,
 }
 
 /// Un método cuyo tipo de receptor se deriva en el grafo (T-RUST-19BD):
@@ -469,6 +475,10 @@ pub struct FnReturn {
     pub owner_path: String,
     pub type_name: String,
     pub type_path: String,
+    /// En Rust, si iba en `Result<…>`/`Option<…>`. Solo Rust lo
+    /// emite y lo lee: en Python las clases concretas de una
+    /// fábrica con declarado viajan en una lista aparte
+    /// (`TypeFacts::fn_returns_concretos`), nunca aquí.
     #[serde(default)]
     pub wrapped: bool,
 }
@@ -801,6 +811,14 @@ pub struct TypeFacts {
     pub decl_fields: Vec<DeclField>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fn_returns: Vec<FnReturn>,
+    /// T-RUST-19HC vuelta 3: las filas de `fn_returns` que son
+    /// clases concretas devueltas por el cuerpo junto a un solo
+    /// tipo declarado (`-> Pintor` que devuelve `Rojo()`), en una
+    /// lista aparte para no reusar `FnReturn::wrapped` (que en
+    /// Rust marca `Result`/`Option`). Solo Python la llena; cada
+    /// fila es copia exacta de su fila en `fn_returns`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fn_returns_concretos: Vec<FnReturn>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub method_owners: Vec<MethodOwner>,
     #[serde(default, skip_serializing_if = "Vec::is_empty", with = "crate::compact_receivers")]
@@ -811,6 +829,7 @@ impl TypeFacts {
     pub fn is_empty(&self) -> bool {
         self.decl_fields.is_empty()
             && self.fn_returns.is_empty()
+            && self.fn_returns_concretos.is_empty()
             && self.method_owners.is_empty()
             && self.deferred_receivers.is_empty()
     }

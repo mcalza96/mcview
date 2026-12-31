@@ -344,13 +344,25 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
                     } else {
                         format!("{}.{}", display(&v.owner), display(&v.symbol))
                     };
-                    println!(
-                        "    reached through {} ({}:{}): {} {uno} can run this override:",
-                        display(&dueno),
-                        display(&v.file),
-                        v.line,
-                        v.total
-                    );
+                    // T-RUST-19HC: una fábrica no es una base: la
+                    // llamada llega solo si devuelve esta clase.
+                    if v.factory_return {
+                        println!(
+                            "    reached through {}() ({}:{}) when it returns this class: {} {uno} can reach it here:",
+                            display(&dueno),
+                            display(&v.file),
+                            v.line,
+                            v.total
+                        );
+                    } else {
+                        println!(
+                            "    reached through {} ({}:{}): {} {uno} can run this override:",
+                            display(&dueno),
+                            display(&v.file),
+                            v.line,
+                            v.total
+                        );
+                    }
                     for u in v.uses.iter().take(TOPE_USOS) {
                         println!("      {}", uso_linea(u));
                     }

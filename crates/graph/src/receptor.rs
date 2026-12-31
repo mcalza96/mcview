@@ -195,6 +195,9 @@ pub(crate) trait Nombres {
 struct Hechos<'a> {
     campos: &'a [DeclField],
     retornos: &'a [FnReturn],
+    /// T-RUST-19HC vuelta 3: copia de las filas concretas de
+    /// `retornos` (solo las trae `types`), lista aparte.
+    concretos: &'a [FnReturn],
     metodos: &'a [MethodOwner],
     receptores: &'a [DeferredReceiver],
 }
@@ -204,6 +207,7 @@ fn hechos_de(f: &FileFacts) -> Hechos<'_> {
         return Hechos {
             campos: &f.decl_fields,
             retornos: &f.fn_returns,
+            concretos: &[],
             metodos: &f.method_owners,
             receptores: &f.deferred_receivers,
         };
@@ -211,6 +215,7 @@ fn hechos_de(f: &FileFacts) -> Hechos<'_> {
     Hechos {
         campos: &f.types.decl_fields,
         retornos: &f.types.fn_returns,
+        concretos: &f.types.fn_returns_concretos,
         metodos: &f.types.method_owners,
         receptores: &f.types.deferred_receivers,
     }
@@ -457,6 +462,18 @@ pub(crate) struct Declarado {
     rasgos: BTreeSet<String>,
     /// Lo que devuelve una función o el tipo de una variable de módulo.
     valores: HashMap<String, Escrito>,
+    /// T-RUST-19HC: por `sid` de símbolo (archivo:línea:nombre, con
+    /// dueño si es método — nunca por nombre pelado), los tipos que
+    /// devuelve una fábrica de varias clases de Python, en orden de
+    /// fila y sin repetir. Dos homónimos en módulos distintos tienen
+    /// `sid` distintos y jamás se mezclan aquí. Los demás lenguajes
+    /// no llenan este mapa: su lectura sigue siendo la de `valores`.
+    valores_varios: HashMap<String, Vec<Escrito>>,
+    /// T-RUST-19HC vuelta 2: por `sid`, las filas de la lista
+    /// aparte de concretas: las clases que el cuerpo de una
+    /// función anotada con un solo tipo devuelve de verdad. La fila
+    /// del declarado sigue en `valores` (la última) como siempre.
+    concretos: HashMap<String, Vec<Escrito>>,
     /// Los tipos que heredan directamente de cada uno.
     hijos: HashMap<String, Vec<String>>,
     /// T-RUST-19GY devolución 1: id de tipo → ids de sus bases
@@ -499,6 +516,10 @@ pub(crate) struct Destino {
     /// construcciones escritas de esta misma clase; no despacha a
     /// ninguna subclase. Solo `--orient` lo lee, vía `CallSite`.
     pub exact_construction: bool,
+    /// T-RUST-19HC: `sid` de la fábrica de varias clases de la que
+    /// sale el receptor (solo Python); `None` en todo lo demás. Con
+    /// él la arista nunca es firme y la prueba es `fab|<sid>`.
+    pub fabrica: Option<String>,
 }
 
 /// Destinos de un archivo por `(línea, método)`.
@@ -657,7 +678,186 @@ fn calcular_distancias(
     out
 }
 
+/// T-RUST-19HC: qué hay con los retornos repetidos de un `sid`.
+enum EstadoVarios {
+    /// Sin filas repetidas (o una sola que no es alias): manda
+    /// `valores`, como siempre.
+    No,
+    /// Clases candidatas ya resueltas y el tipo declarado si el
+    /// cuerpo devolvió concretas en su lista aparte junto a él:
+    /// `Some` deja que el camino de un solo tipo siga leyendo
+    /// `valores`; `None` es fábrica pura/anotada/alias, sin único.
+    Si(Vec<Tipo>, Option<Tipo>),
+    /// Varias filas sin concretas no forman una fábrica legible
+    /// (tipo que no resuelve, que no es clase, contenedor o
+    /// repetido): sin destino, como hasta hoy cuando el extractor
+    /// no emitía nada. Una sola fila nunca llega aquí (vuelta 3).
+    Mal,
+}
+
 impl Declarado {
+    /// T-RUST-19HC: las clases de la fábrica del `sid`, si la hay y
+    /// es legible entera, con su declarado si lo tiene. La clave es
+    /// el `sid` exacto: dos funciones con el mismo nombre en módulos
+    /// distintos nunca comparten entrada. Una fila puede ser un
+    /// alias de unión (`Alguno`) o una fábrica (`f()`): se expande
+    /// una capa, con el tope que baja.
+    fn varios_de(
+        &self,
+        g: &Graph,
+        nombres: &dyn Nombres,
+        id: &str,
+        tope: u8,
+    ) -> EstadoVarios {
+        let marcados = self.concretos.get(id).filter(|v| !v.is_empty());
+        let filas = self.valores_varios.get(id).filter(|v| !v.is_empty());
+        let Some(filas) = filas.or(marcados) else {
+            return EstadoVarios::No;
+        };
+        // Con concretas, una candidata ilegible deja el declarado
+        // como hoy (`No`); sin ellas, una fábrica de varias filas
+        // ilegible no tiene destino (`Mal`), como hoy.
+        let mal =
+            || if marcados.is_some() { EstadoVarios::No } else { EstadoVarios::Mal };
+        // Cada entrada gasta un nivel: un alias que se nombra a sí mismo
+        // (`Alguno = Alguno | Rojo`) termina aquí.
+        let Some(tope) = tope.checked_sub(1) else {
+            return if filas.len() == 1 { EstadoVarios::No } else { mal() };
+        };
+        // `Some(tipos)`: la fila nombra un alias/fábrica y se expande.
+        // `Err(())`: lo nombra pero no se lee. `None`: fila ordinaria.
+        let expande = |escrito: &Escrito, tope: u8| -> Result<Option<Vec<Tipo>>, ()> {
+            let cabeza = cabeza_de(sin_contenedores(&escrito.ruta));
+            let (modulo, nombre) = cabeza.rsplit_once("::").unwrap_or(("", cabeza));
+            let (nombre, llamada) = match nombre.strip_suffix(LLAMADA) {
+                Some(n) => (n, true),
+                None => (nombre, false),
+            };
+            let Some(sid) = nombres
+                .buscar(g, &escrito.rel, modulo, nombre)
+                .filter(|sid| llamada || !g.symbols.contains_key(sid))
+            else {
+                return Ok(None);
+            };
+            match self.varios_de(g, nombres, &sid, tope) {
+                EstadoVarios::Si(tipos, None) => Ok(Some(tipos)),
+                EstadoVarios::Si(_, Some(_)) | EstadoVarios::Mal => Err(()),
+                EstadoVarios::No => Ok(None),
+            }
+        };
+        // Una clase del proyecto sin marcas ni repetida entra;
+        // si no, `Err`. `repetida_ok`: al sumar el declarado, una
+        // clase ya entre las concretas no es duda, solo no suma.
+        let clase_ok = |g: &Graph, tipo: &Tipo| -> Option<String> {
+            let cid = tipo.id.as_deref()?;
+            (tipo.marcas == 0
+                && tipo.elementos.is_none()
+                && tipo.tras_super.is_none()
+                && g.symbols.get(cid).is_some_and(|s| s.kind == "class"))
+            .then(|| cid.to_owned())
+        };
+        // Vuelta 3: una sola fila sin concretas es una fila
+        // ordinaria de hoy (una clase, un contenedor
+        // `->{}{}Base`, el `<propio>` de un `-> Self`, una tupla,
+        // un externo): nunca es fábrica por no caber en
+        // `clase_ok`. Solo si nombra un alias o una fábrica que
+        // se expande a 2+ clases legibles es fábrica sin único.
+        if marcados.is_none() && filas.len() == 1 {
+            return match expande(&filas[0], tope) {
+                Ok(Some(tipos)) if tipos.len() >= 2 => EstadoVarios::Si(tipos, None),
+                _ => EstadoVarios::No,
+            };
+        }
+        if marcados.is_some_and(|m| m.len() > 8) {
+            return EstadoVarios::No;
+        }
+        if marcados.is_none() && filas.len() > 8 {
+            return mal();
+        }
+        let mut candidatos: Vec<Tipo> = Vec::new();
+        let mut vistos: BTreeSet<String> = BTreeSet::new();
+        for escrito in marcados.unwrap_or(filas) {
+            let tipos = match expande(escrito, tope) {
+                Ok(Some(tipos)) => tipos,
+                Ok(None) => match self.encontrar_hasta(g, nombres, escrito, tope) {
+                    Some(t) => vec![t],
+                    None => return mal(),
+                },
+                Err(()) => return mal(),
+            };
+            for tipo in tipos {
+                let Some(cid) = clase_ok(g, &tipo) else {
+                    return mal();
+                };
+                if !vistos.insert(cid) {
+                    return mal();
+                }
+                candidatos.push(tipo);
+            }
+            if candidatos.len() > 8 {
+                return mal();
+            }
+        }
+        // El declarado (vuelta 2): su fila es la de `valores` salvo
+        // que el posproceso de `juntar` la haya borrado (fábrica sin
+        // tipo único tras expandir el alias); entonces es la fila
+        // que no es concreta entre las de este `sid`. Si es un alias, sus
+        // clases se suman a las candidatas y no hay tipo único; si
+        // es una clase, viaja aparte.
+        let mut declarado = None;
+        if let Some(marcados) = marcados {
+            let escrito = self
+                .valores
+                .get(id)
+                .cloned()
+                .or_else(|| {
+                    filas
+                        .iter()
+                        .find(|e| {
+                            !marcados
+                                .iter()
+                                .any(|m| m.rel == e.rel && m.ruta == e.ruta)
+                        })
+                        .cloned()
+                })
+                .or_else(|| marcados.first().cloned());
+            let Some(escrito) = escrito else {
+                return mal();
+            };
+            match expande(&escrito, tope) {
+                Ok(Some(tipos)) => {
+                    for tipo in tipos {
+                        let Some(cid) = clase_ok(g, &tipo) else {
+                            return mal();
+                        };
+                        if vistos.insert(cid) {
+                            candidatos.push(tipo);
+                        }
+                    }
+                    if candidatos.len() > 8 {
+                        return mal();
+                    }
+                }
+                Ok(None) => {
+                    // Sin clase declarada legible no hay declarado
+                    // que guardar: como hoy, manda `valores`.
+                    let Some(tipo) = self.encontrar_hasta(g, nombres, &escrito, tope) else {
+                        return mal();
+                    };
+                    if clase_ok(g, &tipo).is_none() {
+                        return mal();
+                    }
+                    declarado = Some(tipo);
+                }
+                Err(()) => return mal(),
+            }
+        }
+        if marcados.is_none() && candidatos.len() < 2 {
+            return EstadoVarios::No;
+        }
+        EstadoVarios::Si(candidatos, declarado)
+    }
+
     pub(crate) fn juntar(
         g: &Graph,
         hechos: &BTreeMap<String, FileFacts>,
@@ -714,6 +914,7 @@ impl Declarado {
                         .push(sid);
                 }
             }
+            let mut lineas: HashMap<String, u32> = HashMap::new();
             for r in f.retornos {
                 let sid = format!("{rel}:{}:{}", r.line, r.name);
                 let id = if r.owner.is_empty() && !g.symbols.contains_key(&sid) {
@@ -722,11 +923,64 @@ impl Declarado {
                     Some(sid)
                 };
                 if let Some(id) = id {
+                    // T-RUST-19HC: en Python las filas repetidas del
+                    // mismo `sid` son los retornos de una fábrica; se
+                    // conservan todas (sin repetir ruta) para que
+                    // `varios_de` decida. `valores` sigue pisando como
+                    // siempre; los guardas en `valor`, `miembro` y
+                    // `encontrar_hasta` no lo leen para una fábrica
+                    // sin tipo único (con declarado, vuelta 2, sí).
+                    if rel.ends_with(".py") {
+                        let lista = out.valores_varios.entry(id.clone()).or_default();
+                        // Otra línea es otra definición (`@overload`,
+                        // redefinida): manda la última, como `valores`.
+                        if lineas.insert(id.clone(), r.line).is_some_and(|l| l != r.line) {
+                            lista.clear();
+                        }
+                        if !lista.iter().any(|e| e.ruta == r.type_path) {
+                            lista.push(Escrito {
+                                rel: rel.clone(),
+                                ruta: r.type_path.clone(),
+                            });
+                        }
+                    }
                     out.valores.insert(
                         id,
                         Escrito { rel: rel.clone(), ruta: r.type_path.clone() },
                     );
                 }
+            }
+            // Vuelta 3: las concretas viajan en su lista aparte
+            // (`fn_returns_concretos`), nunca marcadas en la fila.
+            for r in f.concretos {
+                let sid = format!("{rel}:{}:{}", r.line, r.name);
+                let id = if r.owner.is_empty() && !g.symbols.contains_key(&sid) {
+                    dueno_de(r.name.as_str())
+                } else {
+                    Some(sid)
+                };
+                if let Some(id) = id {
+                    let lista = out.concretos.entry(id).or_default();
+                    if !lista.iter().any(|e| e.ruta == r.type_path) {
+                        lista.push(Escrito {
+                            rel: rel.clone(),
+                            ruta: r.type_path.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        // T-RUST-19HC vuelta 2: una fábrica sin tipo único no deja
+        // fila en `valores` (pisaría su última clase cada vez que
+        // `paso` la lee tal cual en `main`); con declarado sí, y es
+        // la del declarado porque el extractor la reemite la última.
+        let sids_fabrica: Vec<String> = out.valores_varios.keys().cloned().collect();
+        for sid in &sids_fabrica {
+            if matches!(
+                out.varios_de(g, nombres, sid, TOPE_BASES),
+                EstadoVarios::Mal | EstadoVarios::Si(_, None)
+            ) {
+                out.valores.remove(sid);
             }
         }
         // Alias concretos: se siguen una vez, no por consulta.
@@ -909,6 +1163,15 @@ impl Declarado {
                     elementos: None,
                 });
         };
+        // T-RUST-19HC: una fábrica sin tipo único no se lee por
+        // `valores` (pisaría la última clase); con declarado
+        // (vuelta 2) sí, exactamente como antes.
+        if matches!(
+            self.varios_de(g, nombres, &id, tope),
+            EstadoVarios::Mal | EstadoVarios::Si(_, None)
+        ) {
+            return None;
+        }
         match self.valores.get(&id) {
             Some(escrito) => self.encontrar_hasta(g, nombres, escrito, tope),
             None if nombres.modulo_de(&id).is_some() => Some(Tipo {
@@ -972,13 +1235,24 @@ impl Declarado {
         let cabeza = cabeza_de(ruta);
         let (modulo, nombre) = cabeza.rsplit_once("::").unwrap_or(("", cabeza));
         if let Some(nombre) = nombre.strip_suffix(LLAMADA) {
-            // Lo que vale o devuelve otro nombre.
-            let mut tipo = self.valor(g, nombres, &t.rel, modulo, nombre, tope.checked_sub(1)?)?;
+            // Lo que vale o devuelve otro nombre; si es una fábrica
+            // sin tipo único, `valor` ya no respondió (19HC).
+            let mut tipo =
+                self.valor(g, nombres, &t.rel, modulo, nombre, tope.checked_sub(1)?)?;
             tipo.sumar_marcas(marcas);
             return Some(tipo);
         }
         let id = nombres.buscar(g, &t.rel, modulo, nombre);
         if let Some(id) = id.as_ref().filter(|id| !g.symbols.contains_key(*id)) {
+            // T-RUST-19HC: un `sid` de fábrica sin tipo único (o
+            // ilegible) no se lee por `valores` (pisaría la última);
+            // con declarado (vuelta 2) sí, como siempre.
+            if matches!(
+                self.varios_de(g, nombres, id, tope),
+                EstadoVarios::Mal | EstadoVarios::Si(_, None)
+            ) {
+                return None;
+            }
             let Some(valor) = self.valores.get(id) else {
                 // Un tipo que no es un símbolo, pero tiene métodos.
                 return self.metodos.contains_key(id).then(|| Tipo {
@@ -1322,6 +1596,11 @@ impl Declarado {
                 }
                 Some(tipo)
             }
+            // T-RUST-19HC: construir lo que devuelve una fábrica solo
+            // lo lee el camino de varios tipos (`cadena_varias`); en
+            // el de un solo tipo no hay respuesta, como antes de que
+            // el paso existiera.
+            Paso::Construct => None,
             Paso::Field { field, .. } if field == ELEMENTO => {
                 let mut t = actual?;
                 t.marcas = t.marcas.checked_sub(1)?;
@@ -1583,6 +1862,181 @@ impl Declarado {
         }
     }
 
+    /// T-RUST-19HC: las clases de la fábrica `sid`, si las hay y son
+    /// legibles enteras, con su declarado; `Err`: hay fábrica pero
+    /// no se lee (duda: no se afirma nada en toda la cadena).
+    fn fabrica_de_sid(
+        &self,
+        g: &Graph,
+        nombres: &dyn Nombres,
+        sid: &str,
+    ) -> Result<Option<(Vec<Tipo>, Option<Tipo>, String)>, ()> {
+        match self.varios_de(g, nombres, sid, TOPE_BASES) {
+            EstadoVarios::Si(tipos, declarado) => {
+                Ok(Some((tipos, declarado, sid.to_owned())))
+            }
+            EstadoVarios::Mal => Err(()),
+            EstadoVarios::No => Ok(None),
+        }
+    }
+
+    /// T-RUST-19HC: si el método `method` sobre `t` es una fábrica,
+    /// sus clases. Busca el `sid` por las mismas rutas que el brazo
+    /// `MethodReturn` de `paso`, en el mismo orden (módulo, tras
+    /// `super()`, alias escrito, el propio, lo seguido); si ninguna
+    /// da una fábrica, `Ok(None)` y manda el camino de siempre.
+    fn fabrica_en_metodo(
+        &self,
+        g: &Graph,
+        nombres: &dyn Nombres,
+        t: &Tipo,
+        method: &str,
+    ) -> Result<Option<(Vec<Tipo>, Option<Tipo>, String)>, ()> {
+        if let Some(archivo) = t.en_modulo(nombres) {
+            return match nombres.buscar(g, archivo, "", method) {
+                Some(sid) => self.fabrica_de_sid(g, nombres, &sid),
+                None => Ok(None),
+            };
+        }
+        if nombres.orden_c3() {
+            if let Some(dueno) = &t.tras_super {
+                let ver = |id: &str| {
+                    self.metodos
+                        .get(id)?
+                        .get(method)
+                        .map(|ms| (id.to_owned(), ms.clone()))
+                };
+                if let Some((_, metodos)) = self.super_buscar(nombres, dueno, &ver) {
+                    if let Some(sid) = metodos.first() {
+                        return self.fabrica_de_sid(g, nombres, sid);
+                    }
+                }
+                return Ok(None);
+            }
+        }
+        let mut sid: Option<String> = None;
+        let mut act = t.escrito.as_deref();
+        while let Some(w) = act {
+            if let Some(wid) = w.propio() {
+                if let Some(ms) = self.metodos.get(wid).and_then(|ms| ms.get(method)) {
+                    sid = ms.first().cloned();
+                    break;
+                }
+            }
+            act = w.escrito.as_deref();
+        }
+        if sid.is_none() {
+            if let Some(id) = t.propio() {
+                if let Some(ms) = self.metodo(g, nombres, id, method) {
+                    sid = ms.first().cloned();
+                }
+            }
+        }
+        if sid.is_none() {
+            let mut act = t.escrito.as_deref();
+            while let Some(w) = act {
+                if let Some(wid) = w.propio() {
+                    if let Some(ms) = self.metodo(g, nombres, wid, method) {
+                        sid = ms.first().cloned();
+                        break;
+                    }
+                }
+                act = w.escrito.as_deref();
+            }
+        }
+        match sid {
+            Some(sid) => self.fabrica_de_sid(g, nombres, &sid),
+            None => Ok(None),
+        }
+    }
+
+    /// T-RUST-19HC vuelta 2: la cadena de varios tipos. Pliega los
+    /// pasos como [`paso`](Self::paso) —el camino de un solo tipo,
+    /// intacto— pero al primer paso que nombra una fábrica la
+    /// expande a sus clases y sigue llamando a `paso` una vez por
+    /// clase. Sale `(tipos, sid de la fábrica, declarado si lo hay)`;
+    /// sin fábrica en ningún paso, `None`.
+    fn cadena_varias(
+        &self,
+        g: &Graph,
+        nombres: &dyn Nombres,
+        rel: &str,
+        pasos: &[Paso],
+    ) -> Option<(Vec<Tipo>, String, Option<Tipo>)> {
+        let mut actual: Vec<Tipo> = Vec::new();
+        let mut fabrica: Option<(String, Option<Tipo>)> = None;
+        for paso in pasos {
+            if fabrica.is_none() {
+                let expansion = match paso {
+                    Paso::FreeReturn { name, module, .. } if actual.is_empty() => {
+                        match nombres.buscar(g, rel, module, name) {
+                            Some(sid) => self.fabrica_de_sid(g, nombres, &sid),
+                            None => Ok(None),
+                        }
+                    }
+                    Paso::Root { path, .. }
+                        if actual.is_empty() && sin_contenedores(path) == path =>
+                    {
+                        let cabeza = cabeza_de(path);
+                        let (modulo, nombre) =
+                            cabeza.rsplit_once("::").unwrap_or(("", cabeza));
+                        let nombre = nombre.strip_suffix(LLAMADA).unwrap_or(nombre);
+                        match nombres.buscar(g, rel, modulo, nombre) {
+                            Some(sid) => self.fabrica_de_sid(g, nombres, &sid),
+                            None => Ok(None),
+                        }
+                    }
+                    Paso::MethodReturn { method, .. } if actual.len() == 1 => {
+                        self.fabrica_en_metodo(g, nombres, &actual[0], method)
+                    }
+                    _ => Ok(None),
+                };
+                match expansion {
+                    Ok(Some((tipos, declarado, sid))) => {
+                        actual = tipos;
+                        fabrica = Some((sid, declarado));
+                        continue;
+                    }
+                    Ok(None) => {}
+                    Err(()) => return None,
+                }
+            }
+            if matches!(paso, Paso::Construct) {
+                if fabrica.is_none() {
+                    return None;
+                }
+                for t in &mut actual {
+                    let cid = t.id.as_deref()?;
+                    if t.marcas != 0
+                        || t.elementos.is_some()
+                        || g.symbols.get(cid).is_none_or(|s| s.kind != "class")
+                        // La fila no dice si la fábrica devuelve la clase
+                        // o una instancia: con `__call__`, `f()()` puede
+                        // dar cualquier otra cosa.
+                        || self.metodo(g, nombres, cid, "__call__").is_some()
+                    {
+                        return None;
+                    }
+                    t.escrito = None;
+                    t.tras_super = None;
+                }
+                continue;
+            }
+            let entradas: Vec<Option<Tipo>> = if actual.is_empty() {
+                vec![None]
+            } else {
+                actual.drain(..).map(Some).collect()
+            };
+            let mut out = Vec::with_capacity(entradas.len());
+            for entrada in entradas {
+                out.push(self.paso(g, nombres, rel, entrada, paso)?);
+            }
+            actual = out;
+        }
+        let (sid, declarado) = fabrica?;
+        Some((actual, sid, declarado))
+    }
+
     /// Los métodos que nombra cada `x.m` del archivo cuyo tipo se conoce.
     pub(crate) fn destinos(
         &self,
@@ -1606,12 +2060,23 @@ impl Declarado {
             if d.steps.is_empty() || d.steps.len() > TOPE_PASOS {
                 continue;
             }
-            let tipo = d
+            // T-RUST-19HC vuelta 2: el camino de un solo tipo pliega
+            // como siempre; el de varios tipos busca una fábrica en
+            // la cadena y la expande llamando a `paso` por clase. Uno
+            // u otro puede faltar (con declarado, pueden estar los
+            // dos: el firme de la base y el débil de las concretas).
+            let principal = d
                 .steps
                 .iter()
                 .try_fold(None, |t, p| self.paso(g, nombres, rel, t, p).map(Some))
                 .flatten();
-            let Some(tipo) = tipo else { continue };
+            let multi = nombres
+                .orden_c3()
+                .then(|| self.cadena_varias(g, nombres, rel, &d.steps))
+                .flatten();
+            if principal.is_none() && multi.is_none() {
+                continue;
+            }
             // Los métodos de un tipo candidato; `None`: sin respuesta.
             let metodos_de = |tipo: &Tipo| -> Option<Vec<String>> {
                 // T-RUST-19GA: tras un `super()`, el método es el
@@ -1674,6 +2139,16 @@ impl Declarado {
                     },
                 }
             };
+            // Lo que el destino firme decidió, para no repetirlo en
+            // el de la fábrica (abajo). Sin `principal`, el bloque de
+            // un solo tipo corre con un tipo vacío y no emite nada:
+            // `metodos_de` le da vacío, nunca `None`.
+            let mut base_metodos: Vec<String> = Vec::new();
+            let mut base_id: Option<String> = None;
+            let mut base_emitida = false;
+            let mut emitido = false;
+            let hay_principal = principal.is_some();
+            let tipo = principal.unwrap_or_else(Tipo::de_fuera);
             // T-RUST-19FZ devolución 2: lo nuevo solo agrega. Un
             // método propio del alias escrito (o el que main encontraba
             // con el nombre escrito) gana a lo seguido detrás de él;
@@ -1717,9 +2192,6 @@ impl Declarado {
                 }
             }
             let Some((tipo, metodos)) = elegido else { continue };
-            if sin_texto {
-                mudos.pop();
-            }
             let unicos: BTreeSet<String> = metodos.into_iter().collect();
             let rasgo = tipo.id.as_ref().is_some_and(|id| self.rasgos.contains(id));
             let nombre = tipo
@@ -1728,30 +2200,108 @@ impl Declarado {
                 .and_then(|id| g.symbols.get(id))
                 .map(|s| s.name.clone());
             let metodos: Vec<String> = unicos.into_iter().collect();
-            // T-RUST-19GB enmienda 1: la prueba nace acá, con la cadena
-            // de pasos y los métodos ya elegidos a la vista.
-            let prueba = prueba_del_destino(
-                g,
-                nombres,
-                rel,
-                &d.steps,
-                &tipo,
-                &metodos,
-                &self.dueno_de_metodo,
-                &d.receiver,
-                &d.method,
-                nombre.as_deref(),
-            );
-            out.entry((d.line as i64, d.method.clone()))
-                .or_default()
-                .push(Destino {
-                    receptor: d.receiver.clone(),
-                    metodos,
-                    origen: if rasgo { "trait" } else { origen(&d.steps, nombre.as_deref()) },
-                    tipo: nombre.unwrap_or_default(),
-                    prueba,
-                    exact_construction: d.exact_construction,
-                });
+            if hay_principal {
+                // T-RUST-19GB enmienda 1: la prueba nace acá, con la
+                // cadena de pasos y los métodos ya elegidos a la vista.
+                let prueba = prueba_del_destino(
+                    g,
+                    nombres,
+                    rel,
+                    &d.steps,
+                    &tipo,
+                    &metodos,
+                    &self.dueno_de_metodo,
+                    &d.receiver,
+                    &d.method,
+                    nombre.as_deref(),
+                );
+                base_metodos = metodos.clone();
+                base_id = tipo.id.clone();
+                base_emitida = true;
+                emitido = true;
+                out.entry((d.line as i64, d.method.clone()))
+                    .or_default()
+                    .push(Destino {
+                        receptor: d.receiver.clone(),
+                        metodos,
+                        origen: if rasgo {
+                            "trait"
+                        } else {
+                            origen(&d.steps, nombre.as_deref())
+                        },
+                        tipo: nombre.unwrap_or_default(),
+                        prueba,
+                        exact_construction: d.exact_construction,
+                        fabrica: None,
+                    });
+            }
+            // T-RUST-19HC: el destino débil de la fábrica, junto al
+            // firme si lo hubo. La clase declarada misma no se
+            // repite (su llamada ya sale por la base), ni la que ya
+            // sale por ella: mismo método, o heredando del declarado
+            // con la llamada ya contada por la base (vuelta 2: una
+            // llamada, una entrada). Si una clase no define ni
+            // hereda el método y se sabe que no lo tiene, aporta
+            // vacío; si de alguna no se sabe, sin fábrica, como hoy.
+            if let Some((tipos, sidfab, declarado)) = multi {
+                let declarado_id = declarado
+                    .as_ref()
+                    .and_then(|dd| dd.id.clone())
+                    .or_else(|| base_id.clone());
+                let mut todos: BTreeSet<String> = BTreeSet::new();
+                let mut veneno = false;
+                for tipo in &tipos {
+                    if base_emitida
+                        && tipo.id.as_deref() == declarado_id.as_deref()
+                    {
+                        continue;
+                    }
+                    let Some(ms) = metodos_de(tipo) else {
+                        veneno = true;
+                        break;
+                    };
+                    if ms.is_empty() {
+                        continue;
+                    }
+                    if !base_metodos.is_empty()
+                        && ms.iter().all(|m| base_metodos.contains(m))
+                    {
+                        continue;
+                    }
+                    let hereda = tipo.id.as_deref().is_some_and(|cid| {
+                        self.orden
+                            .get(cid)
+                            .and_then(|o| o.as_ref())
+                            .is_some_and(|l| {
+                                l.iter()
+                                    .skip(1)
+                                    .any(|b| Some(b.as_str()) == declarado_id.as_deref())
+                            })
+                    });
+                    if base_emitida && !base_metodos.is_empty() && hereda {
+                        continue;
+                    }
+                    todos.extend(ms);
+                }
+                if !veneno && !todos.is_empty() {
+                    let prueba = campo_prueba(&sidfab).then(|| format!("fab|{sidfab}"));
+                    out.entry((d.line as i64, d.method.clone()))
+                        .or_default()
+                        .push(Destino {
+                            receptor: d.receiver.clone(),
+                            metodos: todos.into_iter().collect(),
+                            origen: "return",
+                            tipo: String::new(),
+                            prueba,
+                            exact_construction: d.exact_construction,
+                            fabrica: Some(sidfab),
+                        });
+                    emitido = true;
+                }
+            }
+            if emitido && sin_texto {
+                mudos.pop();
+            }
         }
         // `super.m()` y `b.m()` en la misma línea comparten entrada: con
         // una llamada sin `super` no se marca ninguna, para no ocultar

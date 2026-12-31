@@ -87,6 +87,10 @@ pub(crate) fn nombra(texto: &str, palabra: &str) -> bool {
 pub(crate) struct Tipos {
     pub decl_fields: Vec<DeclField>,
     pub fn_returns: Vec<FnReturn>,
+    /// T-RUST-19HC vuelta 3: copia de las filas concretas de
+    /// `fn_returns` (solo Python), en lista aparte; ver
+    /// `TypeFacts::fn_returns_concretos`.
+    pub fn_returns_concretos: Vec<FnReturn>,
     pub deferred_receivers: Vec<DeferredReceiver>,
 }
 
@@ -378,6 +382,12 @@ pub(crate) fn retorno(cadena: Cadena, metodo: &str) -> Option<Cadena> {
             unwrapped: true,
         },
     )
+}
+
+/// T-RUST-19HC: llamar lo que sale de `cadena` (`elige(k)(…)`): el
+/// grafo construye una de las clases que la cadena devuelve.
+pub(crate) fn construccion(cadena: Cadena) -> Option<Cadena> {
+    con(cadena, ReceiverStep::Construct)
 }
 
 // ── Construcciones exactas (T-RUST-19GY devolución 2), compartido ─────

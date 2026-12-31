@@ -260,6 +260,15 @@ pub struct ConstMember {
     pub line: u32,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub spec: String,
+    /// T-RUST-19HD (vuelta 4): clave escrita en el objeto, siempre en
+    /// las piezas de la superficie (`{ Boton: CajaBoton }`,
+    /// `"uno": hazUno`, `uno() { … }`, `{ dos }`); una pieza sin
+    /// símbolo del proyecto lleva `name` vacío y su clave aquí.
+    /// Vacía en los miembros que no son pieza de superficie (tipos
+    /// del objeto entero, la raíz de un `Object.assign`): esos no se
+    /// acotan a ninguna pieza. Omitido si vacío.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key: String,
 }
 
 /// A module-level `const` that is not a function (T-RUST-19EY): a registry
@@ -278,6 +287,23 @@ pub struct ConstTable {
     pub members: Vec<ConstMember>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exports: Vec<String>,
+    /// T-RUST-19HD (vuelta 2): la tabla no se puede acotar a una pieza
+    /// leída por su nombre porque su objeto trae un spread o una clave
+    /// calculada en la superficie (o una fuente así en un
+    /// `Object.assign`): una lectura `tabla.pieza` conserva el alcance
+    /// entero, como antes de acotar. Omitido cuando es falso.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub opaque: bool,
+    /// T-RUST-19HD (vuelta 3): nombre escrito en el archivo que define
+    /// esta tabla de la raíz de su `Object.assign` (el primer argumento,
+    /// pelado de envoltorios como `forwardRef`/`memo`, o el propio
+    /// destino en la forma como instrucción): ejecutar la tabla pelada
+    /// (`<Caja/>`, `Caja()`) alcanza solo a ese nombre. Vacío cuando el
+    /// primer argumento no es una función, clase o constante con nombre
+    /// declarada aquí (o importada): la ejecución queda entera, como
+    /// antes. Omitido cuando está vacío.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub root: String,
 }
 
 /// One execution-position use of a plausible constant name (T-RUST-19EY):
@@ -293,6 +319,11 @@ pub struct ConstUse {
     pub name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub spec: String,
+    /// T-RUST-19HD: miembro leído por su nombre (`api.uno`, o `uno` en
+    /// una desestructuración simple de `api`); vacío cuando el objeto
+    /// entero se lee o no se puede saber cuál pieza es.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub member: String,
 }
 
 /// One module-level `from <módulo> import <nombre>` binding of a Python
@@ -784,6 +815,26 @@ pub struct FileFacts {
     /// filas; se omite cuando está vacío.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub const_uses: Vec<ConstUse>,
+    /// T-RUST-19HD (vuelta 5): sitios pelados de nombres predeclarados de
+    /// Go (walk order) que la extracción no descarta: el grafo solo los
+    /// resuelve si el paquete del llamante define ese nombre de verdad.
+    /// Vacío en las demás filas; se omite cuando está vacío para que los
+    /// dorados sin la clave lean como antes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub predeclared_refs: Vec<RefSite>,
+    /// T-RUST-19HD (vuelta 5): nombres pelados cuyas piezas se escriben en
+    /// este archivo (`api.uno = …`, `[api.uno] = …`, `delete api.uno`,
+    /// `Object.assign(api, …)` fuera de la construcción de su propia
+    /// tabla): el grafo no acota esa tabla en ninguna parte. Vacío en las
+    /// demás filas; se omite cuando está vacío.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mutated_consts: Vec<String>,
+    /// T-RUST-19HD (vuelta 5): usos de constante (`line`, `name`) donde en
+    /// la misma línea el nombre se ejecuta pelado y también se lee entero
+    /// como valor: la ejecución no acota a la raíz en esa línea. Vacío en
+    /// las demás filas; se omite cuando está vacío.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub const_use_collisions: Vec<ConstUse>,
     /// Module-level `from … import …` bindings of a Python file
     /// (T-RUST-19FJ, since 0.7.0): the chain of re-exports through this
     /// file's module namespace. Empty on every other row; likewise

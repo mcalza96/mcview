@@ -32,6 +32,11 @@ pub(crate) struct Miembro {
     pub(crate) line: u32,
     /// As written.
     pub(crate) name: Rc<str>,
+    /// T-RUST-19HD (vuelta 4): clave escrita de la pieza si lo es; es
+    /// la que casa con una lectura `tabla.clave`. Vacía en un miembro
+    /// sin pieza (un tipo del objeto entero): alcanza siempre, salvo
+    /// que sea la raíz de la tabla (ver `acota_uso`).
+    pub(crate) clave: Rc<str>,
     pub(crate) es: Nombrado,
 }
 
@@ -41,12 +46,29 @@ pub(crate) struct Uso {
     /// As written.
     pub(crate) name: String,
     pub(crate) valor: Clave,
+    /// T-RUST-19HD: pieza leída por su nombre, si se sabe cuál es;
+    /// vacía para el objeto entero o cuando no se puede saber.
+    pub(crate) member: String,
+    /// T-RUST-19HD (vuelta 3): el nombre pelado se ejecuta
+    /// (`<Caja/>`, `Caja()`): acota a la raíz del `Object.assign` de
+    /// la tabla si se conoce; si no, alcance entero como hoy.
+    pub(crate) root_only: bool,
 }
 
 #[derive(Default)]
 pub(crate) struct Valores {
     pub(crate) miembros: BTreeMap<Clave, Vec<Miembro>>,
     pub(crate) usos: Vec<Uso>,
+    /// T-RUST-19HD (vuelta 2): tablas que no se acotan por pieza
+    /// (spread o clave calculada en su objeto o en una fuente de su
+    /// `Object.assign`): una lectura por nombre conserva el alcance
+    /// entero, como antes de acotar.
+    pub(crate) opacas: BTreeSet<Clave>,
+    /// T-RUST-19HD (vuelta 3): qué nombra la raíz de cada tabla de
+    /// `Object.assign` (primer argumento calificado, o el destino
+    /// mismo): a eso alcanza una ejecución pelada de la tabla. Sin
+    /// entrada no hay raíz segura y el uso queda entero, como hoy.
+    pub(crate) raices: BTreeMap<Clave, Nombrado>,
 }
 
 impl Valores {
@@ -68,6 +90,54 @@ impl Valores {
             }
         }
         out
+    }
+
+    /// T-RUST-19HD: lo que acota un uso —la pieza leída por su clave
+    /// escrita (vuelta 4: también alias y piezas sin símbolo del
+    /// proyecto, que acotan a nada), o la raíz si se ejecuta pelado
+    /// (vuelta 3)—, siguiendo una cadena igual que [`Self::alcanza`].
+    /// `None` (tabla opaca, pieza no escrita tal cual, sin raíz
+    /// conocida o raíz que se nombra a sí misma): el llamante conserva
+    /// el alcance entero de hoy; nunca se inventa una pieza.
+    fn acota_uso<'a>(&'a self, uso: &'a Uso) -> Option<BTreeSet<&'a str>> {
+        if self.opacas.contains(&uso.valor) {
+            return None;
+        }
+        if !uso.member.is_empty() {
+            let miembros = self.miembros.get(&uso.valor)?;
+            // Un miembro sin pieza (clave vacía: un tipo del objeto
+            // entero, p. ej. el de un `satisfies`) no se acota a
+            // ninguna pieza y alcanza siempre — salvo la raíz de la
+            // tabla, que solo alcanza en la ejecución pelada.
+            let raiz = self.raices.get(&uso.valor);
+            let es_raiz = |m: &Miembro| match (raiz, &m.es) {
+                (Some(Nombrado::Simbolos(rids)), Nombrado::Simbolos(ids)) => ids == rids,
+                (Some(Nombrado::Valor(rv)), Nombrado::Valor(v)) => rv == v,
+                _ => false,
+            };
+            let mut out: BTreeSet<&str> = BTreeSet::new();
+            let mut hallado = false;
+            for m in miembros {
+                let es_clave = m.clave.as_ref() == uso.member;
+                if !es_clave && !(m.clave.is_empty() && !es_raiz(m)) {
+                    continue;
+                }
+                hallado |= es_clave;
+                match &m.es {
+                    Nombrado::Simbolos(ids) => out.extend(ids.iter().map(String::as_str)),
+                    Nombrado::Valor(otro) => out.extend(self.alcanza(otro)),
+                }
+            }
+            return hallado.then_some(out);
+        }
+        if !uso.root_only {
+            return None;
+        }
+        match self.raices.get(&uso.valor)? {
+            Nombrado::Simbolos(ids) => Some(ids.iter().map(String::as_str).collect()),
+            Nombrado::Valor(otro) if *otro != uso.valor => Some(self.alcanza(otro)),
+            Nombrado::Valor(_) => None,
+        }
     }
 
     /// Writes down the line where each value names a symbol, and one
@@ -113,8 +183,15 @@ impl Valores {
                 Some(o) => (idx.sym_key(o).to_owned(), idx.name(o).to_owned()),
                 None => (String::new(), String::new()),
             };
+            // Pieza nombrada o ejecución pelada conocida → solo ella
+            // o la raíz; sin coincidencia, el alcance entero de hoy.
+            let acotado = self.acota_uso(uso);
             let destinos =
-                alcance.entry(&uso.valor).or_insert_with(|| self.alcanza(&uso.valor));
+                acotado.as_ref().map(|v| v as &BTreeSet<&str>).unwrap_or_else(|| {
+                    alcance
+                        .entry(&uso.valor)
+                        .or_insert_with(|| self.alcanza(&uso.valor))
+                });
             for sid in destinos.iter() {
                 g.via_uses.entry((*sid).to_owned()).or_default().push(ViaUse {
                     origin: origin.clone(),
@@ -207,6 +284,8 @@ pub(crate) fn valores_py(
                     line: s.line,
                     name: s.name.clone(),
                     valor: valor.clone(),
+                    member: String::new(),
+                    root_only: false,
                 });
             }
         }
@@ -227,9 +306,12 @@ pub(crate) fn valores_py(
                             v.into_iter().map(Nombrado::Valor).collect()
                         });
                     let name = escritura.entry(name).or_insert_with(|| name.into());
-                    miembros.extend(
-                        son.iter().map(|es| Miembro { line, name: name.clone(), es: es.clone() }),
-                    );
+                    miembros.extend(son.iter().map(|es| Miembro {
+                        line,
+                        name: name.clone(),
+                        clave: name.clone(),
+                        es: es.clone(),
+                    }));
                 }
             }
             out.miembros.insert((rel.clone(), (*nombre).to_owned()), miembros);

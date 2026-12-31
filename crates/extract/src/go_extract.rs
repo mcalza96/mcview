@@ -745,7 +745,10 @@ fn es_uso_de_nombre(
     tipos_locales: &BTreeMap<usize, BTreeSet<String>>,
     lado_izq: &BTreeMap<usize, BTreeSet<String>>,
 ) -> bool {
-    if nombre.is_empty() || nombre == "_" || es_predeclarado_go(nombre) {
+    // T-RUST-19HD (vuelta 5): un predeclarado no se descarta aquí: el
+    // llamante lo guarda aparte y el grafo decide si el paquete lo
+    // define. Declaración, calificador y tapado por local mandan igual.
+    if nombre.is_empty() || nombre == "_" {
         return false;
     }
     if es_declaracion(ancestros, rol_nodo) {
@@ -1294,9 +1297,11 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
     // always did. Functions used as values keep counting (T-RUST-19AM):
     // a bare identifier or selector that is a direct call argument
     // (`http.HandleFunc("/", h)`) is visited here like any other use.
-    // Declaration names, literal field keys, shadowed names and
-    // predeclared identifiers never become sites (`es_uso_de_nombre`);
-    // locals still shadow downstream through `locales` as well.
+    // Declaration names, literal field keys and shadowed names never
+    // become sites (`es_uso_de_nombre`); a predeclared name that passes
+    // those checks travels apart in `predeclared_refs` (vuelta 5: the
+    // graph decides whether the package defines it); locals still shadow
+    // downstream through `locales` as well.
     // T-RUST-19BE (rework): a candidate is a call only when it sits in
     // the `function` role of a `call_expression` parent frame.
     let en_llamada = |padre: &Option<usize>, rol: &Option<&str>| -> bool {
@@ -1306,6 +1311,7 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
                 .is_some_and(|m| m.tipo == "call_expression")
     };
     let mut ref_sites: Vec<RefSite> = Vec::new();
+    let mut predeclared_refs: Vec<RefSite> = Vec::new();
     for candidato in &candidatos {
         match candidato {
             Candidato::Nombre {
@@ -1326,7 +1332,7 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
                     &tipos_locales,
                     &lado_izq,
                 ) {
-                    ref_sites.push(RefSite {
+                    let sitio = RefSite {
                         is_call: !*es_tipo && en_llamada(padre, rol),
                         line: *linea,
                         name: nombre.clone(),
@@ -1334,7 +1340,12 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
                         lexico: true,
                         path: String::new(),
                         origin: String::new(),
-                    });
+                    };
+                    if es_predeclarado_go(nombre) {
+                        predeclared_refs.push(sitio);
+                    } else {
+                        ref_sites.push(sitio);
+                    }
                 }
             }
             Candidato::Selector {
@@ -1460,6 +1471,9 @@ fn extract_go_inner(src: &str, file_conds: &[String]) -> Option<FileFacts> {
         type_aliases: Vec::new(),
         const_tables: Vec::new(),
         const_uses: Vec::new(),
+        predeclared_refs,
+        mutated_consts: Vec::new(),
+        const_use_collisions: Vec::new(),
         py_imports: Vec::new(),
         file_imports: Vec::new(),
         types: Default::default(),

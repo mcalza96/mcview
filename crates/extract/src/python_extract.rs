@@ -758,8 +758,12 @@ fn listas_sentencias(node: &PyNode) -> Vec<&[PyNode]> {
 /// Module-level `X = …` whose value names something: the names written in
 /// it, with their line. What each one is, and who uses `X`, is read from
 /// `ref_sites`.
-fn tablas_py(tree: &PyNode) -> Vec<ConstTable> {
-    fn sentencias(lista: &[PyNode], out: &mut Vec<ConstTable>) {
+fn tablas_py(tree: &PyNode, liberados: &BTreeSet<String>) -> Vec<ConstTable> {
+    fn sentencias(
+        lista: &[PyNode],
+        out: &mut Vec<ConstTable>,
+        liberados: &BTreeSet<String>,
+    ) {
         for n in lista {
             let (destinos, valor) = match (&n.kind, n.children.as_slice()) {
                 (Kind::Generic { op: "Assign" }, [destinos @ .., valor]) => (destinos, valor),
@@ -770,7 +774,9 @@ fn tablas_py(tree: &PyNode) -> Vec<ConstTable> {
                     Kind::If { .. } | Kind::Try { .. } | Kind::ExceptHandler { .. },
                     _,
                 ) => {
-                    listas_sentencias(n).into_iter().for_each(|l| sentencias(l, out));
+                    listas_sentencias(n)
+                        .into_iter()
+                        .for_each(|l| sentencias(l, out, liberados));
                     continue;
                 }
                 _ => continue,
@@ -781,8 +787,10 @@ fn tablas_py(tree: &PyNode) -> Vec<ConstTable> {
                 | Kind::Attribute { attr: name, ctx: Ctx::Load } = &m.kind
                 {
                     let line = m.line.unwrap_or(0);
-                    if !is_builtin(name) && !members.iter().any(|x| x.line == line && x.name == *name) {
-                        members.push(ConstMember { name: name.clone(), line, spec: String::new() });
+                    if (!is_builtin(name) || liberados.contains(name))
+                        && !members.iter().any(|x| x.line == line && x.name == *name)
+                    {
+                        members.push(ConstMember { name: name.clone(), line, spec: String::new(), key: String::new() });
                     }
                 }
             }
@@ -796,13 +804,15 @@ fn tablas_py(tree: &PyNode) -> Vec<ConstTable> {
                         line: n.line.unwrap_or(0),
                         members: members.clone(),
                         exports: Vec::new(),
+                        opaque: false,
+                        root: String::new(),
                     });
                 }
             }
         }
     }
     let mut out = Vec::new();
-    sentencias(&tree.children, &mut out);
+    sentencias(&tree.children, &mut out, liberados);
     out
 }
 
@@ -1787,6 +1797,75 @@ fn extract_from_py_ast(tree: &PyNode, src: &str) -> FileFacts {
             spec: l.spec.clone(),
         })
         .collect();
+    // T-RUST-19HD: nombres que a nivel de módulo quedan ligados a una
+    // def/clase o a un import (nunca método, parámetro, anidada ni
+    // `import *`): un builtin con uno de estos nombres deja de ser el
+    // builtin en los sitios pelados de este archivo. El recorrido va
+    // en orden y una asignación pelada o un `del` al mismo nombre lo tapa
+    // (`max = otra` o `del max` ya no es la `def max` ni el import): al
+    // final manda la última ligadura de módulo. El tapado por locales sigue
+    // decidiendo en el grafo, como con cualquier nombre.
+    let mut nombres_modulo: BTreeSet<String> = BTreeSet::new();
+    {
+        fn recoger(n: &PyNode, dentro: bool, out: &mut BTreeSet<String>) {
+            match &n.kind {
+                Kind::Function { name, .. } | Kind::Class { name, .. } => {
+                    if !dentro {
+                        out.insert(name.clone());
+                    }
+                    for c in &n.children {
+                        recoger(c, true, out);
+                    }
+                }
+                Kind::Import { aliases } if !dentro => {
+                    for (name, asname) in aliases {
+                        let local = asname
+                            .as_deref()
+                            .filter(|a| !a.is_empty())
+                            .unwrap_or_else(|| name.split('.').next().unwrap_or(name.as_str()));
+                        out.insert(local.to_owned());
+                    }
+                }
+                Kind::ImportFrom { aliases, .. } if !dentro => {
+                    for (name, asname) in aliases {
+                        if name == "*" {
+                            continue;
+                        }
+                        out.insert(
+                            asname
+                                .as_deref()
+                                .filter(|a| !a.is_empty())
+                                .unwrap_or(name.as_str())
+                                .to_owned(),
+                        );
+                    }
+                }
+                Kind::Lambda
+                | Kind::ListComp
+                | Kind::SetComp
+                | Kind::DictComp
+                | Kind::GeneratorExp => {
+                    for c in &n.children {
+                        recoger(c, true, out);
+                    }
+                }
+                Kind::Name {
+                    id,
+                    ctx: Ctx::Store | Ctx::Del,
+                } if !dentro => {
+                    out.remove(id);
+                }
+                _ => {
+                    for c in &n.children {
+                        recoger(c, dentro, out);
+                    }
+                }
+            }
+        }
+        for hijo in &tree.children {
+            recoger(hijo, false, &mut nombres_modulo);
+        }
+    }
     // Fuera del módulo o planos: sin ligadura local, solo para file_refs.
     let mut file_imports: Vec<mcview_facts::PyImport> = ligaduras
         .iter()
@@ -1977,7 +2056,12 @@ fn extract_from_py_ast(tree: &PyNode, src: &str) -> FileFacts {
             } else {
                 path
             };
-            if !name.is_empty() && !is_builtin(&name) {
+            // T-RUST-19HD: un `Name` pelado de un builtin ligado a nivel
+            // de módulo (propio o importado) sí es sitio; el atributo
+            // (`builtins.max`, `obj.max`) queda como hoy.
+            let liberado = matches!(n.kind, Kind::Name { .. })
+                && nombres_modulo.contains(&name);
+            if !name.is_empty() && (!is_builtin(&name) || liberado) {
                 ref_sites.push(RefSite {
                     is_call: call_funcs.contains(&(n as *const PyNode as usize)),
                     line: n.line.unwrap_or(0),
@@ -2104,8 +2188,11 @@ fn extract_from_py_ast(tree: &PyNode, src: &str) -> FileFacts {
         deferred_receivers: Vec::new(),
         fn_returns: Vec::new(),
         type_aliases: Vec::new(),
-        const_tables: tablas_py(tree),
+        const_tables: tablas_py(tree, &nombres_modulo),
         const_uses: Vec::new(),
+        predeclared_refs: Vec::new(),
+        mutated_consts: Vec::new(),
+        const_use_collisions: Vec::new(),
         py_imports,
         file_imports,
         types: Default::default(),
@@ -2384,7 +2471,8 @@ fn referencias_globals(
             }
         })();
         let Some(nombre) = nombre else { continue };
-        if !de_modulo.contains(&nombre) || is_builtin(&nombre) {
+        // T-RUST-19HD: definido en el módulo manda, aunque sea builtin.
+        if !de_modulo.contains(&nombre) {
             continue;
         }
         if globals_sombreado_en(n, src, locales) {

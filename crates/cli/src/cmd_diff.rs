@@ -26,39 +26,26 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
             std::process::exit(1);
         }
     };
-    let (d, v, after) = match compute(
+    let a = match diff_answer(
         &repo,
         cfg_path,
         reference,
         args.fan_in,
         &args.diff_from,
         args.limit,
+        args.json,
     ) {
-        Ok(x) => x,
+        Ok(a) => a,
         Err(e) => {
             eprintln!("{e}");
             std::process::exit(1);
         }
     };
     if args.json {
-        let mut out = to_json(&d, &v);
-        match changed_symbols(&repo, cfg_path, reference) {
-            Ok(cs) => {
-                if let serde_json::Value::Object(m) = &mut out {
-                    m.insert("changed_symbols".to_owned(), serde_json::Value::Array(cs));
-                }
-            }
-            Err(e) => {
-                eprintln!("{e}");
-                std::process::exit(1);
-            }
-        }
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json_for_display(out)).unwrap()
-        );
+        println!("{}", serde_json::to_string_pretty(&json_for_display(to_json(&a))).unwrap());
         return;
     }
+    let DiffAnswer { report: d, verdict: v, after, .. } = a;
     println!("\n  DIFF vs {} — {}\n", display(reference), v.label.to_uppercase());
     for s in &v.signals {
         println!("    · {}", display(s));
@@ -169,25 +156,27 @@ pub(crate) fn run(args: &Args, cfg_path: &str, reference: &str) {
     return;
 }
 
-/// Both snapshots, their comparison and the head snapshot: the one
-/// computation `--diff` and the MCP `mcview_diff` share (T-RUST-19CJ).
-/// The head snapshot rides along only so the text section can classify
-/// new-edge origins (T-RUST-19GQ); JSON and MCP do not read it.
-pub(crate) fn compute(
+/// What `--diff` and `mcview_diff` answer.
+pub(crate) struct DiffAnswer {
+    report: mcview_views::diff::DiffReport,
+    verdict: mcview_views::diff::Verdict,
+    /// The head snapshot rides along only so the text section can classify
+    /// new-edge origins (T-RUST-19GQ); the JSON does not read it.
+    after: Snapshot,
+    changed_symbols: Option<Vec<serde_json::Value>>,
+}
+
+/// Both snapshots and their comparison (T-RUST-19CJ), with the functions that
+/// changed when `changed` asks for them: that listing reads the index again.
+pub(crate) fn diff_answer(
     repo: &Path,
     cfg_path: &str,
     reference: &str,
     fan_in: usize,
     froms: &[String],
     limit: i64,
-) -> Result<
-    (
-        mcview_views::diff::DiffReport,
-        mcview_views::diff::Verdict,
-        Snapshot,
-    ),
-    String,
-> {
+    changed: bool,
+) -> Result<DiffAnswer, String> {
     mcview_index::check_ref(reference)?;
     let cfg = mcview_facts::Config::load(Path::new(cfg_path))?;
     // The git listing waits on other processes: it runs beside the
@@ -227,8 +216,10 @@ pub(crate) fn compute(
         .map(|f| mass_after.get(f.as_str()).copied().unwrap_or(0.0))
         .sum();
     d.change_heat_pct = round2(heat);
-    let v = mcview_views::diff::verdict(&d);
-    Ok((d, v, after))
+    let verdict = mcview_views::diff::verdict(&d);
+    let changed_symbols =
+        if changed { Some(changed_symbols(repo, cfg_path, reference)?) } else { None };
+    Ok(DiffAnswer { report: d, verdict, after, changed_symbols })
 }
 
 /// What git says changed between `reference` and the working tree,
@@ -568,10 +559,8 @@ fn alcance_perdido(
 }
 
 /// The `--diff --json` object.
-pub(crate) fn to_json(
-    d: &mcview_views::diff::DiffReport,
-    v: &mcview_views::diff::Verdict,
-) -> serde_json::Value {
+pub(crate) fn to_json(a: &DiffAnswer) -> serde_json::Value {
+    let (d, v) = (&a.report, &a.verdict);
     let mut out = serde_json::Map::new();
     out.insert("verdict".to_owned(), serde_json::json!(v.label));
     out.insert("signals".to_owned(), serde_json::json!(v.signals));
@@ -633,6 +622,9 @@ pub(crate) fn to_json(
             serde_json::to_value(&d.alcance_perdido).unwrap(),
         );
     }
+    if let Some(changed) = &a.changed_symbols {
+        out.insert("changed_symbols".to_owned(), serde_json::json!(changed));
+    }
     serde_json::Value::Object(out)
 }
 
@@ -643,7 +635,7 @@ pub(crate) fn to_json(
 /// the callers) and `body` otherwise (same signature, new behaviour: the
 /// risk no compiler catches). Functions new in the tree are not listed:
 /// nothing called them before.
-pub(crate) fn changed_symbols(
+fn changed_symbols(
     repo: &Path,
     cfg_path: &str,
     reference: &str,

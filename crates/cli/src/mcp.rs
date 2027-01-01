@@ -470,20 +470,14 @@ fn tool_exists(cfg_path: &str, args: &Map<String, Value>) -> Result<Value, CallE
 /// `ref`; same object as `--diff REF --json`.
 fn tool_diff(cfg_path: &str, args: &Map<String, Value>) -> Result<Value, CallErr> {
     let reference = arg_string(args, "ref")?;
-    let dir = Path::new(cfg_path)
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .map_err(|e| CallErr::Fail(format!("git rev-parse failed: {e}")))?;
-    if !out.status.success() {
-        return fail(format!("{}: not inside a git repository", dir.display()));
-    }
-    let repo = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    let dir = crate::cmd_common::config_dir_abs(cfg_path);
+    let repo = crate::cmd_common::repo_of(&dir).map_err(|e| {
+        // A machine without git is not a folder outside a repository.
+        match std::process::Command::new("git").arg("--version").output() {
+            Ok(_) => CallErr::Fail(e),
+            Err(e) => CallErr::Fail(format!("git rev-parse failed: {e}")),
+        }
+    })?;
     let fan_in = match args.get("fan_in") {
         Some(Value::Number(n)) => n.as_u64().unwrap_or(5) as usize,
         _ => mcview_views::diff::DEFAULT_FAN_IN,
@@ -510,20 +504,10 @@ fn tool_diff(cfg_path: &str, args: &Map<String, Value>) -> Result<Value, CallErr
         }
     }
     let limit = non_negative_int(args, "limit", 25)?;
-    let (d, v, _after) = crate::cmd_diff::compute(
-        Path::new(&repo),
-        cfg_path,
-        &reference,
-        fan_in,
-        &froms,
-        limit,
-    )
-    .map_err(CallErr::Fail)?;
-    let changed = crate::cmd_diff::changed_symbols(Path::new(&repo), cfg_path, &reference)
+    let a = crate::cmd_diff::diff_answer(&repo, cfg_path, &reference, fan_in, &froms, limit, true)
         .map_err(CallErr::Fail)?;
-    let mut res = crate::cmd_diff::to_json(&d, &v);
+    let mut res = crate::cmd_diff::to_json(&a);
     if let Value::Object(m) = &mut res {
-        m.insert("changed_symbols".to_owned(), Value::Array(changed));
         m.insert("ref".to_owned(), Value::String(reference));
         let caveat = if froms.is_empty() {
             CAVEAT_DIFF.to_owned()

@@ -328,6 +328,8 @@ fn find_matches(
 
 type Findings = BTreeMap<String, BTreeMap<&'static str, Vec<String>>>;
 
+/// Scans `dir` and returns how many files it read. Only `dir` itself can
+/// fail: a subfolder that cannot be listed is skipped.
 #[allow(clippy::too_many_arguments)]
 fn scan_dir(
     dir: &Path,
@@ -335,10 +337,9 @@ fn scan_dir(
     wanted: Option<&std::collections::HashSet<String>>,
     findings: &mut Findings,
     dinamicos: &mut Vec<String>,
-) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
+) -> std::io::Result<usize> {
+    let entries = std::fs::read_dir(dir)?;
+    let mut files_read = 0;
     let mut files: Vec<PathBuf> = Vec::new();
     let mut dirs: Vec<PathBuf> = Vec::new();
     for entry in entries.flatten() {
@@ -360,6 +361,7 @@ fn scan_dir(
         let Ok(bytes) = std::fs::read(path) else {
             continue;
         };
+        files_read += 1;
         let text = String::from_utf8_lossy(&bytes).into_owned();
         // Rutas con `/` en todo sistema (como el resto de mcview): en
         // Windows el `loc` relativo (`src/lib.rs:2`) se compara con esta
@@ -397,8 +399,9 @@ fn scan_dir(
         if IGNORED.contains(&name.as_str()) {
             continue;
         }
-        scan_dir(sub, names, wanted, findings, dinamicos);
+        files_read += scan_dir(sub, names, wanted, findings, dinamicos).unwrap_or(0);
     }
+    Ok(files_read)
 }
 
 struct Row {
@@ -495,13 +498,32 @@ pub fn run(
     };
     let mut findings: Findings = BTreeMap::new();
     let mut dinamicos: Vec<String> = Vec::new();
-    scan_dir(
+    let scanned = scan_dir(
         Path::new(&root),
         &names,
         wanted.as_ref(),
         &mut findings,
         &mut dinamicos,
     );
+    // Nothing read is not "no references": a verdict here would invite
+    // deleting live code.
+    let unread = match scanned {
+        Err(e) => Some(format!("could not be read: {e}")),
+        Ok(0) => Some("has no file this check can read".to_owned()),
+        Ok(_) => None,
+    };
+    if let Some(reason) = unread {
+        let error = format!("--root «{}» {reason}", display(&root));
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({ "error": error })).unwrap()
+            );
+        } else {
+            eprintln!("mcview: {error}");
+        }
+        return 2;
+    }
 
     let repo = if git { Some(repo_of(Path::new(&root))) } else { None };
     if let Some(Err(e)) = &repo {

@@ -470,10 +470,21 @@ pub fn archivo_es_producto(area: &str, es_raiz: bool, es_dir_de_producto: bool) 
 impl Config {
     /// `config.py:load` twin. Errors only on unreadable/invalid toml.
     pub fn load(toml_path: &Path) -> Result<Config, String> {
+        Config::load_with_text(toml_path).map(|(cfg, _)| cfg)
+    }
+
+    /// [`Config::load`] with the text it was read from, for whoever needs
+    /// to identify exactly that config without reading the file again.
+    pub fn load_with_text(toml_path: &Path) -> Result<(Config, String), String> {
         let text = std::fs::read_to_string(toml_path)
             .map_err(|e| format!("{}: {e}", toml_path.display()))?;
+        let cfg = Config::from_text(toml_path, &text)?;
+        Ok((cfg, text))
+    }
+
+    fn from_text(toml_path: &Path, text: &str) -> Result<Config, String> {
         let doc: toml::Value =
-            toml::from_str(&text).map_err(|e| format!("{}: {e}", toml_path.display()))?;
+            toml::from_str(text).map_err(|e| format!("{}: {e}", toml_path.display()))?;
 
         let base = absolute(toml_path)
             .parent()

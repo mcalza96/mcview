@@ -52,6 +52,9 @@ fn menciones(root: &Path, rev: &str, nombre: &str) -> Option<usize> {
             "-c",
             "-w",
             "-F",
+            // A name from the repository: `-e` keeps git from reading it as
+            // one of its options.
+            "-e",
             nombre,
             rev,
             "--",

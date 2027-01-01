@@ -188,6 +188,7 @@ pub(crate) fn compute(
     ),
     String,
 > {
+    mcview_index::check_ref(reference)?;
     let cfg = mcview_facts::Config::load(Path::new(cfg_path))?;
     // The git listing waits on other processes: it runs beside the
     // snapshots, so it adds no time of its own.

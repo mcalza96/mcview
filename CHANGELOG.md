@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.12] - 2027-01-01
+
+Updating is recommended for everyone who uses `--diff`, `--debt --since` or
+`--procedencia`. The rest of the release is about speed: the first query on Alpine
+and Linux ARM64, and using the terminal and the MCP server in the same repository.
+
+These changes were checked with tests and by timing real projects, not with agents: no
+saving in tokens per task or cost is claimed. The first run after updating rebuilds the
+cache.
+
 ### Fixed
 
 - `mcview update` also refreshes the skill copies and the global opencode plugin when
@@ -21,12 +31,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   example, tool, generated and third-party Go files do not count. Before, such a project was set up as
   another language. Each module without a `main` is a library. From the root, uses across
   packages are matched by name only, and `--init` says so and names the modules.
+- The terminal and the MCP server share one cache. Before, each discarded what the other
+  had computed, so using both in a large repository repeated the work on every change of
+  channel and the hook could run out of time and say nothing.
 - The musl binaries (Alpine and every Linux on ARM64) were several times slower than the
   others on the first query of a large repository. All threads waited for one memory lock,
   and text was compared one byte at a time. They now carry their own small allocator and
   comparison. Answers do not change, and the other binaries are not affected. In exchange
   they use more memory: about 15% more at the peak of a query, and up to twice as much in an
   MCP server left running, still less than the other Linux binary.
+- `--diff`, `--debt --since` and the MCP `mcview_diff` reject a ref that starts with `-`
+  before calling git, as `--diagram --since` already did. `-` alone, the previous branch,
+  is accepted in all of them.
+- `--procedencia` passes the names of the repository to git as plain text, so a name with
+  punctuation in it finds its history.
+- The index reads `mcview.toml` once, so a change made at that very moment cannot leave
+  answers of the old configuration in the cache.
 
 ## [0.7.11] - 2026-12-31
 

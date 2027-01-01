@@ -623,9 +623,17 @@ fn tool_status(
 /// `mcview_orient`: the brief of `--orient` (`Index::orient_with`), with its
 /// route under `flow` when asked, as `--orient --flow` gives it.
 fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value, CallErr> {
-    use mcview_views::orient::OrientError;
     let target = arg_string(args, "target")?;
     let want = |k: &str| args.get(k).is_some_and(truthy);
+    // Only a target that does not resolve is an error of the tool.
+    let failed = |e: &_, caveat: &str| {
+        let v = serde_json::to_value(e).unwrap_or(Value::Null);
+        if crate::cmd_orient::unresolved(e) {
+            Err(CallErr::Tool(with_caveat(v, ORIENT_ERROR_CAVEAT)))
+        } else {
+            Ok(with_caveat(v, caveat))
+        }
+    };
     // T-RUST-19EZ (since 0.7.0): `impact: true` answers only the chain
     // that reaches this symbol — no brief, no route (the CLI rejects
     // `--impact` with `--flow`/`--html`/`--mermaid` the same way).
@@ -642,108 +650,43 @@ fn tool_orient(server: &mut Project, args: &Map<String, Value>) -> Result<Value,
                 ("caveat", Value::String(CAVEAT_IMPACT.to_owned())),
             ])));
         }
-        // T-RUST-19GM: with `full: true` the doubtful list arrives
-        // whole from the index (no view cap); without it, the
-        // default cap rides along with `files_omitted` counted.
-        let resultado = if want("full") {
-            server.index.impact_full(&target)
-        } else {
-            server.index.impact(&target)
+        let a = match crate::cmd_orient::impact_answer(&mut server.index, &target, want("full")) {
+            Ok(a) => a,
+            Err(e) => return failed(&e, CAVEAT_IMPACT),
         };
-        return match resultado {
-            Err(OrientError::Resolve {
-                error,
-                modules,
-                coincidencias,
-            }) => Err(CallErr::Tool(obj(vec![
-                ("error", Value::String(error)),
-                ("modules", serde_json::json!(modules)),
-                ("coincidencias", serde_json::json!(coincidencias)),
-                ("caveat", Value::String(ORIENT_ERROR_CAVEAT.to_owned())),
-            ]))),
-            Err(OrientError::Message { error }) => Ok(obj(vec![
-                ("error", Value::String(error)),
-                ("caveat", Value::String(CAVEAT_IMPACT.to_owned())),
-            ])),
-            Ok(impacts) => {
-                // T-RUST-19FB (since 0.7.0): in the MCP the
-                // non-product side is summarized — `other_total`
-                // plus the `other_files` routes, no row per file
-                // (the view already carries `other_files`). Text
-                // and CLI JSON keep the full rows. The measured
-                // `scope` block travels once, here at the top.
-                let mut impact_v =
-                    serde_json::to_value(&impacts).unwrap_or(Value::Null);
-                if let Some(arr) = impact_v.as_array_mut() {
-                    for imp in arr {
-                        if let Some(o) = imp.as_object_mut() {
-                            o.remove("other");
-                            if let Some(t) = o.get_mut("type_only").and_then(Value::as_object_mut) {
-                                t.remove("other");
-                            }
-                        }
-                    }
+        let mut v = with_caveat(a.json(), CAVEAT_IMPACT);
+        // T-RUST-19FB (since 0.7.0): in the MCP the non-product side is
+        // summarized — `other_total` plus the `other_files` routes, no row
+        // per file (the view already carries `other_files`). Text and CLI
+        // JSON keep the full rows.
+        for imp in v["impact"].as_array_mut().into_iter().flatten() {
+            if let Some(o) = imp.as_object_mut() {
+                o.remove("other");
+                if let Some(t) = o.get_mut("type_only").and_then(Value::as_object_mut) {
+                    t.remove("other");
                 }
-                let scope =
-                    serde_json::to_value(server.index.impact_scope())
-                        .unwrap_or(Value::Null);
-                let mut v = obj(vec![
-                    ("target", Value::String(target)),
-                    ("kind", Value::String("symbol".to_owned())),
-                    ("impact", impact_v),
-                    ("scope", scope),
-                    ("caveat", Value::String(CAVEAT_IMPACT.to_owned())),
-                ]);
-                if !want("full") {
-                    crate::mcp_brief::impact(&mut v);
-                }
-                Ok(v)
             }
-        };
+        }
+        if !want("full") {
+            crate::mcp_brief::impact(&mut v);
+        }
+        return Ok(v);
     }
-    let brief = match server.index.orient_with(&target, want("twins")) {
-        Err(OrientError::Resolve {
-            error,
-            modules,
-            coincidencias,
-        }) => {
-            return Err(CallErr::Tool(obj(vec![
-                ("error", Value::String(error)),
-                ("modules", serde_json::json!(modules)),
-                ("coincidencias", serde_json::json!(coincidencias)),
-                ("caveat", Value::String(ORIENT_ERROR_CAVEAT.to_owned())),
-            ])))
-        }
-        Err(OrientError::Message { error }) => {
-            return Ok(obj(vec![
-                ("error", Value::String(error)),
-                ("caveat", Value::String(ORIENT_ERROR_CAVEAT.to_owned())),
-            ]))
-        }
-        Ok(brief) => brief,
+    let ask = crate::cmd_orient::OrientAsk {
+        twins: want("twins"),
+        flow: want("flow"),
+        ..Default::default()
     };
-    let mut v = serde_json::to_value(&brief).unwrap_or(Value::Null);
-    if want("flow") {
-        let fd = server.index.flow_for(&brief);
-        v["flow"] = crate::cmd_orient::flow_json(
-            &fd.outcome,
-            &brief.target,
-            &fd.usan,
-            &fd.depende,
-            fd.services.as_ref(),
-            None,
-        );
-    }
-    v["caveat"] = Value::String(format!("{CAVEAT_MASS} {CAVEAT_COHESION}"));
+    let a = match crate::cmd_orient::orient_answer(&mut server.index, &target, &ask) {
+        Ok(a) => a,
+        Err(e) => return failed(&e, ORIENT_ERROR_CAVEAT),
+    };
+    let mut v = with_caveat(a.json(), &format!("{CAVEAT_MASS} {CAVEAT_COHESION}"));
     if want("twins") {
         v["twins_caveat"] = Value::String(CAVEAT_TWINS.to_owned());
     }
     if !want("full") {
         crate::mcp_brief::orient(&mut v);
-    } else {
-        // T-RUST-19GJ: con `full: true` no hay recorte, pero la nota
-        // de `name_mentions` va igual (con lo mostrado, que es todo).
-        crate::mcp_brief::add_name_mentions_notes(&mut v);
     }
     Ok(v)
 }

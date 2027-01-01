@@ -1,6 +1,8 @@
 use super::Ctx;
 use super::cmd_common::{json_for_display, ORDEN, config_dir_abs, print_orient_error};
+use mcview_index::Index;
 use mcview_views::display::display;
+use mcview_views::orient::{OrientBrief, OrientError};
 use std::collections::BTreeSet;
 
 /// T-RUST-19GJ: la conclusión sobre usuarios directos, en palabras,
@@ -862,7 +864,7 @@ fn print_flow_rows(
 /// `compartidos`/`files_total` (en ese orden de inserción, como Python).
 /// `crossings` solo está con `--cross`, y completo: los de `outcome` son los
 /// del diagrama, sin archivos.
-pub(crate) fn flow_json(
+fn flow_json(
     outcome: &mcview_views::flow::FlowOutcome,
     target: &str,
     usan: &[mcview_views::flow::NeighborModule],
@@ -1212,295 +1214,239 @@ fn print_impact(
     }
 }
 
-/// `--orient <file>::<symbol> --impact` (T-RUST-19EZ, since 0.7.0):
-/// the impact chain alone, in text or JSON, with the same error
-/// shapes `--orient` gives (unresolved target exits 2).
-fn run_impact(ctx: &mut Ctx) {
-    let target = ctx.args.orient.clone().expect("orient target present");
+/// What is asked about a target besides its brief.
+#[derive(Default)]
+pub(crate) struct OrientAsk<'a> {
+    pub(crate) twins: bool,
+    /// --flow: la ruta del target (T-RUST-05C) con vecinos por línea de
+    /// trabajo y servicios.
+    pub(crate) flow: bool,
+    /// --cross: las costuras del target hacia los otros proyectos del
+    /// workspace de este config (solo con --flow).
+    pub(crate) cross: Option<&'a str>,
+    /// T-RUST-19Q (M-656): procedencia histórica opt-in sobre los grupos
+    /// homónimos divergentes; fuera del camino por defecto por costo
+    /// (blame/show/grep por variante).
+    pub(crate) procedencia: bool,
+}
+
+/// What `--orient` and `mcview_orient` answer.
+pub(crate) struct OrientAnswer {
+    brief: OrientBrief,
+    flow: Option<mcview_index::FlowData>,
+    crossings: Option<mcview_views::seams::Crossings>,
+    /// One per homonym group, and what they cost.
+    procedencia: Option<(Vec<serde_json::Value>, std::time::Duration)>,
+}
+
+pub(crate) fn orient_answer(
+    index: &mut Index,
+    target: &str,
+    ask: &OrientAsk,
+) -> Result<OrientAnswer, OrientError> {
+    let brief = index.orient_with(target, ask.twins)?;
+    let procedencia = ask.procedencia.then(|| {
+        let t = std::time::Instant::now();
+        let root = &index.config().root;
+        let grupos = brief.homonyms.iter().map(|g| {
+            if !g.divergent {
+                return serde_json::Value::Null;
+            }
+            let variantes: Vec<(String, u32)> = g
+                .variants
+                .iter()
+                .flat_map(|v| v.symbols.iter().map(|s| (s.file.clone(), s.line)))
+                .collect();
+            crate::procedencia::homonimo_procedencia(root, &variantes)
+        });
+        (grupos.collect(), t.elapsed())
+    });
+    let mut flow = ask.flow.then(|| index.flow_for(&brief));
+    let mut crossings = None;
+    if let (Some(cfg_path), Some(fd)) = (ask.cross, &mut flow) {
+        let files: BTreeSet<String> = brief.files.iter().cloned().collect();
+        let cr = index.crossings_for(&files, &config_dir_abs(cfg_path));
+        draw_crossings(&mut fd.outcome, &cr);
+        crossings = Some(cr);
+    }
+    Ok(OrientAnswer { brief, flow, crossings, procedencia })
+}
+
+impl OrientAnswer {
+    /// The whole answer: what MCP shortens, it shortens afterwards.
+    pub(crate) fn json(&self) -> serde_json::Value {
+        let mut v = serde_json::to_value(&self.brief).unwrap();
+        crate::mcp_brief::add_name_mentions_notes(&mut v);
+        if let Some(fd) = &self.flow {
+            v["flow"] = flow_json(
+                &fd.outcome,
+                &self.brief.target,
+                &fd.usan,
+                &fd.depende,
+                fd.services.as_ref(),
+                self.crossings.as_ref(),
+            );
+        }
+        for (i, p) in self.procedencia.iter().flat_map(|(ps, _)| ps.iter().enumerate()) {
+            if !p.is_null() {
+                v["homonyms"][i]["procedencia"] = p.clone();
+            }
+        }
+        v
+    }
+}
+
+/// What `--orient <file>::<symbol> --impact` and `mcview_orient` with
+/// `impact` answer (T-RUST-19EZ, since 0.7.0): the impact chain alone.
+pub(crate) struct ImpactAnswer {
+    target: String,
+    impacts: Vec<mcview_views::orient::SymbolImpact>,
+    scope: mcview_views::orient::ImpactScope,
+}
+
+/// T-RUST-19GM: `full` lifts the cap of the doubtful files.
+pub(crate) fn impact_answer(
+    index: &mut Index,
+    target: &str,
+    full: bool,
+) -> Result<ImpactAnswer, OrientError> {
+    let impacts = if full { index.impact_full(target) } else { index.impact(target) }?;
+    Ok(ImpactAnswer { target: target.to_owned(), impacts, scope: index.impact_scope() })
+}
+
+impl ImpactAnswer {
+    pub(crate) fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "target": self.target,
+            "kind": "symbol",
+            "impact": self.impacts,
+            "scope": self.scope,
+        })
+    }
+}
+
+/// A target that names nothing, as opposed to one without symbols.
+pub(crate) fn unresolved(e: &OrientError) -> bool {
+    matches!(e, OrientError::Resolve { .. })
+}
+
+fn print_json(v: serde_json::Value) {
+    println!("{}", serde_json::to_string_pretty(&json_for_display(v)).unwrap());
+}
+
+/// Why there is no answer, in JSON or text; `say` prints the text of a target
+/// without symbols.
+fn print_failure(e: &OrientError, as_json: bool, say: impl Fn(String)) {
+    match e {
+        _ if as_json => print_json(serde_json::to_value(e).unwrap()),
+        OrientError::Resolve { error, modules, coincidencias } => {
+            print_orient_error(&mut std::io::stderr(), error, modules, coincidencias)
+        }
+        OrientError::Message { error } => say(mcview_views::display_message(error)),
+    }
+}
+
+/// `--impact`: whatever gives no chain exits 2.
+fn run_impact(ctx: &mut Ctx, target: &str) {
     let as_json = ctx.args.json;
-    // T-RUST-19GM: `--full` (the flag `--sequence --all` already
-    // reads) lifts the doubtful-files cap here too.
-    let resultado = if ctx.args.full {
-        ctx.index.impact_full(&target)
-    } else {
-        ctx.index.impact(&target)
-    };
-    match resultado {
-        Err(mcview_views::orient::OrientError::Resolve {
-            error,
-            modules,
-            coincidencias,
-        }) => {
-            if as_json {
-                let out = serde_json::json!({
-                    "error": error,
-                    "modules": modules,
-                    "coincidencias": coincidencias,
-                });
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json_for_display(out)).unwrap()
-                );
-            } else {
-                print_orient_error(&mut std::io::stderr(), &error, &modules, &coincidencias);
-            }
+    match impact_answer(&mut ctx.index, target, ctx.args.full) {
+        Err(e) => {
+            print_failure(&e, as_json, |m| eprintln!("mcview: {m}"));
             std::process::exit(2);
         }
-        Err(mcview_views::orient::OrientError::Message { error }) => {
-            if as_json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json_for_display(
-                        serde_json::json!({"error": error})
-                    ))
-                    .unwrap()
-                );
-            } else {
-                eprintln!("mcview: {}", mcview_views::display_message(&error));
-            }
-            std::process::exit(2);
-        }
-        Ok(impacts) => {
-            let scope = ctx.index.impact_scope();
-            if as_json {
-                let out = serde_json::json!({
-                    "target": target,
-                    "kind": "symbol",
-                    "impact": impacts,
-                    "scope": scope,
-                });
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json_for_display(out)).unwrap()
-                );
-            } else {
-                print_impact(&impacts, Some(&scope));
-            }
-        }
+        Ok(a) if as_json => print_json(a.json()),
+        Ok(a) => print_impact(&a.impacts, Some(&a.scope)),
     }
 }
 
 pub(crate) fn run(ctx: &mut Ctx) {
-    let args = &ctx.args;
-    let Some(target) = &args.orient else { return };
-    if args.impact {
-        run_impact(ctx);
+    let Some(target) = ctx.args.orient.clone() else { return };
+    if ctx.args.impact {
+        run_impact(ctx, &target);
         return;
     }
-    let index = &mut ctx.index;
-    let cfg_path = ctx.cfg_path.clone();
-    match index.orient_with(target, !args.no_twins) {
-        Err(mcview_views::orient::OrientError::Resolve {
-            error,
-            modules,
-            coincidencias,
-        }) => {
-            if args.json {
-                let out = serde_json::json!({
-                    "error": error,
-                    "modules": modules,
-                    "coincidencias": coincidencias,
-                });
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json_for_display(out)).unwrap()
-                );
-            } else {
-                print_orient_error(&mut std::io::stderr(), &error, &modules, &coincidencias);
-            }
+    let args = &ctx.args;
+    let ask = OrientAsk {
+        twins: !args.no_twins,
+        flow: args.flow,
+        cross: args.cross.then_some(ctx.cfg_path.as_str()),
+        procedencia: args.procedencia,
+    };
+    let a = match orient_answer(&mut ctx.index, &target, &ask) {
+        Ok(a) => a,
+        Err(e) => {
+            print_failure(&e, args.json, |m| println!("\n  {m}\n"));
             // T-RUST-19DD: un target que no resuelve es un error de uso, no
             // un orient vacío: el rc distingue el fallo para quien encadena.
-            std::process::exit(2);
-        }
-        Err(mcview_views::orient::OrientError::Message { error }) => {
-            if args.json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json_for_display(
-                        serde_json::json!({"error": error})
-                    ))
-                    .unwrap()
-                );
-            } else {
-                println!("\n  {}\n", mcview_views::display_message(&error));
+            if unresolved(&e) {
+                std::process::exit(2);
             }
             return;
         }
-        Ok(brief) => {
-            // T-RUST-19Q (M-656): procedencia histórica opt-in sobre los
-            // grupos homónimos divergentes; fuera del camino por defecto
-            // por costo (blame/show/grep por variante).
-            let t_proc = std::time::Instant::now();
-            let proc_por_grupo: Vec<serde_json::Value> = if args.procedencia {
-                brief
-                    .homonyms
-                    .iter()
-                    .map(|g| {
-                        if g.divergent {
-                            let variantes: Vec<(String, u32)> = g
-                                .variants
-                                .iter()
-                                .flat_map(|v| {
-                                    v.symbols
-                                        .iter()
-                                        .map(|s| (s.file.clone(), s.line))
-                                })
-                                .collect();
-                            crate::procedencia::homonimo_procedencia(
-                                &ctx.facts_cfg.root,
-                                &variantes,
-                            )
-                        } else {
-                            serde_json::Value::Null
-                        }
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            let costo_proc = t_proc.elapsed();
-            // --flow: la ruta del target (T-RUST-05C) con vecinos por
-            // línea de trabajo y servicios, derivada por el índice;
-            // aquí solo se presenta.
-            let mut flow_data: Option<mcview_index::FlowData> = if args.flow {
-                Some(index.flow_for(&brief))
-            } else {
-                None
-            };
-            // --cross: las costuras del target hacia los otros
-            // proyectos del workspace (solo con --flow).
-            let crossings: Option<mcview_views::seams::Crossings> =
-                if args.cross && flow_data.is_some() {
-                    let files_set: BTreeSet<String> =
-                        brief.files.iter().cloned().collect();
-                    Some(index.crossings_for(
-                        &files_set,
-                        &config_dir_abs(&cfg_path),
-                    ))
-                } else {
-                    None
-                };
-            if let (Some(cr), Some(fd)) = (&crossings, &mut flow_data) {
-                draw_crossings(&mut fd.outcome, cr);
-            }
-            if args.html {
-                if let Some(fd) = &flow_data {
-                    // The page names the tool, never the binary's path.
-                    let mut comando = "mcview".to_owned();
-                    for arg in std::env::args().skip(1) {
-                        comando.push(' ');
-                        comando.push_str(&arg);
-                    }
-                    let bf = mcview_views::page::BriefFlow {
-                        flow: &fd.outcome,
-                        usan: &fd.usan,
-                        depende: &fd.depende,
-                        crossings: crossings.as_ref(),
-                    };
-                    println!(
-                        "{}",
-                        mcview_views::page::render(&brief, Some(bf), &comando)
-                    );
-                    return;
-                }
-            }
-            if let Some(kind) = &args.mermaid {
-                if let Some(fd) = &flow_data {
-                    let files_set: BTreeSet<String> =
-                        brief.files.iter().cloned().collect();
-                    if kind == "map" {
-                        println!(
-                            "{}",
-                            mcview_views::flow::mermaid(
-                                &fd.outcome,
-                                &brief.target,
-                                &fd.usan,
-                                &fd.depende,
-                                &mcview_views::flow::internal_parts(&files_set, 5),
-                            )
-                        );
-                    } else {
-                        println!(
-                            "{}",
-                            mcview_views::flow::mermaid_sequence(
-                                &fd.outcome,
-                                &brief.target,
-                                9,
-                            )
-                        );
-                    }
-                    return;
-                }
-            }
-            if args.json {
-                let mut v = serde_json::to_value(&brief).unwrap();
-                // The same words MCP gives: `--json` is never trimmed.
-                crate::mcp_brief::add_name_mentions_notes(&mut v);
-                if let Some(fd) = &flow_data {
-                    if let serde_json::Value::Object(obj) = &mut v {
-                        obj.insert(
-                            "flow".to_owned(),
-                            flow_json(
-                                &fd.outcome,
-                                &brief.target,
-                                &fd.usan,
-                                &fd.depende,
-                                fd.services.as_ref(),
-                                crossings.as_ref(),
-                            ),
-                        );
-                    }
-                }
-                if args.procedencia {
-                    if let serde_json::Value::Object(obj) = &mut v {
-                        if let Some(serde_json::Value::Array(grupos)) =
-                            obj.get_mut("homonyms")
-                        {
-                            for (g, p) in grupos.iter_mut().zip(proc_por_grupo.iter()) {
-                                if !p.is_null() {
-                                    if let serde_json::Value::Object(gobj) = g {
-                                        gobj.insert("procedencia".to_owned(), p.clone());
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    eprintln!(
-                        "  procedencia: {:.1}s sobre {} grupos divergentes",
-                        costo_proc.as_secs_f64(),
-                        proc_por_grupo.iter().filter(|p| !p.is_null()).count()
-                    );
-                    eprintln!("  {}", crate::procedencia::AVISO);
-                }
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json_for_display(v)).unwrap()
-                );
-            } else {
-                print_orient(&brief);
-                if let Some(fd) = &flow_data {
-                    print_flow_rows(
-                        &fd.outcome,
-                        &brief.target,
-                        &fd.usan,
-                        &fd.depende,
-                        fd.services.as_ref(),
-                    );
-                    if let Some(cr) = &crossings {
-                        print_crossings_rows(cr);
-                    }
-                }
-                if args.procedencia {
-                    print_procedencia(&brief.homonyms, &proc_por_grupo);
-                    println!(
-                        "  procedencia: {:.1}s sobre {} grupos divergentes",
-                        costo_proc.as_secs_f64(),
-                        proc_por_grupo.iter().filter(|p| !p.is_null()).count()
-                    );
-                    println!("  {}", crate::procedencia::AVISO);
-                }
-            }
-            return;
+    };
+    let OrientAnswer { brief, flow, crossings, procedencia } = &a;
+    if let (true, Some(fd)) = (args.html, flow) {
+        // The page names the tool, never the binary's path.
+        let mut comando = "mcview".to_owned();
+        for arg in std::env::args().skip(1) {
+            comando.push(' ');
+            comando.push_str(&arg);
         }
+        let bf = mcview_views::page::BriefFlow {
+            flow: &fd.outcome,
+            usan: &fd.usan,
+            depende: &fd.depende,
+            crossings: crossings.as_ref(),
+        };
+        println!("{}", mcview_views::page::render(brief, Some(bf), &comando));
+        return;
+    }
+    if let (Some(kind), Some(fd)) = (&args.mermaid, flow) {
+        let diagrama = if kind == "map" {
+            let files_set: BTreeSet<String> = brief.files.iter().cloned().collect();
+            mcview_views::flow::mermaid(
+                &fd.outcome,
+                &brief.target,
+                &fd.usan,
+                &fd.depende,
+                &mcview_views::flow::internal_parts(&files_set, 5),
+            )
+        } else {
+            mcview_views::flow::mermaid_sequence(&fd.outcome, &brief.target, 9)
+        };
+        println!("{diagrama}");
+        return;
+    }
+    let costo = procedencia.as_ref().map(|(grupos, t)| {
+        format!(
+            "  procedencia: {:.1}s sobre {} grupos divergentes\n  {}",
+            t.as_secs_f64(),
+            grupos.iter().filter(|p| !p.is_null()).count(),
+            crate::procedencia::AVISO
+        )
+    });
+    if args.json {
+        if let Some(costo) = costo {
+            eprintln!("{costo}");
+        }
+        print_json(a.json());
+        return;
+    }
+    print_orient(brief);
+    if let Some(fd) = flow {
+        print_flow_rows(
+            &fd.outcome,
+            &brief.target,
+            &fd.usan,
+            &fd.depende,
+            fd.services.as_ref(),
+        );
+        if let Some(cr) = crossings {
+            print_crossings_rows(cr);
+        }
+    }
+    if let (Some((grupos, _)), Some(costo)) = (procedencia, costo) {
+        print_procedencia(&brief.homonyms, grupos);
+        println!("{costo}");
     }
 }

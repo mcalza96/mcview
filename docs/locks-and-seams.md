@@ -17,6 +17,9 @@ dst      = "store/client.py"
 requires = "get_tenant_id"
 ```
 
+A bare name is that symbol, not its file; `file::symbol` picks one when several share
+the name. A path or a declared module is every symbol in it.
+
 | contract | demands |
 |---|---|
 | `crosses G` | interposition — the data always goes through G |

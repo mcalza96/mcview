@@ -16,7 +16,7 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
         let unresolved = error.is_some()
             && [from, to]
                 .iter()
-                .any(|t| mcview_views::locks::resolve_target(vgraph, &pcfg, t).is_err());
+                .any(|t| mcview_views::sequence::resolve(vgraph, &pcfg, t).is_err());
         let code = if unresolved { 2 } else { 0 };
         if args.json {
             println!(

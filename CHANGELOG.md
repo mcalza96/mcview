@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- In `--locks`, `--propose` and the `mcview_locks` tool, a bare name is that symbol, as in
+  `--sequence`, and no longer every symbol of its file. `requires = "guard"` could pass
+  without checking anything when `guard` was in the same file as one of the ends;
+  `cannot_reach` could fail for a path that starts or ends at a neighbour.
+  **A lock written with a bare name can change its verdict, and the exit code of `--locks`
+  with it.** If one changes and you meant another symbol, write it as `file::symbol`; if
+  you meant the whole file, write its path. Locks written with a path, a module or
+  `file::symbol` keep their verdict.
+- The block that `--propose` gives to paste names the step as `file::symbol` when its bare
+  name would not pass, as when another symbol has the same name.
 - `mcview_locks` returns `exit_code`, the code `--locks` exits with. Before, a badly
   written lock made the terminal exit 1 while the MCP answer only said `"broken": 0`.
   `--help` now says that a badly written lock exits 1 too.

@@ -241,6 +241,19 @@ pub fn verify(graph: &Graph, cfg: &ProjectConfig) -> Value {
     Value::Object(out)
 }
 
+/// The exit code for a [`verify`] report: 1 when a lock is BROKEN or badly
+/// written, because a badly written lock verifies nothing. The terminal exits
+/// with it and the MCP server returns it as `exit_code`.
+pub fn exit_code(report: &Value) -> i32 {
+    let broken = report["count"][mcview_graph::contracts::BROKEN].as_i64().unwrap_or(0) > 0;
+    let mistyped = report["locks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|l| l["mistyped"].as_array().is_some_and(|fields| !fields.is_empty()));
+    i32::from(broken || mistyped)
+}
+
 /// Escape for a TOML basic string (T-SEG-01): a repo name with a quote, a
 /// newline or an invisible character must not break out of the quoted
 /// value in a snippet meant to be pasted into `mcview.toml`. TOML's own

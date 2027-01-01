@@ -1560,9 +1560,7 @@ impl Index {
         );
         let tmp = std::env::temp_dir().join(unique);
         let run = |args: &[&str]| -> Result<std::process::Output, String> {
-            std::process::Command::new("git")
-                .arg("-C")
-                .arg(repo)
+            mcview_facts::git_in(repo)
                 .args(args)
                 .output()
                 .map_err(|e| format!("git: {e}"))
@@ -1575,9 +1573,7 @@ impl Index {
             ));
         }
         let cleanup = |tmp: &Path| {
-            let _ = std::process::Command::new("git")
-                .arg("-C")
-                .arg(repo)
+            let _ = mcview_facts::git_in(repo)
                 .args(["worktree", "remove", "--force"])
                 .arg(tmp)
                 .output();
@@ -2009,9 +2005,7 @@ fn base_snapshot_memo(repo: &Path, r: &str, toml_path: &Path) -> Option<std::pat
     if cache_disabled() {
         return None;
     }
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo)
+    let out = mcview_facts::git_in(repo)
         .args(["rev-parse", "--verify", "--quiet", &format!("{r}^{{commit}}")])
         .output()
         .ok()?;

@@ -474,9 +474,7 @@ fn contiene_bytes(haystack: &[u8], needle: &[u8]) -> bool {
 /// que salta lo que nunca es fuente versionada (`.git`, `target`, …).
 /// Rutas relativas a `scan_root`, con `/`, en orden estable.
 fn archivos_para_escanear(scan_root: &std::path::Path) -> Vec<String> {
-    let git = std::process::Command::new("git")
-        .arg("-C")
-        .arg(scan_root)
+    let git = mcview_facts::git_in(scan_root)
         .args(["ls-files", "--cached", "--others", "--exclude-standard"])
         .output();
     if let Ok(salida) = git {

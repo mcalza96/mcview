@@ -238,9 +238,7 @@ pub(crate) fn py_count_repr(count: &[(String, i64)]) -> String {
 
 /// `git -C dir ARGS` with its trimmed stdout; `None` on any failure.
 pub(crate) fn git_capture(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let out = mcview_facts::git_in(dir)
         .args(args)
         .output()
         .ok()?;
@@ -262,9 +260,7 @@ pub(crate) fn repo_of(dir: &Path) -> Result<PathBuf, String> {
 /// listings and paths that are not UTF-8. The error names the command and
 /// git's own stderr, never a bare "failed".
 pub(crate) fn git_bytes(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo)
+    let out = mcview_facts::git_in(repo)
         .args(args)
         .output()
         .map_err(|e| format!("git {}: {e}", args.join(" ")))?;

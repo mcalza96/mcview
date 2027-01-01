@@ -473,7 +473,7 @@ fn tool_diff(cfg_path: &str, args: &Map<String, Value>) -> Result<Value, CallErr
     let dir = crate::cmd_common::config_dir_abs(cfg_path);
     let repo = crate::cmd_common::repo_of(&dir).map_err(|e| {
         // A machine without git is not a folder outside a repository.
-        match std::process::Command::new("git").arg("--version").output() {
+        match mcview_facts::git_in(&dir).arg("--version").output() {
             Ok(_) => CallErr::Fail(e),
             Err(e) => CallErr::Fail(format!("git rev-parse failed: {e}")),
         }

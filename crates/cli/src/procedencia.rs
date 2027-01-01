@@ -21,7 +21,6 @@
 
 use crate::cmd_common::{git_capture, repo_of};
 use std::path::Path;
-use std::process::Command;
 
 /// Aviso visible cuando la procedencia está activa: el historial explica
 /// el cómo, no juzga.
@@ -275,8 +274,8 @@ fn normaliza(l: &str) -> String {
 
 /// Veces que la línea exacta aparece en HEAD (filtro de líneas comunes).
 fn rarezas(root: &Path, linea: &str) -> Option<usize> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(root).args(["grep", "-c", "-F", "-e", linea, "HEAD", "--", "."]);
+    let mut cmd = mcview_facts::git_in(root);
+    cmd.args(["grep", "-c", "-F", "-e", linea, "HEAD", "--", "."]);
     let out = cmd.output().ok()?;
     if !out.status.success() {
         return None;

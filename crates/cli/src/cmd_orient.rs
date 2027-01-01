@@ -1325,7 +1325,8 @@ impl ImpactAnswer {
     }
 }
 
-/// A target that names nothing, as opposed to one without symbols.
+/// A target that names nothing, as opposed to one that is there but gives
+/// no answer.
 pub(crate) fn unresolved(e: &OrientError) -> bool {
     matches!(e, OrientError::Resolve { .. })
 }
@@ -1334,8 +1335,8 @@ fn print_json(v: serde_json::Value) {
     println!("{}", serde_json::to_string_pretty(&json_for_display(v)).unwrap());
 }
 
-/// Why there is no answer, in JSON or text; `say` prints the text of a target
-/// without symbols.
+/// Why there is no answer, in JSON or text; `say` prints the text when the
+/// target is there.
 fn print_failure(e: &OrientError, as_json: bool, say: impl Fn(String)) {
     match e {
         _ if as_json => print_json(serde_json::to_value(e).unwrap()),

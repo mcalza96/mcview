@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.13] - 2027-01-01
+
+### Fixed
+
+- Every query to git is started in one place, with the same settings. A folder inside the
+  project that only looks like a git directory is no longer taken for the repository, with
+  any version of git. Updating is recommended for everyone.
+
 ## [0.7.12] - 2027-01-01
 
 Updating is recommended for everyone who uses `--diff`, `--debt --since` or

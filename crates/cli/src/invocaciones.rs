@@ -261,9 +261,7 @@ fn blobs_de_base(
     let (raros, normales): (Vec<String>, Vec<String>) =
         paths.into_iter().partition(|p| p.contains('\n'));
     if !normales.is_empty() {
-        let mut child = std::process::Command::new("git")
-            .arg("-C")
-            .arg(repo)
+        let mut child = mcview_facts::git_in(repo)
             .args(["cat-file", "--batch"])
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())

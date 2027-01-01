@@ -8,12 +8,16 @@
 
 mod card;
 mod check_dead;
+#[cfg(any(test, target_env = "musl"))]
+mod fast_memcmp;
 mod init;
 mod invocaciones;
 mod mcp;
 mod mcp_brief;
 mod modo;
 mod procedencia;
+#[cfg(any(test, target_env = "musl"))]
+mod sharded_alloc;
 #[cfg(test)]
 mod tmp_test;
 mod cmd_atlas;
@@ -60,6 +64,10 @@ use modo::{modo, Modo};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Instant;
+
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOC: sharded_alloc::ShardedAlloc = sharded_alloc::ShardedAlloc::new();
 
 #[derive(Debug, Default)]
 struct Args {
@@ -550,7 +558,18 @@ fn install_broken_pipe_hook() {
     }));
 }
 
+/// Gives the parser the memory of `sharded_alloc`, before anything is parsed.
+#[cfg(target_env = "musl")]
+fn install_parser_memory() {
+    use sharded_alloc::c_interface::{calloc, free, malloc, realloc};
+    // SAFETY: no other thread runs yet and no tree exists; the four functions
+    // belong together.
+    unsafe { mcview_extract::set_parser_allocator(Some(malloc), Some(calloc), Some(realloc), Some(free)) };
+}
+
 fn main() {
+    #[cfg(target_env = "musl")]
+    install_parser_memory();
     install_broken_pipe_hook();
     let t0 = Instant::now();
     // `mcview hook` is a subcommand with its own arguments: agent hooks

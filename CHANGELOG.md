@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   example, tool, generated and third-party Go files do not count. Before, such a project was set up as
   another language. Each module without a `main` is a library. From the root, uses across
   packages are matched by name only, and `--init` says so and names the modules.
+- The musl binaries (Alpine and every Linux on ARM64) were several times slower than the
+  others on the first query of a large repository. All threads waited for one memory lock,
+  and text was compared one byte at a time. They now carry their own small allocator and
+  comparison. Answers do not change, and the other binaries are not affected.
 
 ## [0.7.11] - 2026-12-31
 

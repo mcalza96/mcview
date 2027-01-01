@@ -252,6 +252,7 @@ fn a_person_who_refuses_stops_the_list() {
     assert_eq!(called(feedback), ["app/base.py", "feedback.py"]);
 }
 
+/// Guards what the plugin already did, now that it tries to change `edit`.
 #[test]
 fn where_it_does_not_fit_edit_stays_and_the_rest_works() {
     for shape in ["no-transform", "transform-fails", "update-fails", "other-input"] {

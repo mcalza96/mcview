@@ -60,6 +60,19 @@ fn help_sale_0_agrupa_por_pregunta_y_reusa_la_tarjeta() {
     );
 }
 
+/// Un candado mal escrito también sale 1: la línea de `--locks` lo dice.
+#[test]
+fn la_linea_de_locks_nombra_el_candado_mal_escrito() {
+    let dir = fixture("ayuda-onb05-locks");
+    let (code, out, err) = run(&dir, &["--help"]);
+    assert_eq!(code, 0, "{err}");
+    let linea = out
+        .lines()
+        .find(|l| l.trim_start().starts_with("mcview --locks"))
+        .expect("la ayuda trae --locks");
+    assert!(linea.contains("BROKEN or badly written"), "{linea}");
+}
+
 #[test]
 fn cada_flag_del_analizador_aparece_en_help() {
     let dir = fixture("ayuda-onb05-flags");

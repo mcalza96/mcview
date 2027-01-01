@@ -721,15 +721,20 @@ fn assert_check_dead_reads_nothing(dir: &std::path::Path, root: &str, message: &
     let base = ["--check-dead", "--root", root];
     let input = "[{\"name\":\"brumosa\",\"loc\":\"lib/nube.py:1\"}]";
     for candidates in [&["--symbols", "brumosa"][..], &["--json-stdin"]] {
+        // `--symbols` does not read stdin: it may exit before the input is written.
+        let run = |args: &[&str]| match candidates {
+            ["--json-stdin"] => run_stdin(dir, args, input),
+            _ => run(dir, args),
+        };
         let args = [&base[..], candidates].concat();
-        let (code, out, err) = run_stdin(dir, &args, input);
+        let (code, out, err) = run(&args);
         assert_eq!(code, 2, "{args:?}: {out}{err}");
         assert_eq!(out, "", "{args:?}");
         assert!(err.starts_with(&format!("mcview: {message}")), "{args:?}: {err}");
         assert!(!err.contains("no references"), "{args:?}: {err}");
 
         let args = [&args[..], &["--json"]].concat();
-        let (code, out, json_err) = run_stdin(dir, &args, input);
+        let (code, out, json_err) = run(&args);
         assert_eq!(code, 2, "{args:?}: {out}{json_err}");
         let v: serde_json::Value = serde_json::from_str(&out).expect("json output");
         let error = v["error"].as_str().expect("error is text");

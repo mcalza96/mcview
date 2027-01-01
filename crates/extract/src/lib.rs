@@ -58,6 +58,8 @@ pub use go_extract::extract_go;
 pub use go_extract::extract_go_for_path;
 pub use rust_extract::{extract_rust, extract_rust_for_path, untouched_arms, UntouchedArm};
 pub use loops::loop_marks_for_path;
+/// For the musl binary of the CLI, which gives the parser its own memory.
+pub use tree_sitter::set_allocator as set_parser_allocator;
 pub use rust_loops::{loop_marks, loop_marks_range, LoopMarks, LoopSite};
 pub use typescript::{extract_astro, extract_typescript};
 

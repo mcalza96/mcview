@@ -66,6 +66,30 @@ jobs:
         shell: bash
         run: sh scripts/tests/install_test.sh
 
+  # The musl binaries carry their own allocator and comparison. Their tests run
+  # here on a real ARM64 machine, where a wrong memory order would show; before,
+  # that code was first compiled when a version was published.
+  musl-arm64:
+    name: musl (linux-arm64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: aarch64-unknown-linux-musl
+      - name: install the musl C compiler
+        run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: unit tests of the command, built with musl
+        run: cargo test --quiet --target aarch64-unknown-linux-musl -p mcview-cli --bin mcview
+      - name: smoke test of the binary
+        run: |
+          cargo build --quiet --target aarch64-unknown-linux-musl -p mcview-cli
+          sh scripts/humo.sh target/aarch64-unknown-linux-musl/debug
+
   # Windows part one (T-RUST-19EK): the cli packages, whose tests spawn
   # the built binary the most. The pacman package cache is restored so
   # the librsvg install below does not download again (the job that

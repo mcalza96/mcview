@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Right after an edit, the orientation the agent hook adds comes from the last complete index
+  instead of waiting for the new one, which in a large repository took longer than the hook
+  may wait, so nothing was shown. It says so in one line, and the index is brought up to date
+  in the background. The terminal and MCP do not change. On Windows the hook still updates the
+  index first.
+
 ## [0.7.13] - 2027-01-01
 
 ### Fixed

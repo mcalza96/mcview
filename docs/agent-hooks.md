@@ -76,6 +76,11 @@ The rules that keep it out of the way:
   is unchanged, or for `MCVIEW_HOOK_CACHE_SECS` (default 600) after it changed: while an agent
   edits, the index changes all the time, but who uses a file hardly does. The session start
   brings the index up to date in a background process, so the first edit does not pay for it.
+- **Right after an edit.** When files changed since the index was built, the orientation comes from
+  the last complete index and says so: "From the index before the latest edits; being updated."
+  The index is brought up to date in the background, one process at a time in each repository.
+  Only the hook answers this way: the terminal and MCP always read the latest edits. Windows has
+  no such index to answer from: there the hook updates it first, within its time limit.
 - **Worktrees.** `.mcview/` is local state: when mcview creates it, it writes
   `.mcview/.gitignore` containing `*`, so git ignores it and a new worktree has no index. There the hook
   reads the main checkout's index (found with `git rev-parse --git-common-dir`). When your copy

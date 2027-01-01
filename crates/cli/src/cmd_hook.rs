@@ -69,6 +69,18 @@ const OLD_INDEX_NOTE: &str = "From the index before the latest edits; being upda
 /// complete index. Not for people: the help does not list it.
 const SAVED_ORIENT: &str = "--saved-orient";
 
+/// How the hook leaves this same binary refreshing the index behind it.
+/// Not for people either.
+const RENEW: &str = "--renew";
+
+/// Edits come in bursts: a refresh waits this long before it reads the
+/// tree, so that one covers them all.
+const SETTLE: Duration = Duration::from_secs(1);
+
+/// How many times one process refreshes an index that keeps changing. The
+/// next notice starts another.
+const RENEW_ROUNDS: usize = 5;
+
 const CAVEAT: &str = "Caveat: structure computed from today's AST, not execution; \
 mass is structural centrality, not importance; DEAD_CANDIDATE is a hypothesis, never a deletion order.";
 
@@ -171,6 +183,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         }
         Some("--setup") => return setup(args.get(1).map(String::as_str)),
         Some(SAVED_ORIENT) => return saved_orient(&args[1..]),
+        Some(RENEW) => return renew(&args[1..]),
         _ => {}
     }
     // A hook never fails the agent: a panic is swallowed like any error.
@@ -205,6 +218,79 @@ fn saved_orient(args: &[String]) -> i32 {
             0
         }
         None => 1,
+    }
+}
+
+/// Refreshes the index until it describes the tree, one process at a time
+/// in each repository. Each round takes the lock again, so an edit made
+/// while it was being released is seen by this process or by the next.
+fn renew(args: &[String]) -> i32 {
+    let [cfg] = args else { return 1 };
+    let cfg = PathBuf::from(cfg);
+    let Ok(root) = mcview_facts::Config::load(&cfg).map(|c| c.root) else {
+        return 1;
+    };
+    let index = Index { cfg, root, borrowed: false };
+    for _ in 0..RENEW_ROUNDS {
+        let Some(held) = renewal_lock(&index.root) else {
+            return 0;
+        };
+        if freshness(&index.cfg) == Freshness::Stale {
+            std::thread::sleep(SETTLE);
+        }
+        if mcview_index::Index::renew(&index.cfg).is_err() {
+            return 1;
+        }
+        drop_old_cards(&index);
+        drop(held);
+        if freshness(&index.cfg) != Freshness::Stale {
+            break;
+        }
+    }
+    0
+}
+
+/// The right to refresh the index of `root`, or `None` while another
+/// process has it. The system releases it when its owner ends, however it
+/// ends.
+fn renewal_lock(root: &Path) -> Option<std::fs::File> {
+    let dir = root.join(".mcview").join("hooks");
+    let path = dir.join("refresh.lock");
+    if mcview_facts::create_state_dir(&dir).is_err() || !mcview_facts::state_path_ok(&path) {
+        return None;
+    }
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .ok()?;
+    file.try_lock().ok()?;
+    Some(file)
+}
+
+/// Removes the stored orientations of another state of the index: with the
+/// index up to date, the next notice computes them again.
+fn drop_old_cards(index: &Index) {
+    let dir = orient_cache_dir(&index.root);
+    if !mcview_facts::state_path_ok(&dir) {
+        return;
+    }
+    let state = index_state(index);
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for path in entries.flatten().map(|e| e.path()) {
+        if !es_json_de_orient(&path) || !mcview_facts::state_path_ok(&path) {
+            continue;
+        }
+        let current = std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .is_some_and(|card| card["state"].as_str() == Some(&state));
+        if !current {
+            let _ = std::fs::remove_file(&path);
+        }
     }
 }
 
@@ -1924,7 +2010,7 @@ fn cached_orient(index: &Index, rel: &str, budget: Duration) -> Option<Card> {
         if same_file && (same_index || young) && stored["view"].is_object() {
             let old = !same_index || index_freshness(index, budget) == Freshness::Stale;
             if old {
-                refresh_in_background(index);
+                start_renewal(index);
             }
             return Some(Card { view: stored["view"].clone(), old });
         }
@@ -1934,7 +2020,7 @@ fn cached_orient(index: &Index, rel: &str, budget: Duration) -> Option<Card> {
     if fresh == Freshness::Stale {
         let left = remaining_budget(started, budget)?;
         if let Some(view) = run_view(&["hook", SAVED_ORIENT, &cfg, rel], None, &index.root, left) {
-            refresh_in_background(index);
+            start_renewal(index);
             return Some(Card { view, old: true });
         }
     }
@@ -1951,7 +2037,7 @@ fn cached_orient(index: &Index, rel: &str, budget: Duration) -> Option<Card> {
         // index ready. `Current` here is an index that lost its graph.
         let out_of_time = remaining_budget(started, budget).is_none();
         if fresh == Freshness::Stale || (fresh == Freshness::Current && out_of_time) {
-            refresh_in_background(index);
+            start_renewal(index);
         }
         return None;
     };
@@ -2034,16 +2120,52 @@ fn refresh_in_background(index: &Index) {
         return;
     }
     let _ = std::fs::write(&stamp, now_secs().to_string());
+    start_renewal(index);
+}
+
+/// Starts [`renew`] in a process that outlives this one, unless one is
+/// already at work in the repository.
+fn start_renewal(index: &Index) {
+    if renewal_lock(&index.root).is_none() {
+        return;
+    }
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
-    let _ = Command::new(exe)
-        .args(["--config", &index.cfg.to_string_lossy(), "--reindex"])
+    let mut command = Command::new(exe);
+    command
+        .args(["hook", RENEW])
+        .arg(&index.cfg)
         .current_dir(&index.root)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+        .stderr(Stdio::null());
+    // Whoever stops the notice stops its process group.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    #[cfg(windows)]
+    keep_stdio_private();
+    let _ = command.spawn();
+}
+
+/// On Windows a child inherits every inheritable handle, also the pipe the
+/// agent reads this reply from: the agent would wait for the refresh to end.
+#[cfg(windows)]
+fn keep_stdio_private() {
+    use std::os::windows::io::{AsRawHandle, RawHandle};
+    extern "system" {
+        fn SetHandleInformation(handle: RawHandle, mask: u32, flags: u32) -> i32;
+    }
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+    for handle in [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        // SAFETY: the handles are this process's own and stay open; a
+        // missing one only makes the call fail.
+        unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+    }
 }
 
 /// Whether `p` is one of the orientation files mcview writes itself:

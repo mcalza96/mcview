@@ -410,6 +410,29 @@ pub fn check_ref(reference: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// An index just built and what is still to be written of it.
+struct Unsaved {
+    index: Index,
+    /// Every file was read: the cache holds new facts and knows the stale.
+    collected: bool,
+    meta: Option<collect::FastMeta>,
+}
+
+impl Unsaved {
+    /// First the facts, then the snapshot that names them.
+    fn save(&self) {
+        // T-RUST-19E: closing sweep — only this run's live keys stay packed;
+        // other builds, deleted files and changed-content keys are dropped.
+        // Skipped while disabled (the oracle must not touch the cache).
+        if self.collected && !cache_disabled() {
+            self.index.disk.flush();
+        }
+        if let Some(meta) = &self.meta {
+            collect::write_fast_meta(&self.index.cfg.root, meta);
+        }
+    }
+}
+
 impl Index {
     /// Open from a `mcview.toml` path: load the config, collect every
     /// file's facts (disk-cached + parallel). Derivations stay lazy
@@ -457,6 +480,21 @@ impl Index {
         use_seed: bool,
         config_path: Option<&Path>,
     ) -> Result<Index, String> {
+        let unsaved =
+            Index::build_unsaved(cfg, config_fingerprint, announce_excludes, use_seed, config_path)?;
+        unsaved.save();
+        Ok(unsaved.index)
+    }
+
+    /// [`build`](Self::build) without writing: what a full run has to leave
+    /// on disk is in the answer.
+    fn build_unsaved(
+        cfg: Config,
+        config_fingerprint: String,
+        announce_excludes: bool,
+        use_seed: bool,
+        config_path: Option<&Path>,
+    ) -> Result<Unsaved, String> {
         let excluded = compile_excluded(&cfg)?;
         // One disk-cache instance per process (T-RUST-19E-retorno-2):
         // `collect` loads the pack once through it, and the derived
@@ -504,7 +542,7 @@ impl Index {
                     // only source the lazy path can read.
                     if meta.files.values().all(|f| pack.contains_key(&f.cache_key)) {
                         disk.note_live(meta.files.values().map(|f| f.cache_key.clone()));
-                        return Ok(Index {
+                        let index = Index {
                             cfg,
                             pcfg,
                             config_fingerprint,
@@ -527,7 +565,8 @@ impl Index {
                             js_omitted: walk.js_omitted,
                             saved: false,
                             damaged: AtomicBool::new(false),
-                        });
+                        };
+                        return Ok(Unsaved { index, collected: false, meta: None });
                     }
                 }
             }
@@ -566,27 +605,22 @@ impl Index {
         // igual: editar el tsconfig/package.json de arriba mueve la
         // clave derivada, como editar el de dentro.
         manifests.extend(arriba.iter().map(|(k, h)| (k.clone(), h.clone())));
-        // Leave the snapshot for the next process (never when the cache is
-        // off: the oracle must not read or write it, and an incomplete walk
-        // has no stamp to trust).
-        if !cache_disabled() {
-            if let Some(tree) = &walk.stamp {
-                collect::write_fast_meta(
-                    &cfg.root,
-                    &collect::FastMeta {
-                        code: fast_code_stamp(),
-                        config: config_fingerprint.clone(),
-                        tree: tree.clone(),
-                        facts_hash: Index::facts_hash_of(&config_fingerprint, &hs, &manifests),
-                        attrs,
-                        files: meta_files,
-                        generated: None,
-                        manifests: manifests.clone(),
-                    },
-                );
+        // The snapshot for the next process (never when the cache is off:
+        // the oracle must not read or write it, and an incomplete walk has
+        // no stamp to trust).
+        let meta = walk.stamp.as_ref().filter(|_| !cache_disabled()).map(|tree| {
+            collect::FastMeta {
+                code: fast_code_stamp(),
+                config: config_fingerprint.clone(),
+                tree: tree.clone(),
+                facts_hash: Index::facts_hash_of(&config_fingerprint, &hs, &manifests),
+                attrs,
+                files: meta_files,
+                generated: None,
+                manifests: manifests.clone(),
             }
-        }
-        Ok(Index {
+        });
+        let index = Index {
             cfg,
             pcfg,
             config_fingerprint,
@@ -602,7 +636,8 @@ impl Index {
             js_omitted: walk.js_omitted,
             saved: false,
             damaged: AtomicBool::new(false),
-        })
+        };
+        Ok(Unsaved { index, collected: true, meta })
     }
 
     /// What `ask` answers over the last complete index (facts and graph) as
@@ -893,25 +928,7 @@ impl Index {
     /// instantánea para el próximo comando.
     pub fn generated_files(&mut self) -> &BTreeSet<String> {
         if self.generated.is_none() {
-            let set: BTreeSet<String> = {
-                let attrs = mcview_facts::generated::load_gitattributes(&self.cfg.root);
-                let root = &self.cfg.root;
-                let dirs = &self.cfg.generated_dirs;
-                let files = &self.cfg.generated_files;
-                let rels: Vec<&String> = self.file_hashes.keys().collect();
-                rels.par_iter()
-                    .filter(|rel| {
-                        mcview_facts::generated::is_generated_with(
-                            root,
-                            rel.as_str(),
-                            &attrs,
-                            dirs,
-                            files,
-                        )
-                    })
-                    .map(|rel| (*rel).clone())
-                    .collect()
-            };
+            let set = self.generated_set();
             if !cache_disabled() && !self.saved {
                 collect::note_generated(
                     &self.cfg.root,
@@ -923,6 +940,21 @@ impl Index {
             self.generated = Some(set);
         }
         self.generated.as_ref().expect("generated just ensured")
+    }
+
+    /// The files of the index that are generated, by their path or header.
+    fn generated_set(&self) -> BTreeSet<String> {
+        let attrs = mcview_facts::generated::load_gitattributes(&self.cfg.root);
+        let root = &self.cfg.root;
+        let dirs = &self.cfg.generated_dirs;
+        let files = &self.cfg.generated_files;
+        let rels: Vec<&String> = self.file_hashes.keys().collect();
+        rels.par_iter()
+            .filter(|rel| {
+                mcview_facts::generated::is_generated_with(root, rel.as_str(), &attrs, dirs, files)
+            })
+            .map(|rel| (*rel).clone())
+            .collect()
     }
 
     /// Content key of the whole index: config fingerprint + version +
@@ -2036,6 +2068,22 @@ impl Index {
             files: idx.file_hashes.len(),
             reparsed,
         })
+    }
+
+    /// Bring the stored index up to date in one step: what
+    /// [`with_saved`](Self::with_saved) answers from stays whole until the
+    /// new facts and graph are both ready.
+    pub fn renew(config_path: &Path) -> Result<(), String> {
+        let (cfg, text) = Config::load_with_text(config_path)?;
+        let fingerprint = collect::sha256_hex(text.as_bytes());
+        derived::exists_memo_gc(&cfg.root);
+        let mut unsaved = Index::build_unsaved(cfg, fingerprint, false, false, Some(config_path))?;
+        unsaved.index.ensure_derived();
+        if let Some(meta) = unsaved.meta.as_mut() {
+            meta.generated = Some(unsaved.index.generated_set());
+        }
+        unsaved.save();
+        Ok(())
     }
 
     /// The language `--exists` reads a candidate in (T-RUST-19CJ): `lang`

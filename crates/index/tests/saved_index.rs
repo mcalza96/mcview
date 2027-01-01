@@ -101,3 +101,34 @@ fn it_gives_no_answer_when_it_is_not_whole_or_not_ours() {
     assert_eq!(saved_symbols(&cfg), None);
     assert_eq!(freshness(&cfg), Freshness::Unknown);
 }
+
+#[test]
+fn renewing_leaves_it_current_and_whole() {
+    let (dir, cfg) = project("saved-renew");
+    add_symbol(&dir);
+    Index::renew(&cfg).expect("renews");
+    if cfg!(unix) {
+        assert_eq!(freshness(&cfg), Freshness::Current);
+        assert_eq!(saved_symbols(&cfg), Some(3));
+        // Nothing left to do: a second time writes nothing.
+        let before = state(&dir);
+        Index::renew(&cfg).expect("renews");
+        assert_eq!(state(&dir), before);
+        // Current but without its graph is completed too.
+        let whole = std::fs::read(dir.join(PACK)).expect("pack");
+        add_symbol_file(&dir);
+        drop(Index::open(&cfg).expect("opens without asking for the graph"));
+        assert_ne!(std::fs::read(dir.join(PACK)).expect("pack"), whole);
+        assert_eq!(saved_symbols(&cfg), None);
+        Index::renew(&cfg).expect("renews");
+        assert_eq!(saved_symbols(&cfg), Some(4));
+    }
+    assert_eq!(
+        Index::open(&cfg).expect("opens").views_graph().symbols.len(),
+        if cfg!(unix) { 4 } else { 3 }
+    );
+}
+
+fn add_symbol_file(dir: &Path) {
+    std::fs::write(dir.join("src/extra.rs"), "pub fn more() -> u8 { 3 }\n").expect("write");
+}

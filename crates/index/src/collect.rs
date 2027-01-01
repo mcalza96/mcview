@@ -405,14 +405,15 @@ pub(crate) type Collected = BTreeMap<String, CollectedFile>;
 /// Extract every file of the walk (parallel; the map is `BTreeMap`, so
 /// completion order cannot leak). Uses the caller's [`DiskCache`]: one
 /// instance per process, so the pack is loaded once no matter how many
-/// phases (collect, derived blobs) touch it afterwards.
+/// phases (collect, derived blobs) touch it afterwards. Writes nothing: the
+/// caller flushes `disk` once this whole run is in it.
 pub(crate) fn collect(files: &[(String, PathBuf)], disk: &DiskCache) -> Collected {
     let use_cache = !cache_disabled();
     // One lock for the whole warm run: the snapshot shares the pack bytes
     // (`Arc`, no ~13 MB copy) and the parallel loop below never touches
     // the mutex — per-file locks convoyed 4× under load. Puts on a miss
     // still go through `disk` (they mark live themselves); snapshot hits
-    // are bulk-marked with one `note_live` before the closing `flush`,
+    // are bulk-marked with one `note_live` before the caller's `flush`,
     // which sweeps `base − live`.
     let snap = if use_cache {
         disk.snapshot()
@@ -429,7 +430,7 @@ pub(crate) fn collect(files: &[(String, PathBuf)], disk: &DiskCache) -> Collecte
     if use_cache {
         disk.note_live(found.iter().filter_map(|(_, _, _, live)| live.clone()));
     }
-    let out: Collected = found
+    found
         .into_iter()
         .map(|(rel, (facts, facts_hash), cache_key, _)| {
             (
@@ -441,16 +442,7 @@ pub(crate) fn collect(files: &[(String, PathBuf)], disk: &DiskCache) -> Collecte
                 },
             )
         })
-        .collect();
-    // T-RUST-19E: closing sweep — only this run's live keys stay packed;
-    // other builds, deleted files and changed-content keys are dropped.
-    // Skipped while disabled (the oracle must not touch the cache).
-    // `disk` is the process's single instance (see `Index::build`): the
-    // derived blobs saved later merge over this same loaded pack.
-    if use_cache {
-        disk.flush();
-    }
-    out
+        .collect()
 }
 
 /// One file: disk-cache hit → parse its stored text; miss → extract,

@@ -131,3 +131,79 @@ fn the_terminal_and_mcp_answer_with_the_edit() {
     let out = mcp_text(&d, "mcview_orient", json!({"target": "app/rates.py"}));
     assert!(out.contains("app/quote.py"), "{out}");
 }
+
+/// Takes the place of a refresh at work: no other one may start.
+fn refresh_at_work(d: &Path) -> std::fs::File {
+    write(d, ".mcview/hooks/refresh.lock", "");
+    let lock = std::fs::File::options().write(true).open(d.join(".mcview/hooks/refresh.lock")).unwrap();
+    lock.try_lock().unwrap();
+    lock
+}
+
+#[cfg(unix)]
+#[test]
+fn behind_the_notice_the_index_gets_up_to_date() {
+    let d = project("renew-behind");
+    notice(&d, "stored");
+    add_user(&d);
+    assert!(notice(&d, "s0").contains(LINE));
+    // No clock decides the result: the limit only ends a test that fails.
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    for n in 1.. {
+        let text = notice(&d, &format!("s{n}"));
+        if !text.contains(LINE) {
+            assert!(text.contains("app/quote.py"), "{text}");
+            break;
+        }
+        assert!(std::time::Instant::now() < limit, "still old: {text}");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn a_refresh_does_not_start_while_another_is_at_work() {
+    let d = project("renew-once");
+    add_user(&d);
+    let other = refresh_at_work(&d);
+    let before = contenido(&d.join(".mcview/cache"));
+    assert_eq!(run(&d, &["hook", "--renew", "mcview.toml"]).0, 0);
+    assert_eq!(contenido(&d.join(".mcview/cache")), before);
+    drop(other);
+    assert_eq!(run(&d, &["hook", "--renew", "mcview.toml"]).0, 0);
+    assert_ne!(contenido(&d.join(".mcview/cache")), before);
+}
+
+#[test]
+fn a_refresh_keeps_only_the_orientations_of_the_index_it_leaves() {
+    let d = project("renew-cards");
+    notice(&d, "s1");
+    let cards = || std::fs::read_dir(d.join(".mcview/hooks/orient")).unwrap().count();
+    assert_eq!(run(&d, &["hook", "--renew", "mcview.toml"]).0, 0);
+    assert_eq!(cards(), 1, "nothing changed");
+    add_user(&d);
+    assert_eq!(run(&d, &["hook", "--renew", "mcview.toml"]).0, 0);
+    assert_eq!(cards(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_refresh_lock_is_not_followed() {
+    let d = project("renew-link");
+    let outside = fixture("renew-link-outside");
+    std::fs::create_dir_all(d.join(".mcview/hooks")).unwrap();
+    enlace(&outside.join("target"), &d.join(".mcview/hooks/refresh.lock")).unwrap();
+    add_user(&d);
+    assert!(notice(&d, "s1").contains(LINE));
+    assert_eq!(run(&d, &["hook", "--renew", "mcview.toml"]).0, 0);
+    assert!(!outside.join("target").exists());
+}
+
+#[test]
+fn the_help_does_not_list_what_the_hook_asks_itself() {
+    let d = fixture("renew-help");
+    std::fs::create_dir_all(&d).unwrap();
+    for args in [&["hook", "--help"][..], &["--help"][..]] {
+        let (_, out, _) = run(&d, args);
+        assert!(!out.contains("--renew") && !out.contains("--saved-orient"), "{out}");
+    }
+}

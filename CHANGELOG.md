@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.13] - 2027-01-01
+
 ### Fixed
 
 - Every query to git is started in one place, with the same settings. A folder inside the

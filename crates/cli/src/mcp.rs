@@ -482,9 +482,7 @@ fn tool_diff(cfg_path: &str, args: &Map<String, Value>) -> Result<Value, CallErr
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let out = mcview_facts::git_in(dir)
         .args(["rev-parse", "--show-toplevel"])
         .output()
         .map_err(|e| CallErr::Fail(format!("git rev-parse failed: {e}")))?;

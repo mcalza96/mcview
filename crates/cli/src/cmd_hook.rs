@@ -2140,9 +2140,8 @@ fn add_dir_candidate(out: &mut Vec<PathBuf>, path: &Path) {
 /// relative to `root`. Empty outside git.
 fn changed_files(root: &Path) -> Vec<String> {
     let run = |args: &[&str]| -> Vec<String> {
-        Command::new("git")
+        mcview_facts::git_in(root)
             .args(args)
-            .current_dir(root)
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()

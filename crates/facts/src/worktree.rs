@@ -26,14 +26,60 @@ pub fn plain_path(s: &str) -> String {
     }
 }
 
+/// `git -C dir`, the only way this product starts git, so every query reads
+/// a project the same way. A folder that only looks like a git directory is
+/// not a repository: git refuses, and the caller goes on as without git. The
+/// git of the last years does that with `safe.bareRepository`; older ones
+/// ignore it, so the folder is looked for here too. `core.fsmonitor` goes
+/// empty, not `false`: git before 2.36 takes the value as a name.
+pub fn git_in(dir: &Path) -> Command {
+    let mut git = Command::new("git");
+    git.args([
+        "-c",
+        "safe.bareRepository=explicit",
+        "-c",
+        "core.fsmonitor=",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "log.showSignature=false",
+        "-C",
+    ]);
+    git.arg(dir);
+    // A relative `GIT_DIR` (git sets one for its hooks) is read from `dir`.
+    let chosen = std::env::var_os("GIT_DIR").is_some_and(|d| Path::new(&d).is_absolute());
+    if !chosen && in_a_lookalike(dir) {
+        git.env("GIT_DIR", "/dev/null");
+    }
+    git
+}
+
+/// Going up from `dir` as git does: is there a folder laid out like a git
+/// directory before any `.git`?
+fn in_a_lookalike(dir: &Path) -> bool {
+    let Ok(real) = std::fs::canonicalize(dir) else { return false };
+    let has = |d: &Path, name: &str| d.join(name).symlink_metadata().is_ok();
+    for d in real.ancestors() {
+        if has(d, ".git") {
+            return false;
+        }
+        // `commondir` is how a linked worktree's git directory says that
+        // the other two are elsewhere.
+        let complete = has(d, "refs") && has(d, "objects");
+        if has(d, "HEAD") && (complete || has(d, "commondir")) {
+            return true;
+        }
+    }
+    false
+}
+
 /// For a linked git worktree: its top folder and the main checkout's, both
 /// canonical. `None` outside git or in the main checkout itself. A
 /// submodule is not a linked worktree (its common dir is not `.git`), so
 /// it stays `None` too.
 pub fn worktree_tops(dir: &Path) -> Option<(PathBuf, PathBuf)> {
-    let out = Command::new("git")
+    let out = git_in(dir)
         .args(["rev-parse", "--show-toplevel", "--git-common-dir"])
-        .current_dir(dir)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -65,9 +111,7 @@ pub fn worktree_tops(dir: &Path) -> Option<(PathBuf, PathBuf)> {
 /// T-RUST-19FP: es la única lectura del índice que alimenta la regla de
 /// `build`/`out`/`coverage` en [`crate::exclude`].
 pub fn tracked_files(root: &Path) -> BTreeSet<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(root)
+    let out = git_in(root)
         .args(["ls-files", "-z", "--cached"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -104,6 +148,62 @@ mod tests {
             .status()
             .expect("git");
         assert!(st.success(), "git {args:?}");
+    }
+
+    /// A project may carry a folder with the layout of a git directory
+    /// (fixtures do): its index never passes for the project's.
+    #[test]
+    fn a_folder_laid_out_like_a_git_directory_is_not_the_repository() {
+        let tmp = crate::tmp_test::fixture("looks-like-git");
+        let base = tmp.path().to_path_buf();
+        let (other, outer) = (base.join("other"), base.join("outer"));
+        let inner = outer.join("lib");
+        for d in [&other, &inner] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        git(&other, &["init", "-q"]);
+        std::fs::write(other.join("elsewhere.py"), "x = 1\n").unwrap();
+        git(&other, &["add", "."]);
+        git(&outer, &["init", "-q"]);
+        std::fs::write(inner.join("mine.py"), "y = 1\n").unwrap();
+        git(&outer, &["add", "."]);
+        for name in ["HEAD", "config", "index"] {
+            std::fs::copy(other.join(".git").join(name), inner.join(name)).unwrap();
+        }
+        for name in ["objects", "refs"] {
+            std::fs::create_dir_all(inner.join(name)).unwrap();
+        }
+        let seen = tracked_files(&inner);
+        assert!(seen.is_empty(), "{seen:?}");
+        // The same with a git that does not know the setting.
+        let old = ["-c", "safe.bareRepository=all", "ls-files"];
+        let out = git_in(&inner).args(old).output().expect("git");
+        assert!(!out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        // `HEAD` and `refs` alone are two names like any other.
+        std::fs::rename(inner.join("objects"), base.join("objects")).unwrap();
+        assert_eq!(tracked_files(&inner).into_iter().collect::<Vec<_>>(), ["mine.py"]);
+        std::fs::write(inner.join("commondir"), "../../other/.git\n").unwrap();
+        let out = git_in(&inner).args(old).output().expect("git");
+        assert!(!out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        let top = tracked_files(&outer);
+        assert!(top.contains("lib/mine.py"), "{top:?}");
+    }
+
+    /// What the repository's own config says about these does not count.
+    #[test]
+    fn the_settings_of_git_in_win_over_the_repository() {
+        let tmp = crate::tmp_test::fixture("git-settings");
+        let dir = tmp.path();
+        git(dir, &["init", "-q"]);
+        for (key, value) in [
+            ("core.fsmonitor", ""),
+            ("core.hooksPath", "/dev/null"),
+            ("log.showSignature", "false"),
+        ] {
+            git(dir, &["config", key, "true"]);
+            let out = git_in(dir).args(["config", key]).output().expect("git");
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), value, "{key}");
+        }
     }
 
     #[test]

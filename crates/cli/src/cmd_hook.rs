@@ -23,10 +23,13 @@
 //! - **Short.** At most [`CAP`] characters, always with the caveat.
 
 use crate::card::CARD;
+use crate::cmd_common::json_for_display;
+use crate::cmd_orient::{orient_answer, OrientAsk};
 use crate::cmd_skill::home_dir;
 use mcview_views::display::display;
 use mcview_extract::cache::PACK_NAME;
 use mcview_facts::worktree::{canon, worktree_tops};
+use mcview_index::{freshness, Freshness};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
@@ -58,6 +61,25 @@ const DEFAULT_CACHE_GRACE_SECS: u64 = 600;
 
 /// At most one background refresh of an index per this many seconds.
 const REFRESH_EVERY_SECS: u64 = 120;
+
+/// Said above an orientation that may miss the latest edits.
+const OLD_INDEX_NOTE: &str = "From the index before the latest edits; being updated.";
+
+/// How the notice asks this same binary for an orientation from the last
+/// complete index. Not for people: the help does not list it.
+const SAVED_ORIENT: &str = "--saved-orient";
+
+/// How the hook leaves this same binary refreshing the index behind it.
+/// Not for people either.
+const RENEW: &str = "--renew";
+
+/// Edits come in bursts: a refresh waits this long before it reads the
+/// tree, so that one covers them all.
+const SETTLE: Duration = Duration::from_secs(1);
+
+/// How many times one process refreshes an index that keeps changing. The
+/// next notice starts another.
+const RENEW_ROUNDS: usize = 5;
 
 const CAVEAT: &str = "Caveat: structure computed from today's AST, not execution; \
 mass is structural centrality, not importance; DEAD_CANDIDATE is a hypothesis, never a deletion order.";
@@ -160,6 +182,8 @@ pub(crate) fn run(args: &[String]) -> i32 {
             return 0;
         }
         Some("--setup") => return setup(args.get(1).map(String::as_str)),
+        Some(SAVED_ORIENT) => return saved_orient(&args[1..]),
+        Some(RENEW) => return renew(&args[1..]),
         _ => {}
     }
     // A hook never fails the agent: a panic is swallowed like any error.
@@ -177,6 +201,97 @@ pub(crate) fn run(args: &[String]) -> i32 {
         println!("{reply}");
     }
     0
+}
+
+/// `--orient REL --no-twins --json` over the last complete index, whatever
+/// the tree looks like now. Only the notice answers with it: the terminal
+/// and MCP always compare the index with the tree first.
+fn saved_orient(args: &[String]) -> i32 {
+    let [cfg, rel] = args else { return 1 };
+    let ask = OrientAsk::default();
+    let view = mcview_index::Index::with_saved(Path::new(cfg), |index| {
+        orient_answer(index, rel, &ask).ok().map(|answer| answer.json())
+    });
+    match view.flatten() {
+        Some(view) => {
+            println!("{}", json_for_display(view));
+            0
+        }
+        None => 1,
+    }
+}
+
+/// Refreshes the index until it describes the tree, one process at a time
+/// in each repository. Each round takes the lock again, so an edit made
+/// while it was being released is seen by this process or by the next.
+fn renew(args: &[String]) -> i32 {
+    let [cfg] = args else { return 1 };
+    let cfg = PathBuf::from(cfg);
+    let Ok(root) = mcview_facts::Config::load(&cfg).map(|c| c.root) else {
+        return 1;
+    };
+    let index = Index { cfg, root, borrowed: false };
+    for _ in 0..RENEW_ROUNDS {
+        let Some(held) = renewal_lock(&index.root) else {
+            return 0;
+        };
+        if freshness(&index.cfg) == Freshness::Stale {
+            std::thread::sleep(SETTLE);
+        }
+        if mcview_index::Index::renew(&index.cfg).is_err() {
+            return 1;
+        }
+        drop_old_cards(&index);
+        drop(held);
+        if freshness(&index.cfg) != Freshness::Stale {
+            break;
+        }
+    }
+    0
+}
+
+/// The right to refresh the index of `root`, or `None` while another
+/// process has it. The system releases it when its owner ends, however it
+/// ends.
+fn renewal_lock(root: &Path) -> Option<std::fs::File> {
+    let dir = root.join(".mcview").join("hooks");
+    let path = dir.join("refresh.lock");
+    if mcview_facts::create_state_dir(&dir).is_err() || !mcview_facts::state_path_ok(&path) {
+        return None;
+    }
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .ok()?;
+    file.try_lock().ok()?;
+    Some(file)
+}
+
+/// Removes the stored orientations of another state of the index: with the
+/// index up to date, the next notice computes them again.
+fn drop_old_cards(index: &Index) {
+    let dir = orient_cache_dir(&index.root);
+    if !mcview_facts::state_path_ok(&dir) {
+        return;
+    }
+    let state = index_state(index);
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for path in entries.flatten().map(|e| e.path()) {
+        if !es_json_de_orient(&path) || !mcview_facts::state_path_ok(&path) {
+            continue;
+        }
+        let current = std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .is_some_and(|card| card["state"].as_str() == Some(&state));
+        if !current {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
 
 /// Grok sends the event in camelCase (`toolName`, `toolInput`, `sessionId`,
@@ -1782,10 +1897,22 @@ fn orient_file(
         ));
         return Some(out);
     }
-    let mut view = cached_orient(index, rel, budget)?;
+    let Card { mut view, old } = cached_orient(index, rel, budget)?;
     let worktree = std::fs::read(abs).ok();
     let differs = index.borrowed && !same_text(abs, &indexed_copy);
     let mut note = lead.map(str::to_owned).unwrap_or_default();
+    if old {
+        if !note.is_empty() {
+            note.push('\n');
+        }
+        note.push_str(OLD_INDEX_NOTE);
+    }
+    if old && !index.borrowed {
+        // The edits it misses may be to this very file.
+        if let Some(text) = worktree.as_deref() {
+            drop_gone(&mut view, &String::from_utf8_lossy(text));
+        }
+    }
     if differs {
         let gone = match worktree.as_deref().map(|b| String::from_utf8_lossy(b)) {
             Some(text) => drop_gone(&mut view, &text),
@@ -1838,10 +1965,30 @@ fn drop_gone(view: &mut Value, text: &str) -> usize {
     gone.len()
 }
 
+/// The orientation of one file as the index gives it.
+struct Card {
+    view: Value,
+    /// It may miss the latest edits, and the notice says so.
+    old: bool,
+}
+
+/// How the index compares with the tree, asked within `budget`.
+fn index_freshness(index: &Index, budget: Duration) -> Freshness {
+    let cfg = index.cfg.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(freshness(&cfg));
+    });
+    rx.recv_timeout(budget).unwrap_or(Freshness::Unknown)
+}
+
 /// `--orient REL --json` from the stored orientations when one is still
 /// good (see [`DEFAULT_CACHE_GRACE_SECS`]), else from the index, stored for
-/// the next session or worktree that asks.
-fn cached_orient(index: &Index, rel: &str, budget: Duration) -> Option<Value> {
+/// the next session or worktree that asks. When the tree changed since the
+/// index was built, bringing it up to date takes longer than an agent
+/// waits: the last complete index answers, and the refresh goes on behind.
+fn cached_orient(index: &Index, rel: &str, budget: Duration) -> Option<Card> {
+    let started = std::time::Instant::now();
     let dir = orient_cache_dir(&index.root);
     let file = dir.join(format!("{:016x}.json", key_hash(rel)));
     let state = index_state(index);
@@ -1861,16 +2008,39 @@ fn cached_orient(index: &Index, rel: &str, budget: Duration) -> Option<Value> {
             .as_u64()
             .is_some_and(|at| now.saturating_sub(at) < grace);
         if same_file && (same_index || young) && stored["view"].is_object() {
-            return Some(stored["view"].clone());
+            let old = !same_index || index_freshness(index, budget) == Freshness::Stale;
+            if old {
+                start_renewal(index);
+            }
+            return Some(Card { view: stored["view"].clone(), old });
         }
     }
     let cfg = index.cfg.to_string_lossy().into_owned();
-    let view = run_view(
-        &["--config", &cfg, "--orient", rel, "--no-twins", "--json"],
-        None,
-        &index.root,
-        budget,
-    )?;
+    let fresh = index_freshness(index, budget);
+    if fresh == Freshness::Stale {
+        let left = remaining_budget(started, budget)?;
+        if let Some(view) = run_view(&["hook", SAVED_ORIENT, &cfg, rel], None, &index.root, left) {
+            start_renewal(index);
+            return Some(Card { view, old: true });
+        }
+    }
+    let view = remaining_budget(started, budget).and_then(|left| {
+        run_view(
+            &["--config", &cfg, "--orient", rel, "--no-twins", "--json"],
+            None,
+            &index.root,
+            left,
+        )
+    });
+    let Some(view) = view else {
+        // Nothing to answer with this time: the next notice should find the
+        // index ready. `Current` here is an index that lost its graph.
+        let out_of_time = remaining_budget(started, budget).is_none();
+        if fresh == Freshness::Stale || (fresh == Freshness::Current && out_of_time) {
+            start_renewal(index);
+        }
+        return None;
+    };
     // The view may have refreshed the index: the state is read again.
     let entry = json!({"rel": rel, "state": index_state(index), "at": now, "view": view});
     if mcview_facts::create_state_dir(&dir).is_ok() && mcview_facts::state_path_ok(&file) {
@@ -1881,7 +2051,7 @@ fn cached_orient(index: &Index, rel: &str, budget: Duration) -> Option<Value> {
             let _ = std::fs::rename(&tmp, &file);
         }
     }
-    Some(view)
+    Some(Card { view, old: false })
 }
 
 fn orient_cache_dir(index_root: &Path) -> PathBuf {
@@ -1950,16 +2120,52 @@ fn refresh_in_background(index: &Index) {
         return;
     }
     let _ = std::fs::write(&stamp, now_secs().to_string());
+    start_renewal(index);
+}
+
+/// Starts [`renew`] in a process that outlives this one, unless one is
+/// already at work in the repository.
+fn start_renewal(index: &Index) {
+    if renewal_lock(&index.root).is_none() {
+        return;
+    }
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
-    let _ = Command::new(exe)
-        .args(["--config", &index.cfg.to_string_lossy(), "--reindex"])
+    let mut command = Command::new(exe);
+    command
+        .args(["hook", RENEW])
+        .arg(&index.cfg)
         .current_dir(&index.root)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+        .stderr(Stdio::null());
+    // Whoever stops the notice stops its process group.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    #[cfg(windows)]
+    keep_stdio_private();
+    let _ = command.spawn();
+}
+
+/// On Windows a child inherits every inheritable handle, also the pipe the
+/// agent reads this reply from: the agent would wait for the refresh to end.
+#[cfg(windows)]
+fn keep_stdio_private() {
+    use std::os::windows::io::{AsRawHandle, RawHandle};
+    extern "system" {
+        fn SetHandleInformation(handle: RawHandle, mask: u32, flags: u32) -> i32;
+    }
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+    for handle in [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        // SAFETY: the handles are this process's own and stay open; a
+        // missing one only makes the call fail.
+        unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+    }
 }
 
 /// Whether `p` is one of the orientation files mcview writes itself:

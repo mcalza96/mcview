@@ -627,6 +627,8 @@ pub struct DiskCache {
     seed: OnceLock<Option<PathBuf>>,
     /// Whether this instance may seed from the main checkout at all.
     use_seed: bool,
+    /// Nothing this instance holds ever reaches the disk.
+    read_only: bool,
     state: Mutex<State>,
 }
 
@@ -641,11 +643,20 @@ impl DiskCache {
         Self::with_seed(root, false)
     }
 
+    /// The pack exactly as it is: no seed, and no write, sweep or temp
+    /// cleanup, whatever is put in this instance.
+    pub fn read_only(root: &Path) -> Self {
+        let mut cache = Self::with_seed(root, false);
+        cache.read_only = true;
+        cache
+    }
+
     fn with_seed(root: &Path, use_seed: bool) -> Self {
         DiskCache {
             dir: cache_dir(root),
             seed: OnceLock::new(),
             use_seed,
+            read_only: false,
             state: Mutex::new(State::default()),
         }
     }
@@ -920,6 +931,9 @@ impl DiskCache {
     /// run (`collect`): a partial instance must never sweep.
     /// Every failure is swallowed — the cache only ever costs time.
     pub fn flush(&self) {
+        if self.read_only {
+            return;
+        }
         let merged = match self.state.lock() {
             Ok(mut state) => {
                 self.ensure_loaded_locked(&mut state);
@@ -1108,7 +1122,7 @@ impl DiskCache {
     /// common exit). No-op when nothing was put.
     pub fn save(&self) {
         let dirty = self.state.lock().map(|state| state.dirty).unwrap_or(false);
-        if dirty {
+        if dirty && !self.read_only {
             self.persist_union();
         }
     }

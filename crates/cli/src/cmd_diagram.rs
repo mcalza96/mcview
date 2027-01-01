@@ -182,11 +182,8 @@ pub(crate) fn run_since(args: &super::Args, cfg_path: &str, reference: &str) {
         eprintln!("mcview: {}", display_message(&e));
         std::process::exit(1);
     }
-    if reference.starts_with('-') {
-        salir(format!(
-            "--since {}: a ref must not start with '-'",
-            display_message(reference)
-        ));
+    if let Err(e) = mcview_index::check_ref(reference) {
+        salir(format!("--since {e}"));
     }
     let repo = match repo_of(&config_dir_abs(cfg_path)) {
         Ok(r) => r,

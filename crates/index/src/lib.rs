@@ -313,6 +313,19 @@ impl TestScope<'_> {
     }
 }
 
+/// A git ref as the user wrote it: git must never read it as one of its
+/// options. Every command that takes a ref checks it here. `-` alone is not
+/// an option: git reads it as the previous branch.
+pub fn check_ref(reference: &str) -> Result<(), String> {
+    if reference.starts_with('-') && reference != "-" {
+        return Err(format!(
+            "{}: a ref must not start with '-'",
+            mcview_views::display::display_message(reference)
+        ));
+    }
+    Ok(())
+}
+
 impl Index {
     /// Open from a `mcview.toml` path: load the config, collect every
     /// file's facts (disk-cached + parallel). Derivations stay lazy
@@ -340,10 +353,10 @@ impl Index {
         announce_excludes: bool,
         use_seed: bool,
     ) -> Result<Index, String> {
-        let cfg = Config::load(config_path)?;
-        let fingerprint = std::fs::read(config_path)
-            .map(|b| collect::sha256_hex(&b))
-            .unwrap_or_else(|_| collect::sha256_hex(format!("{:?}", cfg).as_bytes()));
+        // One read for both: if the file changed between two reads, the
+        // cache would keep the old config's answers under the new one.
+        let (cfg, text) = Config::load_with_text(config_path)?;
+        let fingerprint = collect::sha256_hex(text.as_bytes());
         Index::build(cfg, fingerprint, announce_excludes, use_seed, Some(config_path))
     }
 
@@ -351,24 +364,6 @@ impl Index {
     pub fn from_config(cfg: Config) -> Result<Index, String> {
         let fingerprint = collect::sha256_hex(format!("{:?}", cfg).as_bytes());
         Index::build(cfg, fingerprint, true, true, None)
-    }
-
-    /// Open from an already-loaded config that came from `config_path`
-    /// (T-RUST-19FD): the toml's folder becomes the project root the
-    /// views compare against, so a target outside `project.root` can
-    /// be explained even when the index is built without reopening
-    /// the file (the MCP server).
-    pub fn from_config_at(mut cfg: Config, config_path: &Path) -> Result<Index, String> {
-        // T-RUST-19FH: la carpeta del toml es el techo de la búsqueda
-        // de configuración TS, también cuando la config ya venía cargada.
-        cfg.config_dir = Some(
-            mcview_facts::absolute(config_path)
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_default(),
-        );
-        let fingerprint = collect::sha256_hex(format!("{:?}", cfg).as_bytes());
-        Index::build(cfg, fingerprint, true, true, Some(config_path))
     }
 
     fn build(
@@ -1554,6 +1549,7 @@ impl Index {
             let mut idx = Index::open(toml_path)?;
             return Ok(f(&mut idx));
         };
+        check_ref(r)?;
         let unique = format!(
             "mcview-wt-{}-{}",
             std::process::id(),

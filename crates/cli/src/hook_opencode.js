@@ -11,7 +11,8 @@
 // after a compaction, each file is oriented again. It asks
 // `mcview hook`, the same entry the Claude Code and Grok hooks use. Fail-open:
 // any error, a missing index or a slow view adds nothing and never blocks the
-// tool.
+// tool. With MCVIEW_EDIT_LIST=1, `edit` takes a list of changes and one
+// orientation covers all their files.
 import { spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
@@ -29,6 +30,8 @@ const SHELL = new Set(["bash", "shell"]);
 // The service that runs plugins may not see your shell's PATH: MCVIEW_BIN
 // names the binary when `mcview` alone does not find it.
 const BIN = process.env.MCVIEW_BIN || "mcview";
+// Off unless asked for: `edit` stays as opencode defines it.
+const EDIT_LIST = process.env.MCVIEW_EDIT_LIST === "1";
 
 function ask(payload) {
   try {
@@ -61,6 +64,114 @@ function append(result, note) {
     return result;
   }
   return result;
+}
+
+const EDIT_LIST_INPUT = {
+  type: "object",
+  required: ["edits"],
+  additionalProperties: false,
+  properties: {
+    edits: {
+      type: "array",
+      minItems: 1,
+      description: "Every change to make now, across all files, in order",
+      items: {
+        type: "object",
+        required: ["path", "oldString", "newString"],
+        additionalProperties: false,
+        properties: {
+          path: { type: "string", description: "File to edit" },
+          oldString: { type: "string", description: "Exact text to find and replace" },
+          newString: { type: "string", description: "Text to replace it with (must differ from oldString)" },
+          replaceAll: { type: "boolean", description: "Replace every occurrence. Defaults to false." },
+        },
+      },
+    },
+  },
+};
+
+// The permission error behind a failed edit, if there is one: opencode throws
+// it as it is or inside a tool error, whose own text does not give the reason.
+function permissionError(error) {
+  for (let e = error; e; e = e.error) {
+    if (typeof e._tag === "string" && e._tag.startsWith("Permission.")) return e;
+  }
+}
+
+// Makes each change with opencode's own `edit`, in order, and answers one line
+// per change. A change that fails does not stop the rest; a person who
+// refuses one does.
+async function editEach(edit, edits, context) {
+  const lines = [];
+  const files = [];
+  let fine = 0;
+  let refused;
+  for (const [i, change] of edits.entries()) {
+    const at = `${i + 1}. ${change.path}`;
+    if (refused) {
+      lines.push(`${at}: NOT edited: not attempted`);
+      continue;
+    }
+    if (change.oldString === change.newString) {
+      fine++;
+      lines.push(`${at}: nothing to change`);
+      continue;
+    }
+    if (context && context.signal && context.signal.aborted) throw context.signal.reason;
+    try {
+      const done = await edit(change, context);
+      fine++;
+      lines.push(`${at}: edited`);
+      const changed = done && done.metadata && done.metadata.files;
+      if (Array.isArray(changed)) files.push(...changed);
+    } catch (error) {
+      const denied = permissionError(error);
+      const tag = denied && denied._tag;
+      // A rule of the configuration blocks one file; a person stops the list.
+      if (/(Declined|Corrected|Cancelled)Error$/.test(tag || "")) refused = denied;
+      const why =
+        tag === "Permission.DeclinedError"
+          ? "the user declined it"
+          : String((denied || error || {}).message || error);
+      lines.push(`${at}: NOT edited: ${why.replace(/\s*\n\s*/g, " ")}`);
+    }
+  }
+  const text = lines.join("\n");
+  if (refused && refused._tag !== "Permission.CorrectedError") {
+    // opencode ends the turn on this error, and must still do so. It is the
+    // same error with our text: for a declined one opencode writes its own by
+    // the tag, which would hide the changes already made.
+    throw Object.create(refused, {
+      message: { value: text },
+      _tag: { value: "mcview.EditListStopped" },
+    });
+  }
+  if (!fine) throw new Error(text);
+  return { content: text, metadata: { files } };
+}
+
+// Any opencode where this does not fit keeps its own `edit`.
+async function installEditList(ctx) {
+  try {
+    await ctx.tool.transform((editor) => {
+      try {
+        editor.update("edit", (tool) => {
+          const edit = tool.execute;
+          const fields = (tool.input && (tool.input.fields || tool.input.properties)) || {};
+          if (typeof edit !== "function") return;
+          if (!["path", "oldString", "newString"].every((name) => name in fields)) return;
+          Object.assign(tool, {
+            description:
+              "Make a list of edits, in one or several files, by finding and replacing exact " +
+              `text. They are applied in order. For each edit: ${tool.description || ""}`,
+            input: EDIT_LIST_INPUT,
+            output: undefined,
+            execute: (input, context) => editEach(edit, input.edits, context),
+          });
+        });
+      } catch {}
+    });
+  } catch {}
 }
 
 // The guide is asked once per session and the same text rides on every
@@ -104,12 +215,21 @@ export default {
         });
       }
     } catch {}
+    if (EDIT_LIST) await installEditList(ctx);
     await ctx.tool.hook("execute.before", async (event) => {
       try {
         const tool = String(event.tool || "").toLowerCase();
         const input = event.input || {};
         let note = "";
-        if (EDIT.has(tool)) {
+        if (EDIT_LIST && tool === "edit" && Array.isArray(input.edits)) {
+          note = ask({
+            hook_event_name: "PreToolUse",
+            tool_name: "Edit",
+            session_id: event.sessionID || "opencode",
+            cwd: cwd(),
+            tool_input: { edits: input.edits.map((change) => ({ path: (change && change.path) || "" })) },
+          });
+        } else if (EDIT.has(tool)) {
           note = ask({
             hook_event_name: "PreToolUse",
             tool_name: "Edit",

@@ -149,7 +149,8 @@ and after a compaction it also names the files already oriented), PreToolUse
 on a read (orientation of the file, once per session, shared with the edit
 hooks: a file oriented on read is not repeated on edit) or on an edit
 (orientation of the file, once per session; for a new
-Python file, what already exists with that shape). PreToolUse on a shell
+Python file, what already exists with that shape; for an edit with a list of
+changes, one reply for all its files). PreToolUse on a shell
 command: the first file the command will write that this session has not
 seen yet, if the command names one (`sed -i`, `>`, heredocs, python); when
 there is no such write to orient, the first code file the command will
@@ -581,7 +582,13 @@ fn before_edit(
         .find_map(|k| tool_input[*k].as_str().filter(|s| !s.is_empty()))
     {
         Some(t) => (t.to_owned(), false),
-        None => ruta_de_apply_patch(tool_input["command"].as_str()?)?,
+        None => {
+            let several = paths_of_edits(tool_input);
+            if !several.is_empty() {
+                return before_edits(&several, cwd, root, index, state);
+            }
+            ruta_de_apply_patch(tool_input["command"].as_str()?)?
+        }
     };
     let abs = absolute_under(cwd, &target);
     let rel = relative_to(root, &abs)?;
@@ -616,6 +623,144 @@ fn before_edit(
         budget,
     )?;
     render_exists(&rel, &view)
+}
+
+/// The files of an edit that carries a list of changes, each naming its own.
+fn paths_of_edits(tool_input: &Value) -> Vec<&str> {
+    let edits = tool_input["edits"].as_array().map_or(&[][..], Vec::as_slice);
+    edits
+        .iter()
+        .filter_map(|e| {
+            PATH_KEYS
+                .iter()
+                .find_map(|k| e[*k].as_str().filter(|s| !s.is_empty()))
+        })
+        .collect()
+}
+
+/// One notice for all the files of one edit, with one time budget. A file
+/// left out of it is not marked as shown, so its next edit orients it.
+fn before_edits(
+    targets: &[&str],
+    cwd: &Path,
+    root: &Path,
+    index: &Index,
+    state: &State,
+) -> Option<String> {
+    let started = std::time::Instant::now();
+    let total = budget();
+    let mut asked = std::collections::BTreeSet::new();
+    let mut notices: Vec<(String, String)> = Vec::new();
+    let mut missing = 0;
+    for target in targets {
+        let abs = absolute_under(cwd, target);
+        let Some(rel) = relative_to(root, &abs) else {
+            continue;
+        };
+        let key = seen_key(root, &rel);
+        if !asked.insert(key.clone()) {
+            continue;
+        }
+        if !abs.is_file() {
+            state.mark_created(&key);
+            continue;
+        }
+        if state.seen(&key) {
+            continue;
+        }
+        let Some(left) = remaining_budget(started, total) else {
+            missing += 1;
+            continue;
+        };
+        match orient_file(index, &rel, &abs, None, left, state) {
+            Some(text) => notices.push((key, text)),
+            None => {
+                // As with a single file, a slow view is not paid twice.
+                state.mark(&key);
+                missing += usize::from(remaining_budget(started, total).is_none());
+            }
+        }
+    }
+    notices.sort_by_key(|(_, text)| std::cmp::Reverse(users_in_notice(text)));
+    let texts: Vec<&str> = notices.iter().map(|(_, text)| text.as_str()).collect();
+    let (out, shown) = join_notices(&texts, missing)?;
+    for (key, _) in &notices[..shown] {
+        state.mark(key);
+    }
+    Some(out)
+}
+
+/// How many files use the one a notice describes, by firm evidence.
+fn users_in_notice(text: &str) -> u64 {
+    text.lines()
+        .find_map(|l| l.strip_prefix("Used by (")?.split(' ').next()?.parse().ok())
+        .unwrap_or(0)
+}
+
+/// Joins the notices of several files within [`CAP`] characters, with their
+/// closing lines once. Each file gets its lines up to who uses it, in the
+/// order given and while they fit; the room left goes to the other lines.
+/// Returns the text and how many notices it has; `missing` files had none.
+fn join_notices(notices: &[&str], missing: usize) -> Option<(String, usize)> {
+    let caveat = notices.iter().any(|n| n.ends_with(CAVEAT));
+    let tail = if caveat {
+        format!("{NAMES_ARE_DATA}\n{CAVEAT}")
+    } else {
+        NAMES_ARE_DATA.to_owned()
+    };
+    let left_out = |n: usize| {
+        let noun = if n == 1 { "file" } else { "files" };
+        format!("{n} more {noun} of this edit not shown here: mcview --orient FILE.\n")
+    };
+    let size = |lines: &[&str]| lines.iter().map(|l| l.chars().count() + 1).sum::<usize>();
+    // The room for that line is kept even if in the end it is not needed.
+    let mut room = CAP
+        .saturating_sub(tail.chars().count())
+        .saturating_sub(left_out(notices.len() + missing).chars().count());
+    let mut blocks: Vec<(Vec<&str>, Vec<&str>)> = Vec::new();
+    for notice in notices {
+        let mut lines: Vec<&str> = notice
+            .lines()
+            .filter(|l| {
+                *l != NAMES_ARE_DATA && *l != CAVEAT && !l.starts_with("Full view: mcview --orient ")
+            })
+            .collect();
+        let first = lines
+            .iter()
+            .position(|l| l.starts_with("Used by"))
+            .map_or(lines.len(), |i| i + 1);
+        let rest = lines.split_off(first);
+        if size(&lines) > room {
+            break;
+        }
+        room -= size(&lines);
+        blocks.push((lines, rest));
+    }
+    if blocks.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    for (lines, rest) in &blocks {
+        for line in lines {
+            out.push_str(line);
+            out.push('\n');
+        }
+        for line in rest {
+            let n = size(&[line]);
+            if n > room {
+                break;
+            }
+            room -= n;
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    let missing = missing + notices.len() - blocks.len();
+    if missing > 0 {
+        out.push_str(&left_out(missing));
+    }
+    out.push_str(&tail);
+    Some((out, blocks.len()))
 }
 
 /// Orientation for a file an agent is about to read: the first read is where

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `--check-dead` no longer answers "no references" when it read nothing. If `--root` does
+  not exist, is not a folder, cannot be opened or has no file this check reads, it is now
+  an error and the exit code goes from 0 to 2. The message goes to stderr; with `--json`,
+  stdout carries `{"error": "…"}`. With at least one file read, nothing changes.
+
 ## [0.7.13] - 2027-01-01
 
 ### Fixed

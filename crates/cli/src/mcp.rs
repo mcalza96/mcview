@@ -452,24 +452,16 @@ fn tool_exists(cfg_path: &str, args: &Map<String, Value>) -> Result<Value, CallE
     }
     let content = arg_string(args, "content")?;
     let rel = opt_string(args, "path").unwrap_or_else(|| "<stdin>".to_owned());
-    let lang_arg = opt_string(args, "lang");
-    let lang = Index::exists_language(&rel, lang_arg.as_deref()).map_err(CallErr::Fail)?;
-    let r = Index::exists_from_config(Path::new(cfg_path), &content, &rel, lang)
-        .map_err(CallErr::Fail)?;
-    let mut v = serde_json::to_value(&r).map_err(|e| CallErr::Fail(e.to_string()))?;
-    // T-RUST-19GN: same compared/not-compared datum as `--exists --json`,
-    // as fields only — no prose notice is repeated here.
-    crate::cmd_exists::add_compared_counts(&mut v, r.new, r.too_small.len());
-    if let Value::Object(m) = &mut v {
-        m.insert("language".to_owned(), Value::String(lang.to_owned()));
-        if r.new == 0 {
-            m.insert(
-                "note".to_owned(),
-                Value::String(format!(
-                    "no {lang} functions or classes found in the content: nothing to compare"
-                )),
-            );
-        }
+    let lang = opt_string(args, "lang");
+    let a = crate::cmd_exists::content_answer(cfg_path, &content, &rel, lang.as_deref())
+        .map_err(|e| CallErr::Fail(e.text))?;
+    let mut v = a.json();
+    v["language"] = Value::from(a.lang);
+    if a.result.new == 0 {
+        v["note"] = Value::String(format!(
+            "no {} functions or classes found in the content: nothing to compare",
+            a.lang
+        ));
     }
     Ok(v)
 }

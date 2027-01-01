@@ -1,7 +1,9 @@
 use super::cmd_common::{json_for_display, py_float};
 use mcview_views::display::display;
 use mcview_index::Index;
+use mcview_views::exists::ExistsResult;
 use std::collections::BTreeSet;
+use std::path::Path;
 
 /// Una definición que el punto A de T-RUST-19GR nombra: lo que el índice
 /// ya conoce de un símbolo, con su área declarada y si es de pruebas.
@@ -181,64 +183,111 @@ fn definiciones_de_nombre(idx: &mut Index, consulta: &str) -> (Vec<NameHit>, usi
     (hits, total)
 }
 
-/// El objeto JSON del punto A, compartido por la CLI y por MCP.
-fn valor_nombre(idx: &Index, consulta: &str, hits: &[NameHit], symbols: usize) -> serde_json::Value {
-    let mut v = serde_json::json!({
-        "query": consulta,
-        "kind": "name",
-        "defined": hits
-            .iter()
-            .map(|h| serde_json::json!({
-                "name": h.name,
-                "kind": h.kind,
-                "file": h.file,
-                "line": h.line,
-                "area": h.area,
-            }))
-            .collect::<Vec<_>>(),
-        "symbols": symbols,
-    });
-    // Sin definición: dónde está escrita la palabra, si lo está. Python y
-    // TypeScript tienen constantes de módulo que el índice no guarda.
-    if hits.is_empty() {
-        let escrita: Vec<_> = idx
-            .files_writing_name(consulta)
-            .iter()
-            .map(|(f, l, _)| serde_json::json!({"file": f, "line": l}))
-            .collect();
-        if !escrita.is_empty() {
-            v["written_in"] = escrita.into();
+/// What `--exists NAME` and `mcview_exists` with `name` answer.
+struct NameAnswer {
+    query: String,
+    hits: Vec<NameHit>,
+    symbols: usize,
+    /// Sin definición: dónde está escrita la palabra, si lo está. Python y
+    /// TypeScript tienen constantes de módulo que el índice no guarda.
+    written: Vec<(String, u32, String)>,
+}
+
+fn name_answer(idx: &mut Index, query: &str) -> NameAnswer {
+    let (hits, symbols) = definiciones_de_nombre(idx, query);
+    let written = if hits.is_empty() { idx.files_writing_name(query) } else { Vec::new() };
+    NameAnswer { query: query.to_owned(), hits, symbols, written }
+}
+
+impl NameAnswer {
+    fn json(&self) -> serde_json::Value {
+        let mut v = serde_json::json!({
+            "query": self.query,
+            "kind": "name",
+            "defined": self.hits
+                .iter()
+                .map(|h| serde_json::json!({
+                    "name": h.name,
+                    "kind": h.kind,
+                    "file": h.file,
+                    "line": h.line,
+                    "area": h.area,
+                }))
+                .collect::<Vec<_>>(),
+            "symbols": self.symbols,
+        });
+        if !self.written.is_empty() {
+            v["written_in"] = self
+                .written
+                .iter()
+                .map(|(f, l, _)| serde_json::json!({"file": f, "line": l}))
+                .collect();
         }
+        v
     }
-    v
 }
 
 /// `mcview_exists` con `name` (punto D): el mismo objeto que la CLI con
 /// `--json`. Sin config válida devuelve el mismo error que abrir el
 /// índice, como la vía de archivo.
 pub(crate) fn exists_by_name_value(cfg_path: &str, raw: &str) -> Result<serde_json::Value, String> {
-    let mut idx = Index::open(std::path::Path::new(cfg_path))?;
-    let consulta = limpia_nombre(raw);
-    let (hits, total) = definiciones_de_nombre(&mut idx, &consulta);
-    Ok(valor_nombre(&idx, &consulta, &hits, total))
+    let mut idx = Index::open(Path::new(cfg_path))?;
+    Ok(name_answer(&mut idx, &limpia_nombre(raw)).json())
+}
+
+/// What `--exists FILE` and `mcview_exists` with `content` answer.
+pub(crate) struct ContentAnswer {
+    pub(crate) result: ExistsResult,
+    pub(crate) lang: &'static str,
+}
+
+/// Why a draft got no answer. `usage`: its language is unknown.
+pub(crate) struct ContentError {
+    usage: bool,
+    pub(crate) text: String,
+}
+
+/// Compares the draft `src`, named `rel`, with the files of its language:
+/// `lang`, or the one of its extension.
+pub(crate) fn content_answer(
+    cfg_path: &str,
+    src: &str,
+    rel: &str,
+    lang: Option<&str>,
+) -> Result<ContentAnswer, ContentError> {
+    let lang = Index::exists_language(rel, lang)
+        .map_err(|text| ContentError { usage: true, text })?;
+    let result = Index::exists_from_config(Path::new(cfg_path), src, rel, lang)
+        .map_err(|text| ContentError { usage: false, text })?;
+    Ok(ContentAnswer { result, lang })
+}
+
+impl ContentAnswer {
+    /// T-RUST-19GN: `compared` / `not_compared` are present only when some
+    /// candidate functions were too small to compare by shape, so an answer
+    /// where everything was compared keeps its exact shape.
+    pub(crate) fn json(&self) -> serde_json::Value {
+        let mut v = serde_json::to_value(&self.result).unwrap();
+        let too_small = self.result.too_small.len();
+        if too_small > 0 {
+            v["compared"] = self.result.new.saturating_sub(too_small).into();
+            v["not_compared"] = too_small.into();
+        }
+        v
+    }
 }
 
 /// La salida del punto A ya resuelta: texto o el JSON de arriba.
-fn imprime_nombre(idx: &mut Index, consulta: &str, json: bool) {
-    let (hits, total) = definiciones_de_nombre(idx, consulta);
+fn imprime_nombre(a: &NameAnswer, json: bool) {
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json_for_display(valor_nombre(idx, consulta, &hits, total)))
-                .unwrap()
-        );
+        println!("{}", serde_json::to_string_pretty(&json_for_display(a.json())).unwrap());
         return;
     }
-    let escrita = if hits.is_empty() { idx.files_writing_name(consulta) } else { Vec::new() };
+    let (hits, escrita) = (&a.hits, &a.written);
     if !escrita.is_empty() {
         println!(
             "  no indexed symbol is named {}, but {} file(s) write that word:",
-            display(consulta),
+            display(&a.query),
             escrita.len()
         );
         for (f, l, t) in escrita.iter().take(3) {
@@ -253,8 +302,8 @@ fn imprime_nombre(idx: &mut Index, consulta: &str, json: bool) {
     if hits.is_empty() {
         println!(
             "  nothing is named {} among the {} symbols mcview indexes in this project",
-            display(consulta),
-            total
+            display(&a.query),
+            a.symbols
         );
         println!(
             "  this does not rule out the same function under another name; \
@@ -318,22 +367,11 @@ fn sale_ruta_no_escrita(ruta: &str, homonimos: &[String]) -> ! {
     std::process::exit(1);
 }
 
-/// T-RUST-19GN: the compared/not-compared split, as additive JSON fields
-/// (`compared` / `not_compared`) — present only when some candidate
-/// functions were too small to compare by shape, so an answer where
-/// everything was compared keeps its exact shape. Shared by the CLI
-/// `--json` and the MCP tool, which carry the same datum.
-pub(crate) fn add_compared_counts(v: &mut serde_json::Value, new: usize, too_small: usize) {
-    if too_small == 0 {
-        return;
-    }
-    if let serde_json::Value::Object(m) = v {
-        m.insert(
-            "compared".to_owned(),
-            serde_json::json!(new.saturating_sub(too_small)),
-        );
-        m.insert("not_compared".to_owned(), serde_json::json!(too_small));
-    }
+/// Says the error on stderr and exits with `code`.
+fn sale(code: i32, error: impl std::fmt::Display) -> ! {
+    eprintln!("{error}");
+    super::cmd_common::warn_state_link();
+    std::process::exit(code);
 }
 
 /// `mcview.py --exists`: lee el candidato (o stdin con `-`), consulta el
@@ -350,14 +388,14 @@ pub(crate) fn add_compared_counts(v: &mut serde_json::Value, new: usize, too_sma
 /// (punto A). La vía de archivo no abre el índice completo, como hoy.
 pub(crate) fn run_exists(cfg_path: &str, file_arg: &str, lang: Option<&str>, json: bool) {
     use std::io::Read;
-    let ruta = std::path::Path::new(file_arg);
+    let ruta = Path::new(file_arg);
     let con_separador =
         (file_arg.contains('/') || file_arg.contains('\\')) && !file_arg.contains("::");
     // Una carpeta que se llama como una función definida: se pregunta por
     // la función. Sin definición, la carpeta da su error de siempre.
     let carpeta_homonima = ruta.is_dir()
         && !con_separador
-        && Index::open(std::path::Path::new(cfg_path))
+        && Index::open(Path::new(cfg_path))
             .is_ok_and(|mut i| i.views_graph().symbols.iter().any(|s| s.name == file_arg));
     if file_arg != "-" && (!ruta.exists() || carpeta_homonima) {
         let consulta = limpia_nombre(file_arg);
@@ -365,7 +403,7 @@ pub(crate) fn run_exists(cfg_path: &str, file_arg: &str, lang: Option<&str>, jso
             || mcview_extract::entry_for_path(&consulta).is_some()
             || sufijo_punto_corto(&consulta);
         if con_separador {
-            let homonimos = match Index::open(std::path::Path::new(cfg_path)) {
+            let homonimos = match Index::open(Path::new(cfg_path)) {
                 Ok(mut idx) => homonimos(&mut idx, file_arg),
                 Err(_) => Vec::new(),
             };
@@ -374,14 +412,14 @@ pub(crate) fn run_exists(cfg_path: &str, file_arg: &str, lang: Option<&str>, jso
         if forma_de_ruta {
             // Extensión conocida o sufijo corto: ruta, salvo que el
             // índice conozca ese nombre calificado.
-            match Index::open(std::path::Path::new(cfg_path)) {
+            match Index::open(Path::new(cfg_path)) {
                 Ok(mut idx) => {
                     let (hits, _) = definiciones_de_nombre(&mut idx, &consulta);
                     if hits.is_empty() {
                         let homonimos = homonimos(&mut idx, file_arg);
                         sale_ruta_no_escrita(file_arg, &homonimos);
                     }
-                    imprime_nombre(&mut idx, &consulta, json);
+                    imprime_nombre(&name_answer(&mut idx, &consulta), json);
                     return;
                 }
                 Err(_) => sale_ruta_no_escrita(file_arg, &[]),
@@ -389,60 +427,36 @@ pub(crate) fn run_exists(cfg_path: &str, file_arg: &str, lang: Option<&str>, jso
         }
         // Un nombre: la misma vía del punto A en frío. Sin config válida,
         // el mismo error de hoy al abrir el índice.
-        match Index::open(std::path::Path::new(cfg_path)) {
+        match Index::open(Path::new(cfg_path)) {
             Ok(mut idx) => {
-                imprime_nombre(&mut idx, &consulta, json);
+                imprime_nombre(&name_answer(&mut idx, &consulta), json);
                 return;
             }
-            Err(e) => {
-                eprintln!("{e}");
-                super::cmd_common::warn_state_link();
-                std::process::exit(1);
-            }
+            Err(e) => sale(1, e),
         }
     }
     let (src, rel) = if file_arg == "-" {
         let mut s = String::new();
         match std::io::stdin().lock().read_to_string(&mut s) {
             Ok(_) => (s, "<stdin>".to_owned()),
-            Err(e) => {
-                eprintln!("{e}");
-                super::cmd_common::warn_state_link();
-                std::process::exit(1);
-            }
+            Err(e) => sale(1, e),
         }
     } else {
         match std::fs::read_to_string(file_arg) {
             Ok(s) => (s, file_arg.to_owned()),
-            Err(e) => {
-                eprintln!("{e}");
-                super::cmd_common::warn_state_link();
-                std::process::exit(1);
-            }
+            Err(e) => sale(1, e),
         }
     };
-    let lang = match Index::exists_language(&rel, lang) {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("mcview: {e}");
-            super::cmd_common::warn_state_link();
-            std::process::exit(2);
-        }
-    };
-    let r = match Index::exists_from_config(std::path::Path::new(cfg_path), &src, &rel, lang) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("{e}");
-            super::cmd_common::warn_state_link();
-            std::process::exit(1);
-        }
+    let a = match content_answer(cfg_path, &src, &rel, lang) {
+        Ok(a) => a,
+        Err(e) if e.usage => sale(2, format!("mcview: {}", e.text)),
+        Err(e) => sale(1, e.text),
     };
     if json {
-        let mut v = json_for_display(serde_json::to_value(&r).unwrap());
-        add_compared_counts(&mut v, r.new, r.too_small.len());
-        println!("{}", serde_json::to_string_pretty(&v).unwrap());
+        println!("{}", serde_json::to_string_pretty(&json_for_display(a.json())).unwrap());
         return;
     }
+    let ContentAnswer { result: r, lang } = a;
     if r.new == 0 {
         println!("  no {lang} functions or classes found in {}: nothing to compare", display(&rel));
         return;

@@ -241,6 +241,13 @@ fn acortar_a_simbolo(v: &mut Value) {
 /// T-RUST-19GX: con símbolo, primero se acorta al símbolo y DESPUÉS
 /// corre el recorte por tamaño (así se omiten menos usos que hoy).
 pub(crate) fn orient(v: &mut Value) {
+    // The note counts what is shown: it is written again at the end, and the
+    // one of the whole answer must not weigh in the measure.
+    for st in v.get_mut("symbol_targets").and_then(Value::as_array_mut).into_iter().flatten() {
+        if let Some(m) = st.get_mut("name_mentions").and_then(Value::as_object_mut) {
+            m.remove("note");
+        }
+    }
     acortar_a_simbolo(v);
     if pretty_len(v) > ORIENT_LIMIT {
         if let Some(h) = v.get_mut("homonyms") {
@@ -265,9 +272,8 @@ pub(crate) fn orient(v: &mut Value) {
 /// T-RUST-19GJ: `name_mentions.note` en cada `symbol_targets` que trae
 /// menciones — la misma frase de la terminal
 /// (`cmd_orient::name_mentions_note`), con los totales y lo mostrado
-/// tal como quedan en esta respuesta. Se llama tras el recorte de
-/// `orient`, y también con `full: true` y en `--json`, que nunca se
-/// recortan: ahí la frase es la completa, y ambas salidas coinciden.
+/// tal como quedan en esta respuesta. Toda respuesta de `orient` la trae
+/// completa; si después se recorta, se llama otra vez y la reemplaza.
 pub(crate) fn add_name_mentions_notes(v: &mut Value) {
     let Some(targets) = v.get_mut("symbol_targets").and_then(Value::as_array_mut) else {
         return;

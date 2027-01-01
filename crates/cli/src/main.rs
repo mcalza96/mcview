@@ -204,7 +204,7 @@ Orienting yourself:
 
 Before you change:
   mcview --diff REF [--fan-in N] [--from ENTRY]... [--limit N]   what a change did to the structure, against a git ref
-  mcview --locks                      declared contracts in the .toml; exits 1 when any declared lock is BROKEN, 0 otherwise (also with --json)
+  mcview --locks                      declared contracts in the .toml; exits 1 when one is BROKEN or badly written, else 0 (also with --json)
   mcview --propose FROM TO            propose where a lock is worth declaring, and print the TOML block
   mcview --duplicates [TARGET] [--all]   duplicate groups, everywhere or only those touching TARGET
   mcview --no-duplicates              summary only: skip the duplicate analysis

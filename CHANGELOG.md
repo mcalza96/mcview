@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `mcview_locks` returns `exit_code`, the code `--locks` exits with. Before, a badly
+  written lock made the terminal exit 1 while the MCP answer only said `"broken": 0`.
+  `--help` now says that a badly written lock exits 1 too.
+
 ## [0.7.13] - 2027-01-01
 
 ### Fixed

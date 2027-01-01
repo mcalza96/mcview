@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `mcview_locks` returns `exit_code`, the code `--locks` exits with. Before, a badly
+  written lock made the terminal exit 1 while the MCP answer only said `"broken": 0`.
+  `--help` now says that a badly written lock exits 1 too.
 - `--check-dead` no longer answers "no references" when it read nothing. If `--root` does
   not exist, is not a folder, cannot be opened or has no file this check reads, it is now
   an error and the exit code goes from 0 to 2. The message goes to stderr; with `--json`,

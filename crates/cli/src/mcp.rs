@@ -1120,6 +1120,7 @@ fn tool_locks(server: &mut Project, args: &Map<String, Value>) -> Result<Value, 
             .and_then(Value::as_i64)
             .unwrap_or(0);
         report["broken"] = serde_json::json!(broken);
+        report["exit_code"] = serde_json::json!(mcview_views::locks::exit_code(&report));
         (report, CAVEAT_LOCKS.to_owned())
     };
     v["caveat"] = Value::String(caveat);

@@ -872,7 +872,7 @@ fn locks_tool_gives_the_same_answer_as_the_cli() {
         }
     }
     let same = |p: &mut serde_json::Value, args: &[&str]| {
-        for own in ["_seconds", "caveat", "broken"] {
+        for own in ["_seconds", "caveat", "broken", "exit_code"] {
             p.as_object_mut().unwrap().remove(own);
         }
         let (_, out, _) = run(&dir, args);
@@ -882,6 +882,8 @@ fn locks_tool_gives_the_same_answer_as_the_cli() {
     same(&mut p, &["--locks", "--json"]);
     for (from, to) in [("main", "helper"), ("helper", "main"), ("main", "no-existe")] {
         let mut p = srv.call(2, "mcview_locks", serde_json::json!({"from": from, "to": to}));
+        // Proponer no verifica nada: no hay código que entregar.
+        assert!(p.get("exit_code").is_none(), "{from} {to}: {p}");
         same(&mut p, &["--propose", from, to, "--json"]);
     }
 }
@@ -896,6 +898,9 @@ fn one_lock(tag: &str, lock: &str) -> (i32, String, serde_json::Value) {
     assert_eq!(mcp["locks"], cli["locks"], "{lock}");
     let (plain_code, _, plain_err) = run(&dir, &["--locks"]);
     assert_eq!((plain_code, &plain_err), (code, &err), "{lock}: con y sin --json");
+    // El agente que pregunta por el MCP lee el mismo código que la terminal.
+    assert_eq!(mcp["exit_code"], code, "{lock}: {mcp}");
+    assert!(cli.get("exit_code").is_none(), "{lock}: {cli}");
     (code, err, cli["locks"][0].clone())
 }
 

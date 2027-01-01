@@ -78,23 +78,14 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
         return 0;
     }
     let report = mcview_views::locks::verify(vgraph, &pcfg);
-    // T-RUST-19CA: `--locks` es gate: un contrato BROKEN sale 1. La
-    // salida no cambia; solo el código de salida.
-    let broken = report
-        .get("count")
-        .and_then(serde_json::Value::as_object)
-        .and_then(|m| m.get(mcview_graph::contracts::BROKEN))
-        .and_then(serde_json::Value::as_i64)
-        .unwrap_or(0);
+    // T-RUST-19CA: `--locks` es gate: la regla vive en `views::locks`.
+    let code = mcview_views::locks::exit_code(&report);
     let display_val = |v: &serde_json::Value| match v {
         serde_json::Value::String(s) => s.clone(),
         other => other.to_string(),
     };
-    // A badly written contract verifies nothing, so the gate cannot be green.
-    let mut mistyped = false;
     for c in report["locks"].as_array().into_iter().flatten() {
         for field in c.get("mistyped").and_then(serde_json::Value::as_array).into_iter().flatten() {
-            mistyped = true;
             eprintln!(
                 "mcview: [[locks]] «{}» is badly written: `{}` must be text",
                 display(&display_val(&c["name"])),
@@ -102,7 +93,6 @@ pub(crate) fn run(ctx: &mut Ctx) -> i32 {
             );
         }
     }
-    let code = i32::from(broken > 0 || mistyped);
     if args.json {
         println!(
             "{}",

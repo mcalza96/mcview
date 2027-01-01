@@ -714,6 +714,130 @@ fn check_dead_without_candidates_exits_1() {
     assert_eq!(err, "faltan --symbols o --json-stdin\n");
 }
 
+/// `--check-dead` over `root`, which it cannot check, in text and JSON and
+/// with both ways of naming the candidates: always exit 2 with `message`,
+/// never a verdict.
+fn assert_check_dead_reads_nothing(dir: &std::path::Path, root: &str, message: &str) {
+    let base = ["--check-dead", "--root", root];
+    let input = "[{\"name\":\"brumosa\",\"loc\":\"lib/nube.py:1\"}]";
+    for candidates in [&["--symbols", "brumosa"][..], &["--json-stdin"]] {
+        let args = [&base[..], candidates].concat();
+        let (code, out, err) = run_stdin(dir, &args, input);
+        assert_eq!(code, 2, "{args:?}: {out}{err}");
+        assert_eq!(out, "", "{args:?}");
+        assert!(err.starts_with(&format!("mcview: {message}")), "{args:?}: {err}");
+        assert!(!err.contains("no references"), "{args:?}: {err}");
+
+        let args = [&args[..], &["--json"]].concat();
+        let (code, out, json_err) = run_stdin(dir, &args, input);
+        assert_eq!(code, 2, "{args:?}: {out}{json_err}");
+        let v: serde_json::Value = serde_json::from_str(&out).expect("json output");
+        let error = v["error"].as_str().expect("error is text");
+        assert_eq!(err, format!("mcview: {error}\n"), "{args:?}");
+        assert_eq!(v, serde_json::json!({ "error": error }), "{args:?}");
+    }
+}
+
+#[test]
+fn check_dead_missing_root_exits_2() {
+    let dir = fixture("checkdeadmissing");
+    assert_check_dead_reads_nothing(&dir, "no-existe", "--root «no-existe» could not be read: ");
+}
+
+#[test]
+fn check_dead_file_as_root_exits_2() {
+    let dir = fixture("checkdeadfileroot");
+    fs::write(dir.join("nube.py"), "brumosa()\n").unwrap();
+    assert_check_dead_reads_nothing(&dir, "nube.py", "--root «nube.py» could not be read: ");
+}
+
+#[test]
+fn check_dead_empty_root_exits_2() {
+    let dir = fixture("checkdeademptyroot");
+    fs::create_dir_all(dir.join("vacia")).unwrap();
+    assert_check_dead_reads_nothing(
+        &dir,
+        "vacia",
+        "--root «vacia» has no file this check can read\n",
+    );
+}
+
+#[test]
+fn check_dead_root_without_readable_files_exits_2() {
+    let dir = fixture("checkdeadotherfiles");
+    // An extension it does not look at, at both levels, and a folder it skips.
+    fs::create_dir_all(dir.join("otros/sub")).unwrap();
+    fs::create_dir_all(dir.join("otros/node_modules")).unwrap();
+    fs::write(dir.join("otros/foto.png"), "brumosa").unwrap();
+    fs::write(dir.join("otros/sub/datos.bin"), "brumosa").unwrap();
+    fs::write(dir.join("otros/node_modules/nube.js"), "brumosa()\n").unwrap();
+    assert_check_dead_reads_nothing(
+        &dir,
+        "otros",
+        "--root «otros» has no file this check can read\n",
+    );
+}
+
+#[test]
+fn check_dead_error_escapes_the_root() {
+    let dir = fixture("checkdeadescape");
+    assert_check_dead_reads_nothing(
+        &dir,
+        "no\u{202e}existe",
+        "--root «no\\u{202e}existe» could not be read: ",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn check_dead_root_without_permission_exits_2() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = fixture("checkdeadnoperm");
+    let root = dir.join("cerrada");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("nube.py"), "brumosa()\n").unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o000)).unwrap();
+    // root reads it anyway: nothing to check there.
+    let blocked = fs::read_dir(&root).is_err();
+    let result = std::panic::catch_unwind(|| {
+        if blocked {
+            assert_check_dead_reads_nothing(
+                &dir,
+                "cerrada",
+                "--root «cerrada» could not be read: ",
+            );
+        } else {
+            eprintln!("skipped: this user reads a folder without permissions");
+        }
+    });
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+    if let Err(e) = result {
+        std::panic::resume_unwind(e);
+    }
+}
+
+#[test]
+fn check_dead_with_one_file_read_keeps_its_answer() {
+    let dir = fixture("checkdeadonefile");
+    // An empty file counts as read, also when it is in a subfolder.
+    for (root, file) in [("codigo", "codigo/nube.py"), ("hondo", "hondo/sub/vacio.py")] {
+        let path = dir.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, if root == "codigo" { "x = 1\n" } else { "" }).unwrap();
+        let args = ["--check-dead", "--root", root, "--symbols", "brumosa"];
+        let (code, out, err) = run(&dir, &args);
+        assert_eq!((code, err.as_str()), (0, ""), "{root}: {out}");
+        assert!(out.contains("1/1 with no real reference at all."), "{root}: {out}");
+        let (code, out, err) = run(&dir, &[&args[..], &["--json"]].concat());
+        assert_eq!((code, err.as_str()), (0, ""), "{root}: {out}");
+        let v: serde_json::Value = serde_json::from_str(&out).expect("json output");
+        assert_eq!(v["symbols"][0]["verdict"], "no references", "{root}: {out}");
+    }
+    // Without candidates it still exits 1, before looking at the root.
+    let (code, _, err) = run(&dir, &["--check-dead", "--root", "no-existe", "--symbols", ","]);
+    assert_eq!((code, err.as_str()), (1, "nothing to verify\n"));
+}
+
 const TS_TWIN: &str = "export function sumPositive(items: number[]): number {\n  let total = 0;\n  for (const x of items) {\n    if (x > 0) {\n      total += x;\n    }\n  }\n  const doubled = total * 2;\n  const halved = doubled / 2;\n  return halved;\n}\n";
 const TS_MAIN: &str = "import { sumPositive as a } from \"./a\";\nimport { sumPositive as b } from \"./b\";\nimport { sumPositive as c } from \"./c\";\nconsole.log(a([1]), b([2]), c([3]));\n";
 

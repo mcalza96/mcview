@@ -259,7 +259,7 @@ pub(crate) mod c_interface {
     use super::{ShardedAlloc, MAX_ALIGN};
     use std::alloc::{GlobalAlloc, Layout};
     use std::ffi::c_void;
-    use std::ptr::null_mut;
+    use std::io::Write as _;
 
     static BLOCKS: ShardedAlloc = ShardedAlloc::new();
     const HEADER: usize = MAX_ALIGN;
@@ -268,11 +268,18 @@ pub(crate) mod c_interface {
         Layout::from_size_align(size.checked_add(HEADER)?, MAX_ALIGN).ok()
     }
 
+    /// The parser does not check for a null block: it must end here, as it does
+    /// with tree-sitter's own functions.
+    fn out_of_memory() -> ! {
+        let _ = writeln!(std::io::stderr(), "mcview: out of memory while parsing");
+        std::process::abort()
+    }
+
     /// # Safety
     /// `block` is null or has room for `layout`, which includes the header.
     unsafe fn sized(block: *mut u8, layout: Layout) -> *mut c_void {
         if block.is_null() {
-            return null_mut();
+            out_of_memory();
         }
         unsafe {
             block.cast::<usize>().write(layout.size());
@@ -290,19 +297,20 @@ pub(crate) mod c_interface {
     }
 
     pub(crate) unsafe extern "C" fn malloc(size: usize) -> *mut c_void {
-        layout(size).map_or(null_mut(), |l| unsafe { sized(BLOCKS.alloc(l), l) })
+        let l = layout(size).unwrap_or_else(|| out_of_memory());
+        unsafe { sized(BLOCKS.alloc(l), l) }
     }
 
     pub(crate) unsafe extern "C" fn calloc(count: usize, size: usize) -> *mut c_void {
-        let asked = count.checked_mul(size).and_then(layout);
-        asked.map_or(null_mut(), |l| unsafe { sized(BLOCKS.alloc_zeroed(l), l) })
+        let l = count.checked_mul(size).and_then(layout).unwrap_or_else(|| out_of_memory());
+        unsafe { sized(BLOCKS.alloc_zeroed(l), l) }
     }
 
     pub(crate) unsafe extern "C" fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
         if ptr.is_null() {
             return unsafe { malloc(size) };
         }
-        let Some(new) = layout(size) else { return null_mut() };
+        let new = layout(size).unwrap_or_else(|| out_of_memory());
         unsafe {
             let (block, old) = whole(ptr);
             sized(BLOCKS.realloc(block, old, new.size()), new)
@@ -429,11 +437,10 @@ mod tests {
     }
 
     #[test]
-    fn c_interface_keeps_contents_and_refuses_overflow() {
+    fn c_interface_keeps_contents() {
         use c_interface::{calloc, free, malloc, realloc};
         unsafe {
             free(std::ptr::null_mut());
-            assert!(calloc(usize::MAX, 2).is_null() && malloc(usize::MAX - 3).is_null());
             for size in [0, 1, 40, 3_000, 32_760, 100_000] {
                 let ptr = malloc(size).cast::<u8>();
                 assert!(!ptr.is_null() && (ptr as usize).is_multiple_of(MAX_ALIGN), "{size}");
@@ -453,5 +460,99 @@ mod tests {
             assert!(!first.is_null());
             free(first);
         }
+    }
+
+    /// Each request runs in a process of its own, because it must end it.
+    #[test]
+    fn the_parser_stops_with_a_message_when_memory_runs_out() {
+        use c_interface::{calloc, malloc, realloc};
+        const CASE: &str = "MCVIEW_TEST_OUT_OF_MEMORY";
+        // The first two are valid sizes that no system has; the others overflow.
+        let huge = isize::MAX as usize - 64;
+        if let Ok(case) = std::env::var(CASE) {
+            let got = unsafe {
+                match case.as_str() {
+                    "malloc" => malloc(huge),
+                    "realloc" => realloc(malloc(10), huge),
+                    "malloc overflow" => malloc(usize::MAX - 3),
+                    "calloc overflow" => calloc(usize::MAX, 2),
+                    _ => realloc(malloc(10), usize::MAX - 3),
+                }
+            };
+            println!("went on with {got:?}");
+            return;
+        }
+        for case in ["malloc", "realloc", "malloc overflow", "calloc overflow", "realloc overflow"] {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--nocapture", "sharded_alloc::tests::the_parser_stops_with_a_message_when_memory_runs_out"])
+                .env(CASE, case)
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success() && said.contains("out of memory while parsing"), "{case}: {:?} {said}", out.status);
+        }
+    }
+
+    #[test]
+    fn large_alignments_are_respected() {
+        static ALLOC: ShardedAlloc = ShardedAlloc::new();
+        for align in [32, 64, 4096] {
+            let asked = Layout::from_size_align(100, align).unwrap();
+            let blocks: Vec<*mut u8> = (0..50).map(|_| unsafe { ALLOC.alloc(asked) }).collect();
+            for ptr in blocks {
+                assert!(!ptr.is_null() && (ptr as usize).is_multiple_of(align), "{align}: {ptr:?}");
+                unsafe { ALLOC.dealloc(ptr, asked) };
+            }
+        }
+    }
+
+    #[test]
+    fn a_block_that_moves_frees_its_old_place() {
+        static ALLOC: ShardedAlloc = ShardedAlloc::new();
+        for _ in 0..50_000 {
+            unsafe {
+                let ptr = ALLOC.alloc(layout(100));
+                ALLOC.dealloc(ALLOC.realloc(ptr, layout(100), 1_000), layout(1_000));
+            }
+        }
+        assert_eq!(ALLOC.chunks.load(Ordering::Relaxed), 1);
+    }
+
+    /// Every list has the length the allocator believes: a batch that is too
+    /// long would hoard memory, one that is too short would hand out null.
+    #[test]
+    fn lists_have_the_length_they_declare() {
+        let alloc = ShardedAlloc::new();
+        let count = |mut at: *mut Free| {
+            let mut n = 0;
+            while !at.is_null() {
+                n += 1;
+                at = unsafe { (*at).next };
+            }
+            n
+        };
+        let (class, block) = class_of(5_000);
+        let mut used = Vec::new();
+        let mut moved_to_depot = 0;
+        for (take, give) in [(100, 90), (5, 15), (70, 30), (40, 75), (3, 0), (20, 28)] {
+            used.extend((0..take).map(|_| unsafe { alloc.alloc(layout(5_000)) }));
+            for ptr in used.drain(..give) {
+                unsafe { alloc.dealloc(ptr, layout(5_000)) };
+            }
+            alloc.shards[my_shard()].0.with(|shard| {
+                let bin = &shard.bins[class];
+                assert_eq!(count(bin.active), bin.len, "after {take} and {give}");
+                assert!(bin.full.is_null() || count(bin.full) == batch_len(block));
+            });
+            alloc.depot[class].with(|first| {
+                let mut batch = *first;
+                while !batch.is_null() {
+                    assert_eq!(count(batch), batch_len(block));
+                    moved_to_depot += 1;
+                    batch = unsafe { (*batch).next_batch };
+                }
+            });
+        }
+        assert!(moved_to_depot > 0 && used.is_empty());
     }
 }

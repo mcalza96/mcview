@@ -24,7 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The musl binaries (Alpine and every Linux on ARM64) were several times slower than the
   others on the first query of a large repository. All threads waited for one memory lock,
   and text was compared one byte at a time. They now carry their own small allocator and
-  comparison. Answers do not change, and the other binaries are not affected.
+  comparison. Answers do not change, and the other binaries are not affected. In exchange
+  they use more memory: about 15% more at the peak of a query, and up to twice as much in an
+  MCP server left running, still less than the other Linux binary.
 
 ## [0.7.11] - 2026-12-31
 

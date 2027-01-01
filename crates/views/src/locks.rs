@@ -2,8 +2,9 @@
 //!
 //! Mirror of `views/locks.py`. The verdict itself lives in the graph crate
 //! (`mcview_graph::contracts`, T-RUST-03D): this module reads the `[[locks]]`
-//! rows, resolves their targets with the orient resolver (`crate::orient`),
-//! and proposes candidates by removal, ordered by the heatmap ranking.
+//! rows, resolves their targets as `--sequence` does
+//! (`crate::sequence::resolve`: a bare name is that symbol), and proposes
+//! candidates by removal, ordered by the heatmap ranking.
 //!
 //! Results travel as `serde_json::Value` objects, because that is what
 //! Python returns: dicts whose keys appear and disappear by branch (an
@@ -28,7 +29,8 @@ pub const KINDS: [&str; 3] = ["requires", "crosses", "cannot_reach"];
 
 /// `locks._resolve`: a declared target → its symbol ids, through the
 /// orient resolver. A surface may pin exact symbols; anything else is an
-/// area, widened back to every symbol in its files.
+/// area, widened back to every symbol in its files, and so is a bare name.
+/// `verify` and `propose` do not use it: there a bare name is that symbol.
 pub fn resolve_target(
     graph: &Graph,
     cfg: &ProjectConfig,
@@ -173,7 +175,7 @@ pub fn verify(graph: &Graph, cfg: &ProjectConfig) -> Value {
                 // would take the whole project, and an empty origin would
                 // PASS without verifying anything.
                 let ids = |v: &Value| match v.as_str() {
-                    Some(t) => resolve_target(graph, cfg, t),
+                    Some(t) => crate::sequence::resolve(graph, cfg, t),
                     None => Ok(BTreeSet::new()),
                 };
                 let src = ids(&obj["src"])?;
@@ -292,18 +294,19 @@ pub fn propose(
     dst: &str,
     top: usize,
 ) -> Value {
-    let origin = match resolve_target(graph, cfg, src) {
+    let origin = match crate::sequence::resolve(graph, cfg, src) {
         Ok(ids) => ids,
         Err(e) => return serde_json::json!({"error": e}),
     };
-    let sink = match resolve_target(graph, cfg, dst) {
+    let sink = match crate::sequence::resolve(graph, cfg, dst) {
         Ok(ids) => ids,
         Err(e) => return serde_json::json!({"error": e}),
     };
-    let edges = edge_sets(&graph.strong_edges);
+    let view = graph_view(graph);
+    let edges = &view.strong_edges;
     let empty = BTreeSet::new();
     let idx = graph.index();
-    if mcview_graph::contracts::reaches(&edges, &origin, &sink, &empty).is_none() {
+    if mcview_graph::contracts::reaches(edges, &origin, &sink, &empty).is_none() {
         return serde_json::json!({"error": format!(
             "there is no unambiguous path from «{src}» to «{dst}» — \
              there is no connection to lock"
@@ -311,8 +314,8 @@ pub fn propose(
     }
 
     // Only nodes that sit on some path are candidates.
-    let forward = crate::route::reachable(&edges, &origin);
-    let backward = crate::route::reachable(&crate::route::invert(&edges), &sink);
+    let forward = crate::route::reachable(edges, &origin);
+    let backward = crate::route::reachable(&crate::route::invert(edges), &sink);
     let mut middle: Vec<String> = forward
         .intersection(&backward)
         .filter(|s| !origin.contains(*s) && !sink.contains(*s))
@@ -329,14 +332,32 @@ pub fn propose(
     });
     middle.truncate(top * 12);
 
+    // The guarantee to paste: the bare name, or `file::symbol` when only that
+    // passes: the bare one may also take other symbols.
+    let to_paste = |sym: &crate::graph::Symbol, kind| {
+        let passes = |target: &str| {
+            crate::sequence::resolve(graph, cfg, target).is_ok_and(|ids| {
+                mcview_graph::contracts::verify(&view, &origin, &sink, kind, &ids).verdict
+                    == mcview_graph::contracts::PASS
+            })
+        };
+        let qualified = format!("{}::{}", sym.file, sym.name);
+        if !passes(&sym.name) && passes(&qualified) {
+            qualified
+        } else {
+            sym.name.clone()
+        }
+    };
+
     let mut out: Vec<Value> = Vec::new();
+    let mut blocks: Vec<String> = Vec::new();
     for sid in &middle {
         for (kind_s, kind) in [
             ("crosses", mcview_graph::contracts::Kind::Crosses),
             ("requires", mcview_graph::contracts::Kind::Requires),
         ] {
             let guarantee: BTreeSet<String> = std::iter::once(sid.clone()).collect();
-            if mcview_graph::contracts::evaluate(&edges, &origin, &sink, kind, &guarantee).is_none()
+            if mcview_graph::contracts::evaluate(edges, &origin, &sink, kind, &guarantee).is_none()
             {
                 let Some(sym) = idx.get(sid) else { break };
                 // Python `round(x, 3)`: round-half-even on the decimal value.
@@ -349,6 +370,7 @@ pub fn propose(
                 cand.insert("loc".to_owned(), Value::String(sym.loc()));
                 cand.insert("mass_pct".to_owned(), serde_json::json!(mass_pct));
                 out.push(Value::Object(cand));
+                blocks.push(toml_block(src, dst, kind_s, &to_paste(sym, kind)));
                 break;
             }
         }
@@ -360,7 +382,7 @@ pub fn propose(
     if out.is_empty() {
         // An empty list here means the opposite of "found nothing": there
         // is NOTHING INTERPOSED. It is said out loud.
-        let direct = mcview_graph::contracts::reaches(&edges, &origin, &sink, &empty);
+        let direct = mcview_graph::contracts::reaches(edges, &origin, &sink, &empty);
         let mut r = Map::new();
         r.insert("src".to_owned(), Value::String(src.to_owned()));
         r.insert("dst".to_owned(), Value::String(dst.to_owned()));
@@ -382,18 +404,6 @@ pub fn propose(
         return Value::Object(r);
     }
 
-    let blocks: Vec<String> = out
-        .iter()
-        .map(|c| {
-            let o = c.as_object().expect("candidate objects");
-            toml_block(
-                src,
-                dst,
-                o["kind"].as_str().unwrap_or(""),
-                o["guarantee"].as_str().unwrap_or(""),
-            )
-        })
-        .collect();
     let mut r = Map::new();
     r.insert("src".to_owned(), Value::String(src.to_owned()));
     r.insert("dst".to_owned(), Value::String(dst.to_owned()));

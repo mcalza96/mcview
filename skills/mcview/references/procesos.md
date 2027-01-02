@@ -34,7 +34,7 @@ crosses, and a narrative bridging it invents a call.
 Repositories join through strings, not calls: shared tables, route names,
 tool names. That is exactly where call-graph analysis stops, so the seams
 each project declares are read too. In a workspace, `--sequence` takes
-`project▸target` on either end, and `--orient TARGET --flow --cross` adds the
+`project▸target` on both ends, and `--orient TARGET --flow --cross` adds the
 other projects. A seam literal (a table, a route, a tool name) is also a
 valid `--orient` target.
 

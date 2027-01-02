@@ -14,7 +14,7 @@ exit 0 there, so read `error`: `--duplicates TARGET --json` and
 
 | Flag | What for |
 |---|---|
-| `--json` | JSON answer in every command except `--mcp`, `--version` and `--reindex`. |
+| `--json` | JSON answer in every command listed here except `--mcp`, `--version` and `--reindex`. |
 | `--config PATH` | Pins the configuration file (otherwise discovered walking up). `--diff` reads the git repository that file sits in. Not with `--mcp`: there each call takes `projectPath` and `project`. |
 | `--project NAME` | Picks the project (`mcview.<name>.toml`) in a workspace. |
 | `--mcp` | Serves the MCP over stdio (JSON-RPC: `initialize`, `tools/list`, `tools/call`). |

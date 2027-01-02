@@ -17,7 +17,7 @@
 | What did this change do to the repo? | `--diff <ref>` | `mcview_diff` |
 | What actually runs? | `--runtime` | — |
 
-Every command accepts `--json` except `--reindex`, `--version` and `--mcp`.
+Every command accepts `--json` except `--reindex`, `--version`, `--walkthrough` and `--mcp`.
 
 `--status NO_DIRECT_USE` (since 0.7.0) is a query, not a liveness level: it
 lists product functions and methods with no firm direct use from product
@@ -79,21 +79,42 @@ So the question is never "CLI or MCP": it is which shape the answer has to take.
 | what comes back | JSON, in one call | a figure, a page, a rendered report |
 | the cost that matters | the warm query — facts packed in one file (current times in [docs/measurements.md](measurements.md)) | the cold build — paid per invocation unless the cache is used |
 
-`--map`, `--locks` and `--diagram` are CLI-only: they are questions about a whole project, not
-about the change an agent is making.
+`--map`, `--locks` and `--diagram` are not in the MCP list: they are questions about a whole
+project, not about the change an agent is making.
 
 ## Commands that are no longer listed
 
 `--help`, the skill and the table above name only what is used while working on a change. These
-still answer as before, on the command line and, where they had one, as an MCP tool called by
-name:
+still answer as before when typed:
 
-- From the graph: `--calls`, `--route`, `--reach`, `--seams`, `--bridges`, `--services`,
-  `--no-consumer`, `--latency`, `--primitives`, `--propose`.
-- Modularity and debt: `--debt`, `--risk`, `--check-dead`, `--modules`, `--views`, `--k`,
-  `--islands`, `--hierarchy`.
-- Drawings: `--blueprint`, `--atlas`, `--walkthrough`, and `--diagram --since <ref>`.
-- Git history of an answer: `--procedencia`.
+| Command | What it answers |
+|---|---|
+| `--calls SYMBOL` | each call the symbol makes, with its line and how it was resolved |
+| `--route NAME` | what a message crosses between two workspace points (declared route) |
+| `--reach [--limit N]` | which exported names nobody writes, or only docs and tests do |
+| `--seams`, `--bridges` | the literals that join this project to others, and how the projects join |
+| `--services` | what runs in each process: what to restart |
+| `--no-consumer` | what is computed and never read by a decision (needs `[consumption]`) |
+| `--latency ROUTE [--depth N]` | which awaits block a Next navigation, and from where |
+| `--primitives` | functions that reimplement a declared primitive |
+| `--propose FROM TO` | where a lock is worth placing, with its TOML block |
+| `--debt [--since REF] [--inflation F]` | structural-debt signals |
+| `--risk [--limit N]` | death candidates, from safest to riskiest |
+| `--check-dead --root DIR [--symbols LIST, or --json-stdin] [--git]` | checks death candidates against the text of a folder |
+| `--modules [--inflation F]`, `--views [--weights W]` | declared lines against discovered ones, and every community view |
+| `--k`, `--islands`, `--hierarchy` | natural number of modules, which file to split, what to split or merge |
+| `--blueprint` | nodes, edges, doors and cuts: the skeleton of a diagram |
+| `--atlas [--workshop, or --from SURFACE]` | interactive map |
+| `--walkthrough SPEC [--png FILE]` | a declared walkthrough, as a page or an image |
+| `--diagram --since REF` | the diagram against an earlier commit |
+| `--procedencia` | with `--orient` or `--status`: git history of the answer |
+
+The MCP tools `mcview_map`, `mcview_locks`, `mcview_calls`, `mcview_route`, `mcview_seams`,
+`mcview_latency`, `mcview_primitives` and `mcview_blueprint` are not in the list a client
+receives, and still answer a client that calls them by name.
+
+In `[seams]`, `inert` and `selectors` are for `--reach`: who mentions a tool without offering
+it, and who does offer it.
 
 `--latency <route>` follows a single navigation — the proxy/middleware whose matcher covers
 the route, then the layouts down to the leaf page or route handler — and reports three

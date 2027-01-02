@@ -35,11 +35,11 @@ printf '%s\n%s\n' \
   | "$BIN/mcview" --mcp > "$TMP/mcp.out" 2> "$TMP/mcp.err" \
   || fail "mcview --mcp salió != 0: $(cat "$TMP/mcp.err")"
 n=0
-for tool in $(grep -o '"name": *"mcview_[a-z_]*"' "$ROOT/crates/cli/src/mcp_tools.json" | sed 's/.*"\(mcview_[a-z_]*\)"/\1/'); do
+for tool in $(sed -n '/^const LISTED_TOOLS/,/^];/p' "$ROOT/crates/cli/src/mcp.rs" | grep -o 'mcview_[a-z_]*'); do
   grep -q "\"$tool\"" "$TMP/mcp.out" || fail "tools/list no incluye $tool"
   n=$((n + 1))
 done
-[ "$n" -gt 0 ] || fail "no se leyó ninguna herramienta de mcp_tools.json"
+[ "$n" -gt 0 ] || fail "no se leyó ninguna herramienta de LISTED_TOOLS en mcp.rs"
 echo "humo: --mcp tools/list con las $n herramientas"
 
 F="$ROOT/selfcheck/rust_fixture"

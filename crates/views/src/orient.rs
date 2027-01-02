@@ -2005,6 +2005,103 @@ pub fn duplicates_of_target(
     normales
 }
 
+/// Names shown in one row of [`twins_of_symbols`].
+const MAX_TWIN_NAMES: usize = 4;
+
+/// The lines of one asked symbol.
+#[derive(Clone, Debug, Deserialize)]
+pub struct SymbolSpan {
+    pub file: String,
+    pub line: u32,
+    #[serde(default)]
+    pub end_line: u32,
+}
+
+impl SymbolSpan {
+    fn holds(&self, file: &str, line: u32) -> bool {
+        self.file == file && (self.line..=self.end_line.max(self.line)).contains(&line)
+    }
+}
+
+impl From<&SymbolTarget> for SymbolSpan {
+    fn from(st: &SymbolTarget) -> Self {
+        SymbolSpan { file: st.file.clone(), line: st.line, end_line: st.end_line }
+    }
+}
+
+/// Whether a duplicates row says that code of an asked symbol, whole or one
+/// of its blocks, is also somewhere else. `places` are `"file:line"`.
+pub fn repeats_symbol<'a>(
+    places: impl IntoIterator<Item = &'a str>,
+    asked: &[SymbolSpan],
+) -> bool {
+    let (mut inside, mut elsewhere) = (false, false);
+    for place in places {
+        let Some((file, line)) = place.rsplit_once(':') else {
+            continue;
+        };
+        let here = line.parse().is_ok_and(|line| asked.iter().any(|a| a.holds(file, line)));
+        inside |= here;
+        elsewhere |= !here;
+    }
+    inside && elsewhere
+}
+
+/// The twins of the asked symbols: the whole symbol first, then its blocks.
+/// Unlike [`duplicates_of_target`], which answers for a file, each row names
+/// the code on the other side and not only the first name of its group.
+fn twins_of_symbols(
+    dups: &Duplicates,
+    asked: &[SymbolSpan],
+    top: usize,
+    generated: &BTreeSet<String>,
+) -> Vec<DuplicateRow> {
+    let groups = dups
+        .type12
+        .iter()
+        .map(|g| ("identical", 1.0, g.symbols.iter().collect::<Vec<_>>()))
+        .chain(
+            dups.type3
+                .iter()
+                .map(|p| ("casi", py_round(p.jaccard, 2), vec![&p.a, &p.b])),
+        );
+    let mut rows: Vec<(bool, bool, DuplicateRow)> = Vec::new();
+    for (kind, jaccard, members) in groups {
+        let (own, mut others): (Vec<&DupSymbol>, Vec<&DupSymbol>) =
+            members.iter().copied().partition(|s| asked.iter().any(|a| a.holds(&s.file, s.line)));
+        if own.is_empty() || others.is_empty() {
+            continue;
+        }
+        others.sort_by_key(|s| !asked.iter().any(|a| a.file == s.file));
+        let mut names: Vec<&str> = Vec::new();
+        for s in own.iter().take(1).chain(&others) {
+            if !names.contains(&s.name.as_str()) {
+                names.push(&s.name);
+            }
+        }
+        names.truncate(MAX_TWIN_NAMES);
+        let whole = own
+            .iter()
+            .any(|s| asked.iter().any(|a| a.file == s.file && a.line == s.line));
+        let row = DuplicateRow {
+            kind: kind.to_owned(),
+            jaccard,
+            what: names.join(", "),
+            generado: members.iter().all(|s| generated.contains(&s.file)),
+            where_: own
+                .iter()
+                .take(MAX_LUGARES_DENTRO)
+                .chain(others.iter().take(MAX_LUGARES_FUERA))
+                .map(|s| s.loc())
+                .collect(),
+        };
+        rows.push((row.generado, !whole, row));
+    }
+    rows.sort_by_key(|(generated, block, _)| (*generated, *block));
+    rows.truncate(top);
+    rows.into_iter().map(|(_, _, row)| row).collect()
+}
+
 /// One hot symbol inside the target.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Caliente {
@@ -6606,6 +6703,35 @@ where
         .map(|r| r.file.clone())
         .collect();
 
+    // T-RUST-19EV: la ficha de un símbolo empieza por el símbolo; un
+    // archivo o módulo no lleva esta sección (vacía y omitida).
+    let asked = match &target_symbols {
+        Some(ids) => symbol_targets(
+            graph,
+            cfg,
+            levels,
+            test_sym,
+            ids,
+            Some(line_text as &dyn Fn(&str, u32) -> String),
+        ),
+        None => Vec::new(),
+    };
+    let duplicates = dups.map_or_else(Vec::new, |d| {
+        let of_files = duplicates_of_target(d, &files, top, generated);
+        if asked.is_empty() {
+            return of_files;
+        }
+        let spans: Vec<SymbolSpan> = asked.iter().map(SymbolSpan::from).collect();
+        // The file's own list is cut before knowing which symbol was asked.
+        let mut rows = twins_of_symbols(d, &spans, top, generated);
+        rows.extend(
+            of_files
+                .into_iter()
+                .filter(|r| !repeats_symbol(r.where_.iter().map(String::as_str), &spans)),
+        );
+        rows
+    });
+
     Ok(OrientBrief {
         target: target_node.name.clone(),
         kind: target_node.kind.clone(),
@@ -6627,9 +6753,7 @@ where
         incoming_ambiguous: v.incoming_ambiguous,
         outgoing_ambiguous: v.outgoing_ambiguous,
         incoming_rest,
-        duplicates: dups
-            .map(|d| duplicates_of_target(d, &files, top, generated))
-            .unwrap_or_default(),
+        duplicates,
         // Homonyms arrive from the caller (the index fills them from
         // facts after resolving the target's files); `orient` itself
         // stays a pure composition over the exported graph.
@@ -6646,19 +6770,7 @@ where
             Vec::new()
         },
         excluded: qualified_choices(graph, &target_node.excluded),
-        // T-RUST-19EV: la ficha de un símbolo empieza por el símbolo; un
-        // archivo o módulo no lleva esta sección (vacía y omitida).
-        symbol_targets: match &target_symbols {
-            Some(ids) => symbol_targets(
-                graph,
-                cfg,
-                levels,
-                test_sym,
-                ids,
-                Some(line_text as &dyn Fn(&str, u32) -> String),
-            ),
-            None => Vec::new(),
-        },
+        symbol_targets: asked,
         sin_definiciones,
         users_note,
     })

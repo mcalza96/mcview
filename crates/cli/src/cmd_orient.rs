@@ -2,7 +2,7 @@ use super::Ctx;
 use super::cmd_common::{json_for_display, ORDEN, config_dir_abs, print_orient_error};
 use mcview_index::Index;
 use mcview_views::display::display;
-use mcview_views::orient::{OrientBrief, OrientError};
+use mcview_views::orient::{repeats_symbol, OrientBrief, OrientError, SymbolSpan};
 use std::collections::BTreeSet;
 
 /// T-RUST-19GJ: la conclusión sobre usuarios directos, en palabras,
@@ -216,18 +216,6 @@ fn es_simbolo_pedido(r: &mcview_views::orient::OrientBrief, file: &str, line: u3
     r.symbol_targets
         .iter()
         .any(|st| st.file == file && st.line == line)
-}
-
-/// T-RUST-19GX: la fila de duplicados incluye a un símbolo pedido.
-fn duplicado_del_simbolo(
-    r: &mcview_views::orient::OrientBrief,
-    d: &mcview_views::orient::DuplicateRow,
-) -> bool {
-    d.where_.iter().any(|w| {
-        r.symbol_targets
-            .iter()
-            .any(|st| *w == format!("{}:{}", st.file, st.line))
-    })
 }
 
 /// T-RUST-19GX: el grupo homónimo incluye a un símbolo pedido.
@@ -637,7 +625,14 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
     }
     // T-RUST-19GX: con símbolo, solo los repetidos que lo incluyen.
     let duplicados: Vec<&mcview_views::orient::DuplicateRow> = if es_simbolo {
-        r.duplicates.iter().filter(|d| duplicado_del_simbolo(r, d)).collect()
+        let asked: Vec<SymbolSpan> = r.symbol_targets.iter().map(SymbolSpan::from).collect();
+        r.duplicates
+            .iter()
+            .filter(|d| {
+                let places = d.where_.iter().map(String::as_str);
+                repeats_symbol(places, &asked)
+            })
+            .collect()
     } else {
         r.duplicates.iter().collect()
     };

@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `--orient` on a function also shows the blocks of it that are repeated in another function,
+  which only `--duplicates` showed, and names the code on the other side instead of only the
+  first name of the group. A twin is no longer lost when its file has many others.
+  If more than 8 repeat, the terminal says how many it leaves out and `--json` has them all.
+  `mcview_orient` with `twins` does the same. Files and modules answer as before.
 - mcview no longer stops with "index out of bounds" on a Rust project where a function has the
   name of a type that mcview does not see, such as one created by a macro.
 - In `--locks`, `--propose` and the `mcview_locks` tool, a bare name is that symbol, as in

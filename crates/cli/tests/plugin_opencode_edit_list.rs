@@ -68,7 +68,7 @@ for (const [i, input] of lists.entries()) {
   const from = calls.length;
   let result, error;
   try {
-    result = await edit.execute(input, { id: "call-" + i });
+    result = await edit.execute(event.input, { id: "call-" + i });
   } catch (e) {
     error = { message: e.message, tag: e._tag, declined: e instanceof Declined };
   }
@@ -181,6 +181,17 @@ fn a_list_is_edited_in_order_and_gets_one_notice() {
     // A list of one, of a file already oriented.
     assert_eq!(v["answers"][1]["own"], "1. app/base.py: edited");
     assert_eq!(v["answers"][1]["seen"], "1. app/base.py: edited");
+}
+
+/// A model may still send the form of opencode's own `edit`.
+#[test]
+fn a_single_change_is_a_list_of_one() {
+    let v = opencode("edit-list-single", true, "", json!([change("app/base.py")]));
+    let only = &v["answers"][0];
+    assert_eq!(only["own"], "1. app/base.py: edited", "{v}");
+    assert_eq!(called(only), ["app/base.py"], "{v}");
+    let seen = only["seen"].as_str().unwrap();
+    assert_eq!(seen.matches("mcview orientation for app/base.py:").count(), 1, "{seen}");
 }
 
 #[test]

@@ -118,4 +118,5 @@ guide and the rest of the plugin still works. If the opencode service does
 not see your shell's `PATH`, set `MCVIEW_BIN` to the binary's path.
 The plugin also makes `edit` take a list of changes in one or several files, each still made by
 opencode's own `edit`, and one orientation covers all of them. `MCVIEW_EDIT_LIST=0` in the
-environment of that service leaves `edit` as opencode defines it.
+environment of that service leaves `edit` as opencode defines it. Set it if another plugin of yours
+allows or blocks edits by their path: in a list the path is in `input.edits[].path`, not in `input.path`.

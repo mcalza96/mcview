@@ -150,8 +150,10 @@ async function editEach(edit, edits, context) {
   return { content: text, metadata: { files } };
 }
 
-// Any opencode where this does not fit keeps its own `edit`.
+// Any opencode where this does not fit keeps its own `edit`. Tells, when
+// asked, whether `edit` takes the list.
 async function installEditList(ctx) {
+  let installed = false;
   try {
     await ctx.tool.transform((editor) => {
       try {
@@ -168,10 +170,12 @@ async function installEditList(ctx) {
             output: undefined,
             execute: (input, context) => editEach(edit, input.edits, context),
           });
+          installed = true;
         });
       } catch {}
     });
   } catch {}
+  return () => installed;
 }
 
 // The guide is asked once per session and the same text rides on every
@@ -215,10 +219,14 @@ export default {
         });
       }
     } catch {}
-    if (EDIT_LIST) await installEditList(ctx);
+    const takesList = EDIT_LIST ? await installEditList(ctx) : () => false;
     await ctx.tool.hook("execute.before", async (event) => {
       try {
         const tool = String(event.tool || "").toLowerCase();
+        // A single change, as opencode's own `edit` takes it, is a list of one.
+        if (tool === "edit" && takesList() && event.input && !event.input.edits && "oldString" in event.input) {
+          event.input = { edits: [event.input] };
+        }
         const input = event.input || {};
         let note = "";
         if (EDIT_LIST && tool === "edit" && Array.isArray(input.edits)) {

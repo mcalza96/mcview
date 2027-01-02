@@ -1,5 +1,5 @@
-//! The opencode plugin with `MCVIEW_EDIT_LIST=1`: `edit` takes a list of
-//! changes, each made by opencode's own `edit`. It runs against a minimal
+//! The opencode plugin makes `edit` take a list of changes, each made by
+//! opencode's own `edit`, unless `MCVIEW_EDIT_LIST=0`. It runs against a minimal
 //! opencode whose `edit` fails according to the name of the file.
 
 mod common;
@@ -68,7 +68,7 @@ for (const [i, input] of lists.entries()) {
   const from = calls.length;
   let result, error;
   try {
-    result = await edit.execute(input, { id: "call-" + i });
+    result = await edit.execute(event.input, { id: "call-" + i });
   } catch (e) {
     error = { message: e.message, tag: e._tag, declined: e instanceof Declined };
   }
@@ -119,8 +119,8 @@ fn run_node(dir: &Path, on: bool, case: &Value) -> Value {
         .env("MCVIEW_BIN", bin())
         .env("HARNESS_CASE", case.to_string())
         .env_remove("MCVIEW_EDIT_LIST");
-    if on {
-        cmd.env("MCVIEW_EDIT_LIST", "1");
+    if !on {
+        cmd.env("MCVIEW_EDIT_LIST", "0");
     }
     let out = cmd.output().expect("node runs: the opencode plugin is JavaScript");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -140,9 +140,9 @@ fn called(answer: &Value) -> Vec<&str> {
     calls.iter().map(|c| c["path"].as_str().unwrap()).collect()
 }
 
-/// Guards what the plugin already did.
+/// The way back: with the variable at 0, opencode's own `edit`.
 #[test]
-fn without_the_variable_edit_is_not_touched() {
+fn with_the_variable_at_zero_edit_is_not_touched() {
     let v = opencode("edit-list-off", false, "", json!([change("app/base.py")]));
     assert_eq!(v["untouched"], true, "{v}");
     assert_eq!(v["transforms"], 0, "{v}");
@@ -181,6 +181,17 @@ fn a_list_is_edited_in_order_and_gets_one_notice() {
     // A list of one, of a file already oriented.
     assert_eq!(v["answers"][1]["own"], "1. app/base.py: edited");
     assert_eq!(v["answers"][1]["seen"], "1. app/base.py: edited");
+}
+
+/// A model may still send the form of opencode's own `edit`.
+#[test]
+fn a_single_change_is_a_list_of_one() {
+    let v = opencode("edit-list-single", true, "", json!([change("app/base.py")]));
+    let only = &v["answers"][0];
+    assert_eq!(only["own"], "1. app/base.py: edited", "{v}");
+    assert_eq!(called(only), ["app/base.py"], "{v}");
+    let seen = only["seen"].as_str().unwrap();
+    assert_eq!(seen.matches("mcview orientation for app/base.py:").count(), 1, "{seen}");
 }
 
 #[test]

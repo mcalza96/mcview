@@ -228,6 +228,8 @@ mcview hook --setup opencode   # save as ~/.config/opencode/plugin/mcview.js
 The first read or edit of each file in a session gets who uses it, what it
 depends on and same-name copies, at most 1500 characters with the caveat; one
 registry per file, so a file oriented on read is not repeated on edit.
+In opencode the plugin also makes `edit` take a list of changes; set
+`MCVIEW_EDIT_LIST=0` to keep opencode's own.
 `MCVIEW_HOOK_READS=0` turns the read hook off. No index, no config or a view
 slower than `MCVIEW_HOOK_TIMEOUT_MS` (default 3000) adds nothing. Check it by
 hand:

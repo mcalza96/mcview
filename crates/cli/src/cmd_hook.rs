@@ -680,11 +680,11 @@ fn add_pending<'a>(files: &mut Vec<Pending<'a>>, file: Pending<'a>, state: &Stat
     }
 }
 
-/// How many views one shell command waits for: about what fits in [`CAP`].
+/// How many notices one shell command gets: about what fits in [`CAP`].
 const PER_COMMAND: usize = 3;
 
-/// One notice for the files of one `action`, from up to `most` views with one
-/// time budget. A file left out of it is not marked as shown, so the next time
+/// One text for the files of one `action`, from up to `most` notices with one
+/// time budget. A file with nothing to say gives way to the next. A file left out of it is not marked as shown, so the next time
 /// orients it.
 fn orient_together(
     files: Vec<Pending>,
@@ -697,7 +697,7 @@ fn orient_together(
     let mut notices: Vec<(String, String)> = Vec::new();
     let mut missing = 0;
     for (n, Pending { index, rel, abs, key }) in files.into_iter().enumerate() {
-        let Some(left) = remaining_budget(started, total).filter(|_| n < most) else {
+        let Some(left) = remaining_budget(started, total).filter(|_| notices.len() < most) else {
             missing += 1;
             continue;
         };

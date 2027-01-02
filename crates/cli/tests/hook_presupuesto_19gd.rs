@@ -251,6 +251,20 @@ fn files_without_orientation_do_not_take_the_turn_of_code() {
 }
 
 #[test]
+fn files_out_of_the_index_do_not_take_the_turn_of_others() {
+    let d = project("19gd-fuera");
+    let toml = std::fs::read_to_string(d.join("mcview.toml")).unwrap();
+    std::fs::write(d.join("mcview.toml"), format!("{toml}\n[exclude]\ndirs = [\"gen\"]\n")).unwrap();
+    std::fs::create_dir_all(d.join("gen")).unwrap();
+    for i in 0..4 {
+        std::fs::write(d.join(format!("gen/g{i}.py")), format!("def g{i}():\n    return {i}\n")).unwrap();
+    }
+    run_ok(&d, &["--reindex"]);
+    let out = pre_bash_env(&d.0, "s", "cat gen/g0.py gen/g1.py gen/g2.py gen/g3.py app/a.py", UNHURRIED);
+    assert!(out.contains("mcview orientation for app/a.py"), "{out}");
+}
+
+#[test]
 fn a_notice_that_does_not_fit_with_others_still_comes() {
     let d = fixture("19gd-largo");
     std::fs::create_dir_all(d.join("core")).unwrap();

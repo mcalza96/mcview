@@ -175,6 +175,11 @@ fn rows_left_out_are_counted() {
     let (_, json, _) = run(&d, &["--orient", "Left", "--json"]);
     let brief: Value = serde_json::from_str(&json).unwrap();
     let all = brief["duplicates"].as_array().unwrap().len();
+    let last = out.trim_end().lines().last().unwrap_or("");
     assert!(shown == 8 && all > 8, "{shown} of {all}: {out}");
-    assert!(out.contains(&format!("and {} more", all - shown)), "{out}");
+    assert!(
+        last.contains(&format!("and {} more", all - shown)),
+        "{shown} of {all}, and the last line is {last:?}: {}",
+        brief["duplicates"]
+    );
 }

@@ -28,6 +28,18 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const INSTRUCTIONS: &str = include_str!("mcp_instructions.txt");
 const TOOLS_JSON: &str = include_str!("mcp_tools.json");
 
+/// The tools `tools/list` offers. The others in `mcp_tools.json` still answer
+/// a client that calls them by name.
+const LISTED_TOOLS: [&str; 7] = [
+    "mcview_orient",
+    "mcview_exists",
+    "mcview_diff",
+    "mcview_process",
+    "mcview_status",
+    "mcview_duplicates",
+    "mcview_init",
+];
+
 /// Where `mcp_instructions.txt` inserts the question→command card: the text
 /// keeps the marker, never a copy of the card (T-RUST-19DE).
 const CARD_MARKER: &str = "{{card}}";
@@ -46,7 +58,7 @@ const CAVEAT_LOCKS: &str = "The verdict is exact —proven by removal, not sampl
 const CAVEAT_SEAMS: &str = "Seams are declared, not inferred: if the literal does not match there is no bridge. A dynamically built literal is invisible. And a route match by suffix is a candidate to verify, not a proven edge.";
 const CAVEAT_TWINS: &str = "Same shape is not the same responsibility. Two functions with one skeleton can be real duplication or two deliberately symmetric faces of an API — the tool proposes, the reader decides. Ask what would happen if ONE copy diverged.";
 const CAVEAT_PRIMITIVES: &str = "A deviation is a REIMPLEMENTATION CANDIDATE, not a deletion order: sharing a raw marker (a call path, a call with its literal) means it reimplements the primitive, not that it is wrong. Without [primitives] in the .toml the answer is empty — nothing is declared.";
-const CAVEAT_COHESION: &str = "Cohesion below 0.15 does not mean 'split it': it means it is not a unit, it is crosscutting infrastructure. It is computed over the complete graph; `--hierarchy` measures it without hubs and gives a different number.";
+const CAVEAT_COHESION: &str = "Cohesion below 0.15 does not mean 'split it': it means it is not a unit, it is crosscutting infrastructure. It is computed over the complete graph.";
 const ORIENT_ERROR_CAVEAT: &str = "The target did not resolve, and nothing was guessed: a silently mis-resolved target returns a brief about something else.";
 const CAVEAT_LATENCY: &str = "Structure, not execution: there are no timings. A seam is a pattern declared in `[latency]` (a glob with `*`), not an observed call. An `await` inside an `if` shows up even if it never runs; a dynamically built seam is invisible. Edges are UNAMBIGUOUS (`strong_edges`) up to the depth cap: what is ambiguous never descends.";
 const CAVEAT_IMPACT: &str = "Impact follows firm uses only: `evidence` counts the steps followed by class and the ambiguous uses of every symbol on the chain, and where those doubts can be looked at is named under `ambiguous` and `module_terminated`, never followed. `type_only` names the files that use the type or trait while no use of this symbol was seen there: they may or may not break. What no block here can count is what mcview never sees: names built at runtime, plugins loaded by name, or a file that only uses a derived type — so absence from the chain is not proof of no use.";
@@ -307,7 +319,10 @@ struct Server {
 
 impl Server {
     fn new() -> Server {
-        let tools: Value = serde_json::from_str(TOOLS_JSON).expect("bundled tools list parses");
+        let mut tools: Value = serde_json::from_str(TOOLS_JSON).expect("bundled tools list parses");
+        if let Some(list) = tools.as_array_mut() {
+            list.retain(|t| LISTED_TOOLS.iter().any(|name| t["name"] == *name));
+        }
         Server {
             cache: BTreeMap::new(),
             tools,

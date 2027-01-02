@@ -122,19 +122,11 @@ fn initialize_and_tools_list_keep_the_contract() {
         [
             "mcview_orient",
             "mcview_process",
-            "mcview_route",
             "mcview_exists",
-            "mcview_blueprint",
-            "mcview_map",
             "mcview_status",
-            "mcview_locks",
-            "mcview_primitives",
-            "mcview_seams",
             "mcview_diff",
             "mcview_init",
             "mcview_duplicates",
-            "mcview_latency",
-            "mcview_calls",
         ]
     );
     let orient = &tools[0];

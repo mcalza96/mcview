@@ -197,9 +197,6 @@ reading the code.
   through a dependency the package manager does not allow (a crate that
   cannot depend on another) is a false break from name resolution. Check
   `Cargo.toml` (or the equivalent) before reporting it.
-- **`--primitives` over-counts.** A primitive marker that is too broad matches
-  unrelated calls, and system calls with the same name show up as copies.
-  Open each hit before quoting the total.
 - **`--map` with one file on top** (a `main.rs` with a fifth of the mass)
   usually means the roots funnel through it: check the roots before reading
   the mass of anything else.

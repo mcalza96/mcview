@@ -5,16 +5,17 @@ read the code. Every box and every arrow below comes from a measurement, not
 from what you believe happens. The contract is the same everywhere: do not
 add a node or an edge the measurement did not list.
 
-## The skeleton: `mcview --blueprint`
+## The modules: `mcview --diagram`
 
 ```bash
-mcview --blueprint
+mcview --diagram > modules.html
+mcview --diagram --svg > modules.svg
 ```
 
-MCP `mcview_blueprint`. Nodes, edges with both counts, doors and cuts. The
-`responsibility` field comes back empty: that field is your work, the one
-thing the measurement cannot write. Everything else is fixed: if it is not
-in the blueprint, it does not go in the drawing.
+Modules (declared ones, or folders) and the firm edges between them: by
+default at most 3 outgoing edges per module, strongest first. `--min-refs N`
+keeps only edges of weight at least N. If an edge is not in it, it does not
+go in the drawing.
 
 ## The route as a figure: `--mermaid`
 
@@ -28,26 +29,6 @@ The sequence of the route, or the neighbourhood of working lines, rendered
 as Mermaid. Same data as the text views, another shape: use it when the
 reader needs the order at a glance. `--html` gives the self-contained page
 instead of text.
-
-## The whole map: `mcview --atlas`
-
-```bash
-mcview --atlas [--workshop|--from SURFACE]
-```
-
-The interactive map. `--from` narrows it to one door, `--workshop` to the
-whole workshop. It does not fit in a JSON-RPC result, so it stays CLI-only:
-that is a shape constraint, not a scope decision.
-
-## A declared journey: `mcview --walkthrough`
-
-```bash
-mcview --walkthrough SPEC [--png FILE]
-```
-
-The journey as a figure, from a spec you write; `--png` dumps it to an
-image. Same rule as the atlas: an image does not fit in `tools/call`, so it
-stays on the CLI.
 
 ## What the drawing does NOT claim
 

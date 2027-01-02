@@ -564,7 +564,7 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
             };
         }
         println!("  cohesion {:.2}{note}", r.cohesion);
-        println!("  (complete graph; --hierarchy measures it without hubs — not interchangeable)\n");
+        println!("  (measured over the complete graph)\n");
         println!("  ── TEMPERATURE ────────────────────────────────────────────");
         let mut temp: Vec<(&str, usize)> = Vec::new();
         for k in ORDEN {

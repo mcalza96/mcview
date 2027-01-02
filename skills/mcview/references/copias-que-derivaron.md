@@ -30,38 +30,20 @@ is how you avoid adding the third function doing the same thing. `twins`
 costs an order of magnitude on the MCP side (`mcview_orient` with `twins`
 on): pay it when writing, not when orienting.
 
-## Copies that drifted apart: homonyms and `--procedencia`
+## Copies that drifted apart: homonyms
 
 A diverged homonym is one name in several files with different shapes
-behind it: each copy evolved apart. `--orient TARGET --procedencia` and
-`--status DEAD_CANDIDATE --procedencia` add the git history (opt-in, with
-cost): which commit orphaned a `DEAD_CANDIDATE` (or left it unused from
-birth), and per diverged group the last commit per variant plus which copy
-fell behind. History is verdict, not sentence: it names the commit, it does
-not authorise the deletion. On a shallow clone, or with no git at all, the
-field says why it is missing instead of failing: it degrades to unavailable,
-never to a nonzero exit.
-
-## One pass over death candidates: `mcview --check-dead`
-
-```bash
-mcview --check-dead --root DIR [--symbols LIST|--json-stdin] [--git]
-```
-
-Checks death candidates in one pass, classifying each match: `code`, `str`,
-`doc`, `hom`. `--git` dates each symbol. The `hom` class is the drift
-signal: a name alive in one file and dead in another is often a copy that
-fell behind, not two independent facts.
+behind it: each copy evolved apart. `--orient TARGET` lists them. Which copy
+fell behind is in the git history of those files (`git log -- FILE`), and
+history is a clue, not an order to delete.
 
 ## The liveness around the copies
 
 ```bash
 mcview --status DEAD_CANDIDATE --limit N
-mcview --risk
 ```
 
-Symbols in the death grade, and the candidates ordered from safest to
-riskiest. Read them with the temperature caveat: the weak
+Symbols in the death grade. Read them with the temperature caveat: the weak
 (`ALIVE_PRODUCT_WEAK`) and the non-product (`ALIVE_NOT_PRODUCT`) is where
 entropy lives. And the standing rule: `DEAD_CANDIDATE` is a hypothesis,
 never a deletion order. The chain is fail-open: when in doubt, alive.

@@ -14,4 +14,3 @@ On the CLI (`mcview`, the same binary):
 
 If a result has `ask_the_user`, it rests on something nobody declared: stop and ask the user, with the candidates it lists.
 Carry each result's `caveat` into what you report. `DEAD_CANDIDATE` is a hypothesis: nothing here authorises a deletion or a change by itself.
-`--k`, `--hierarchy`, `--islands` and the full multi-view comparison take minutes on a large repo: ask the user to run them.

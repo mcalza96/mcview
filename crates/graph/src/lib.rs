@@ -5058,7 +5058,7 @@ fn resolver_tipo(
         }
         return None;
     }
-    (cands.len() == 1).then_some(cands[0])
+    cands.first().copied().filter(|_| cands.len() == 1)
 }
 
 /// T-RUST-19BD: resuelve una ruta de tipo de retorno (`modulo::Tipo` o

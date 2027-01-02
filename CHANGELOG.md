@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `mcview_orient` with `twins` does the same. Files and modules answer as before.
 - mcview no longer stops with "index out of bounds" on a Rust project where a function has the
   name of a type that mcview does not see, such as one created by a macro.
+- Source files that git ignores inside a hidden folder, such as a compiled `.output`, are no
+  longer part of the project. `--diff` counted them as new code and as duplicates, and
+  `--orient` listed them as copies. A hidden folder that git does not ignore stays in, as
+  before, and so does one that `mcview.toml` names, and everything in a project without git.
 - In `--locks`, `--propose` and the `mcview_locks` tool, a bare name is that symbol, as in
   `--sequence`, and no longer every symbol of its file. `requires = "guard"` could pass
   without checking anything when `guard` was in the same file as one of the ends;
@@ -49,6 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The MCP server lists 7 tools instead of 15: `mcview_orient`, `mcview_exists`, `mcview_diff`,
   `mcview_process`, `mcview_status`, `mcview_duplicates` and `mcview_init`. A client that calls
   one of the other eight by name still gets its answer.
+- Before a console command that reads or writes several code files, the agent hook orients up
+  to three that the session has not seen yet, in one reply of the usual size, and no longer only
+  the first.
 - Right after an edit, the orientation the agent hook adds comes from the last complete index
   instead of waiting for the new one, which in a large repository took longer than the hook
   may wait, so nothing was shown. It says so in one line, and the index is brought up to date

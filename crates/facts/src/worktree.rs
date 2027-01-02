@@ -111,8 +111,21 @@ pub fn worktree_tops(dir: &Path) -> Option<(PathBuf, PathBuf)> {
 /// T-RUST-19FP: es la única lectura del índice que alimenta la regla de
 /// `build`/`out`/`coverage` en [`crate::exclude`].
 pub fn tracked_files(root: &Path) -> BTreeSet<String> {
+    ls_files(root, &["--cached"])
+}
+
+/// What git ignores under `root`, relative to it: files, and whole folders
+/// ending in `/`. Tracked files are never in it. Empty without a repository,
+/// if git fails, or if `root` itself is ignored.
+pub fn ignored_paths(root: &Path) -> BTreeSet<String> {
+    ls_files(root, &["--others", "--ignored", "--exclude-standard", "--directory"])
+}
+
+/// `git ls-files` from `root`, with `/` on every system; empty if git fails.
+fn ls_files(root: &Path, args: &[&str]) -> BTreeSet<String> {
     let out = git_in(root)
-        .args(["ls-files", "-z", "--cached"])
+        .args(["ls-files", "-z"])
+        .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output();

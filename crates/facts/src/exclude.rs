@@ -29,6 +29,11 @@
 //! …) no cambia. Sin git, sin repositorio o si git falla, todo queda
 //! como antes. Git se consulta como mucho una vez por construcción y
 //! solo cuando aparece una carpeta con uno de esos nombres.
+//!
+//! In a hidden folder (`.output`, `.storybook`) a source file that git
+//! ignores is left out: it is the output of a tool, not code of the project.
+//! It stays in without git, if git fails, and in a folder that the config
+//! names. Git is asked once, and only if a hidden folder holds source files.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -53,6 +58,16 @@ fn es_fuente(rel: &str) -> bool {
 
 fn es_condicional(name: &str) -> bool {
     CONDITIONAL_IGNORED.contains(&name)
+}
+
+/// The folders that hold `rel`, outermost first: `a/` and `a/b/` for `a/b/c`.
+fn folders(rel: &str) -> impl Iterator<Item = &str> {
+    rel.match_indices('/').map(|(i, _)| &rel[..=i])
+}
+
+/// Whether a folder of `rel` is hidden.
+fn in_hidden_folder(rel: &str) -> bool {
+    folders(rel).any(|f| f.starts_with('.') || f.contains("/."))
 }
 
 /// Carpetas condicionales que el índice rescata: cada archivo fuente
@@ -144,6 +159,11 @@ pub struct DirExcludes {
     /// Carpetas condicionales (relativas, con `/`) que git rescata
     /// porque sigue al menos un archivo fuente bajo ellas.
     rescued: BTreeSet<String>,
+    /// What git ignores under `root`: files, and folders ending in `/`.
+    /// `None` until a source file in a hidden folder asks for it.
+    ignored: Option<BTreeSet<String>>,
+    /// Folders the config names, ending in `/`: what they hold stays in.
+    named: Vec<String>,
 }
 
 impl Default for DirExcludes {
@@ -154,6 +174,8 @@ impl Default for DirExcludes {
             root: None,
             tracked: None,
             rescued: BTreeSet::new(),
+            ignored: None,
+            named: Vec::new(),
         }
     }
 }
@@ -179,6 +201,13 @@ impl DirExcludes {
     /// sale ambiguo; sobre `DirExcludes::new()` no).
     pub fn set_root(&mut self, root: &Path) {
         self.root = Some(root.to_path_buf());
+    }
+
+    /// A folder that the config names: the user wants what it holds, even if
+    /// it is hidden and git ignores it.
+    pub fn keep(&mut self, folder: &str) {
+        let folder = folder.trim_start_matches("./").trim_end_matches('/');
+        self.named.push(format!("{folder}/"));
     }
 
     /// Carga el índice de git una sola vez (T-RUST-19FP) y calcula qué
@@ -248,6 +277,9 @@ impl DirExcludes {
     /// Quien recorre consulta esto por archivo, además de
     /// [`Self::is_excluded`] por carpeta.
     pub fn allows_file(&mut self, rel: &str) -> bool {
+        if self.ignored_in_hidden_folder(rel) {
+            return false;
+        }
         let partes: Vec<&str> = rel.split('/').collect();
         if partes.len() < 2 || !partes[..partes.len() - 1].iter().any(|s| es_condicional(s)) {
             return true;
@@ -267,6 +299,19 @@ impl DirExcludes {
             }
         }
         true
+    }
+
+    /// Whether `rel` is a source file that git ignores inside a hidden folder.
+    fn ignored_in_hidden_folder(&mut self, rel: &str) -> bool {
+        let named = || folders(rel).any(|f| self.named.iter().any(|n| n == f));
+        if !in_hidden_folder(rel) || !es_fuente(rel) || named() {
+            return false;
+        }
+        let root = self.root.as_deref().filter(|r| !r.as_os_str().is_empty());
+        let ignored = self
+            .ignored
+            .get_or_insert_with(|| root.map(crate::worktree::ignored_paths).unwrap_or_default());
+        ignored.contains(rel) || folders(rel).any(|f| ignored.contains(f))
     }
 
     /// Las entradas declaradas que no calzaron con ninguna carpeta.

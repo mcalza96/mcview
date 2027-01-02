@@ -684,8 +684,8 @@ fn add_pending<'a>(files: &mut Vec<Pending<'a>>, file: Pending<'a>, state: &Stat
 const PER_COMMAND: usize = 3;
 
 /// One text for the files of one `action`, from up to `most` notices with one
-/// time budget. A file with nothing to say gives way to the next. A file left out of it is not marked as shown, so the next time
-/// orients it.
+/// time budget. A file with nothing to say gives way to the next. A file left
+/// out is not marked as shown, so the next time orients it.
 fn orient_together(
     files: Vec<Pending>,
     action: &str,

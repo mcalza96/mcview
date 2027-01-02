@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- mcview no longer stops with "index out of bounds" on a Rust project where a function has the
+  name of a type that mcview does not see, such as one created by a macro.
 - In `--locks`, `--propose` and the `mcview_locks` tool, a bare name is that symbol, as in
   `--sequence`, and no longer every symbol of its file. `requires = "guard"` could pass
   without checking anything when `guard` was in the same file as one of the ends;

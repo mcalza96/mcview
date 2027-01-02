@@ -101,14 +101,12 @@ args = ["--mcp"]
 | What is affected if I change this function | `mcview --orient <file>::<symbol> --impact` (since 0.7.0) |
 | Something like this may already exist | `mcview --exists <file>` |
 | What happens, in what order | `mcview --sequence <target> --all` |
-| How do my repositories join | `mcview --seams` |
 | What is unused here | `mcview --status DEAD_CANDIDATE` |
-| Where structural debt piles up | `mcview --debt` |
-| Explain it to someone who will not read the code | `mcview --blueprint` |
+| What did my change do | `mcview --diff <ref>` |
+| Draw it for someone who will not read the code | `mcview --diagram` |
 
-Every command also answers over MCP where a JSON result fits — MCP (15 tools), started
-as `mcview --mcp`. The full question-to-command table, with the latency and provenance
-queries, is in [docs/commands.md](docs/commands.md). How to read each output, and what
+The ones an agent needs mid-task also answer over MCP (7 tools), started
+as `mcview --mcp`. The full question-to-command table is in [docs/commands.md](docs/commands.md). How to read each output, and what
 each number does not claim, is in [docs/reading-output.md](docs/reading-output.md).
 
 For agents there are three moments that matter — session start, after a compaction, and

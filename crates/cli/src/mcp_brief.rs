@@ -7,8 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mcview_views::graph::Graph;
-use mcview_views::orient::NameMentions;
+use mcview_views::orient::{repeats_symbol, NameMentions, SymbolSpan};
 use mcview_views::sequence::{ReachByFile, ReachOutcome};
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 /// Above this many characters an answer is abbreviated.
@@ -162,12 +163,14 @@ fn acortar_a_simbolo(v: &mut Value) {
         }
     }
     if let Some(arr) = v.get_mut("duplicates").and_then(Value::as_array_mut) {
+        let asked: Vec<SymbolSpan> = objetivos
+            .iter()
+            .filter_map(|st| SymbolSpan::deserialize(st).ok())
+            .collect();
         arr.retain(|d| {
             let donde = d.get("where").and_then(Value::as_array);
             if let Some(donde) = donde.filter(|a| !a.is_empty()) {
-                return donde
-                    .iter()
-                    .any(|w| w.as_str().is_some_and(|w| locs.contains(w)));
+                return repeats_symbol(donde.iter().filter_map(Value::as_str), &asked);
             }
             d.get("what")
                 .and_then(Value::as_str)

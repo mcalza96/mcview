@@ -163,7 +163,7 @@ fn herramientas_mcp(dir: &Path) -> Value {
 }
 
 #[test]
-fn mcp_publica_mcview_calls_y_responde_como_el_cli() {
+fn mcp_answers_mcview_calls_like_the_cli_without_listing_it() {
     let dir = proyecto_base();
     let tools = herramientas_mcp(&dir);
     let nombres: Vec<&str> = tools
@@ -172,7 +172,7 @@ fn mcp_publica_mcview_calls_y_responde_como_el_cli() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert!(nombres.contains(&"mcview_calls"), "{nombres:?}");
+    assert!(!nombres.contains(&"mcview_calls"), "{nombres:?}");
     let mut via_mcp = mcp(&dir, "mcview_calls", json!({"target": "por_anotacion"}));
     // El envoltorio MCP agrega su propio `_seconds`; el resto es el
     // mismo reporte que imprime el CLI.

@@ -2,7 +2,7 @@ use super::Ctx;
 use super::cmd_common::{json_for_display, ORDEN, config_dir_abs, print_orient_error};
 use mcview_index::Index;
 use mcview_views::display::display;
-use mcview_views::orient::{OrientBrief, OrientError};
+use mcview_views::orient::{repeats_symbol, OrientBrief, OrientError, SymbolSpan};
 use std::collections::BTreeSet;
 
 /// T-RUST-19GJ: la conclusión sobre usuarios directos, en palabras,
@@ -216,18 +216,6 @@ fn es_simbolo_pedido(r: &mcview_views::orient::OrientBrief, file: &str, line: u3
     r.symbol_targets
         .iter()
         .any(|st| st.file == file && st.line == line)
-}
-
-/// T-RUST-19GX: la fila de duplicados incluye a un símbolo pedido.
-fn duplicado_del_simbolo(
-    r: &mcview_views::orient::OrientBrief,
-    d: &mcview_views::orient::DuplicateRow,
-) -> bool {
-    d.where_.iter().any(|w| {
-        r.symbol_targets
-            .iter()
-            .any(|st| *w == format!("{}:{}", st.file, st.line))
-    })
 }
 
 /// T-RUST-19GX: el grupo homónimo incluye a un símbolo pedido.
@@ -564,7 +552,7 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
             };
         }
         println!("  cohesion {:.2}{note}", r.cohesion);
-        println!("  (complete graph; --hierarchy measures it without hubs — not interchangeable)\n");
+        println!("  (measured over the complete graph)\n");
         println!("  ── TEMPERATURE ────────────────────────────────────────────");
         let mut temp: Vec<(&str, usize)> = Vec::new();
         for k in ORDEN {
@@ -637,13 +625,23 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
     }
     // T-RUST-19GX: con símbolo, solo los repetidos que lo incluyen.
     let duplicados: Vec<&mcview_views::orient::DuplicateRow> = if es_simbolo {
-        r.duplicates.iter().filter(|d| duplicado_del_simbolo(r, d)).collect()
+        let asked: Vec<SymbolSpan> = r.symbol_targets.iter().map(SymbolSpan::from).collect();
+        r.duplicates
+            .iter()
+            .filter(|d| {
+                let places = d.where_.iter().map(String::as_str);
+                repeats_symbol(places, &asked)
+            })
+            .collect()
     } else {
         r.duplicates.iter().collect()
     };
     if !duplicados.is_empty() {
         println!("\n  ── ALREADY EXISTS ─────────────────────────────────────────");
-        for d in duplicados {
+        // A file or module comes already cut, by section; a symbol does not.
+        let most = if es_simbolo { mcview_views::orient::DEFAULT_TOP } else { usize::MAX };
+        let rest = duplicados.len().saturating_sub(most);
+        for d in duplicados.into_iter().take(most) {
             // T-RUST-18K: las filas generadas van al final (las ordena la
             // vista) y se marcan `generado`, sin esconderse.
             let marca = if d.generado { "  [generado]" } else { "" };
@@ -658,6 +656,9 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
             for w in &d.where_ {
                 println!("                          {}", display(w));
             }
+        }
+        if rest > 0 {
+            println!("    … and {rest} more (full list in --json)");
         }
     }
     let homonimos: Vec<&mcview_views::homonyms::HomonymGroup> = if es_simbolo {

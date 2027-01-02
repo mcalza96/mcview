@@ -1,7 +1,7 @@
 # Processes: what happens and in what order
 
-A graph tells you who calls whom; this tells you what happens first. Three
-CLI views (and their MCP twins) cover it; `references/cli.md` and
+A graph tells you who calls whom; this tells you what happens first.
+`mcview --sequence` (MCP `mcview_process`) answers it; `references/cli.md` and
 `references/mcp.md` hold the full flag tables.
 
 ## The narrative: `mcview --sequence`
@@ -29,20 +29,14 @@ dispatched by name never shows up even when it always runs. Only unambiguous
 edges descend: where the target is picked by name (dispatch, seam), no edge
 crosses, and a narrative bridging it invents a call.
 
-## Across repos: `mcview --route`
+## Across repos
 
-```bash
-mcview --route NAME
-mcview --seams
-mcview --bridges
-```
-
-MCP `mcview_route` (without `name` it lists the declared routes),
-`mcview_seams`. Repositories join through strings, not calls: shared tables,
-route names, tool names. That is exactly where call-graph analysis stops, so
-these views read the declared seams: the DAG holding every path between two
-workspace points, the literals joining projects, how the workspace projects
-join.
+Repositories join through strings, not calls: shared tables, route names,
+tool names. That is exactly where call-graph analysis stops, so the seams
+each project declares are read too. In a workspace, `--sequence` takes
+`project▸target` on both ends, and `--orient TARGET --flow --cross` adds the
+other projects. A seam literal (a table, a route, a tool name) is also a
+valid `--orient` target.
 
 What `[seams]` declares, per project:
 
@@ -54,36 +48,15 @@ What `[seams]` declares, per project:
 | `touches_table`, `touches_rpc` | methods whose first argument is the name: `db.table("x")` | yes | yes |
 | `consumes_route` | prefixes of the paths asked for: `"/api/v1/"` | yes | yes |
 | `consumes_tool` | patterns, anchored at the start | yes | yes |
-| `inert`, `selectors` | for `--reach`: who mentions a tool without offering it, or who does offer it | yes | no |
 
 Only a literal the code gives whole counts: `f"{BASE}/api/x"` does,
 `f"/api/x/{id}"` does not. A route whose prefix cannot be read (nobody mounts
 the router, a computed prefix, a Flask blueprint) is left out. Tests export and
 touch nothing. Rust and Go have no detection.
 
-## What blocks: `mcview --latency`
+## What was seen running: `--runtime`
 
-```bash
-mcview --latency ROUTE [--depth N]
-```
-
-MCP `mcview_latency`. It follows one navigation (the proxy or middleware
-matcher covering the route, then the layouts down to the leaf page or route
-handler) and reports three sections: waits in series (consecutive awaits in
-a function the chain reaches that could run in parallel, each with the link
-bringing it in), repeated seams (the same seam reached more than once), and
-before the first boundary (waits no loading placeholder covers). Client
-modules run apart: they paint after. Structure, not timings: a conditional
-wait shows up even when it never runs.
-
-## What runs: `mcview --services` and `--runtime`
-
-```bash
-mcview --services
-```
-
-What runs in each process: the operational answer (what to restart if you
-touch this). And `--runtime` on the sequence marks what was seen executing
-(`✓`) against what was not observed (`·`): it confirms, never discards. Not
-observed may sit behind an `if`, outside the probe window, or in a process
-with no probe. Before believing an empty census, check it measured anything.
+`--runtime` on the sequence marks what was seen executing (`✓`) against what
+was not observed (`·`): it confirms, never discards. Not observed may sit
+behind an `if`, outside the probe window, or in a process with no probe.
+Before believing an empty census, check it measured anything.

@@ -831,15 +831,6 @@ pub fn render(root: &Path, f: &Findings) -> String {
             .into(),
     );
     l.push(
-        "#               `mcview --modules` uses those groups for what they do measure: whether"
-            .into(),
-    );
-    l.push(
-        "#               a line you declared is really one thing (SPLIT) or two names for one"
-            .into(),
-    );
-    l.push("#               (MERGED).".into());
-    l.push(
         "#   [seams]     the rest of it: the tables, the routes and the literals through which"
             .into(),
     );

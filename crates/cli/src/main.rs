@@ -191,45 +191,22 @@ const HELP_GROUPS: &str = r#"Getting started:
   mcview --help | -h                  this grouped help
 
 Orienting yourself:
-  mcview --orient TARGET [--no-twins] [--flow [--cross] [--html|--mermaid [sequence|map]]] [--procedencia]   card of an area: who uses it, what it depends on, how to enter
+  mcview --orient TARGET [--no-twins] [--flow [--cross] [--html|--mermaid [sequence|map]]]   card of an area: who uses it, what it depends on, how to enter
   mcview --orient <file>::<symbol> --impact [--full] [--json]   what breaks if this function changes: every file that reaches it, directly or indirectly, product first; --full also lists every doubtful file (since 0.7.0)
   mcview --sequence TARGET [--depth N] [--all [--weak] [--full]] [--runtime] [--html|--mermaid [sequence|map]]   what an entry reaches, step by step
   mcview --sequence TARGET --to TARGET [--decisions [--no-collapse]]   everything leading to the destination, and nothing else
-  mcview --calls FUNC [--json]          where each call of a function goes, and how it was resolved
-  TARGET forms (since 0.7.0): name, path::symbol, path:symbol, path:line, path:line:symbol, path#symbol — accepted by --orient, --sequence (entry and --to), --duplicates and --calls
-  mcview --status STATUS [--limit N] [--procedencia]   symbols in one liveness grade
+  TARGET forms (since 0.7.0): name, path::symbol, path:symbol, path:line, path:line:symbol, path#symbol — accepted by --orient, --sequence (entry and --to) and --duplicates
+  mcview --status STATUS [--limit N]   symbols in one liveness grade
   mcview --exists FILE|NAME [--lang ID]    does this already exist, by name or by shape? A name lists its exact definitions
-  mcview --route NAME [--html]        what a message crosses between two workspace points
-  mcview --reach [--limit N]          exported names nobody writes, or only docs and tests do
 
 Before you change:
   mcview --diff REF [--fan-in N] [--from ENTRY]... [--limit N]   what a change did to the structure, against a git ref
   mcview --locks                      declared contracts in the .toml; exits 1 when one is BROKEN or badly written, else 0 (also with --json)
-  mcview --propose FROM TO            propose where a lock is worth declaring, and print the TOML block
   mcview --duplicates [TARGET] [--all]   duplicate groups, everywhere or only those touching TARGET
   mcview --no-duplicates              summary only: skip the duplicate analysis
 
-Debt and health:
-  mcview --debt [--since REF] [--inflation F] [--json]   structural-debt signal panel, each signal with its heaviest examples and the command that lists the rest; --since REF adds the before/after change. There is no total score, on purpose.
-  mcview --risk                       death candidates, from safest to riskiest
-  mcview --check-dead --root DIR [--symbols LIST|--json-stdin] [--git]   check death candidates in one pass over a tree
-  mcview --views [--weights W]        every community view
-  mcview --k                          the natural k (Newman modularity)
-  mcview --islands                    which file to split, and where (the first one)
-  mcview --hierarchy                  split by cohesion / merge by delta Q
-  mcview --modules [--inflation F]    declared working lines against the discovered ones
-
-Drawings and workspace views:
-  mcview --blueprint                  skeleton diagram data: nodes, edges, doors and cuts
-  mcview --diagram [--archify|--svg] [--min-refs N] [--since REF] [--all]   module diagram (firm edges only): by default at most 3 outgoing edges per node, strongest first; with --min-refs N, only edges of weight at least N; a node never loses all its outgoing edges. --archify prints archify JSON, --svg prints only the SVG, otherwise a standalone HTML page. With --since REF it draws what changed against REF instead (added green with +, removed red dashed with −, modified with its before → after weight): by default the touched modules and their neighbours, with --all everything; no dependency changes says so in one line
-  mcview --atlas [--workshop|--from SURFACE]   interactive map of the workspace
-  mcview --seams                      the literals joining this project to others
-  mcview --services                   what runs in each process (what to restart)
-  mcview --bridges [--html]           how the workspace projects join
-  mcview --no-consumer                what is computed and only relayed, never read by a decision
-  mcview --primitives                 functions reimplementing a declared primitive
-  mcview --latency PATH [--depth N]   which awaits block a Next navigation, and from where
-  mcview --walkthrough SPEC [--png FILE]   declared walkthrough; --png dumps it to an image
+Drawings:
+  mcview --diagram [--archify|--svg] [--min-refs N]   module diagram (firm edges only): by default at most 3 outgoing edges per node, strongest first; with --min-refs N, only edges of weight at least N; a node never loses all its outgoing edges. --archify prints archify JSON, --svg prints only the SVG, otherwise a standalone HTML page.
 
 Agents:
   mcview --mcp                        serve the MCP over stdio (JSON-RPC)

@@ -24,6 +24,18 @@ fn flags_del_analizador() -> Vec<&'static str> {
         .collect()
 }
 
+/// Commands that still answer and that `--help` does not list: no agent
+/// session outside this repository used them, and a long list hides the ones
+/// that help. The commands come first, then the options only they read.
+#[rustfmt::skip]
+const UNLISTED: &[&str] = &[
+    "--calls", "--route", "--reach", "--propose", "--debt", "--risk", "--check-dead", "--views",
+    "--k", "--islands", "--hierarchy", "--modules", "--blueprint", "--atlas", "--seams",
+    "--services", "--bridges", "--no-consumer", "--primitives", "--latency", "--walkthrough",
+    "--procedencia", "--since", "--inflation", "--weights", "--root", "--symbols", "--json-stdin",
+    "--git", "--workshop", "--png",
+];
+
 #[test]
 fn help_sale_0_agrupa_por_pregunta_y_reusa_la_tarjeta() {
     let dir = fixture("ayuda-onb05-grupos");
@@ -33,7 +45,6 @@ fn help_sale_0_agrupa_por_pregunta_y_reusa_la_tarjeta() {
         "Getting started",
         "Orienting yourself",
         "Before you change",
-        "Debt",
         "Drawings",
         "Agents",
     ] {
@@ -85,7 +96,11 @@ fn cada_flag_del_analizador_aparece_en_help() {
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
         .collect();
     for flag in flags.iter().chain(&["--setup", "--check"]) {
-        assert!(palabras.contains(flag), "la ayuda no nombra {flag}: {out}");
+        assert_ne!(
+            palabras.contains(flag),
+            UNLISTED.contains(flag),
+            "{flag} is either in the help or in UNLISTED, not both: {out}"
+        );
     }
     for sub in ["hook", "skill", "setup", "doctor", "update"] {
         assert!(

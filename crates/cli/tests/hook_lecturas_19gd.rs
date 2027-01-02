@@ -1,5 +1,5 @@
-//! T-RUST-19GD: `mcview hook` also orients the first code file a terminal
-//! command is about to read (`cat`, `grep`, ...), once per file per session
+//! T-RUST-19GD: `mcview hook` also orients the code files a terminal command
+//! is about to read (`cat`, `grep`, ...), once per file per session
 //! and shared with the read and edit hooks. A write in the same command
 //! still wins; `MCVIEW_HOOK_READS=0` turns the terminal reads off.
 

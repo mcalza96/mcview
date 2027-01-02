@@ -680,12 +680,12 @@ fn add_pending<'a>(files: &mut Vec<Pending<'a>>, file: Pending<'a>, state: &Stat
     }
 }
 
-/// How many files one shell command orients: about what fits in [`CAP`], and
-/// a command that reads many files does not wait for all their views.
+/// How many views one shell command waits for: about what fits in [`CAP`].
 const PER_COMMAND: usize = 3;
 
-/// One notice for up to `most` files of one `action`, with one time budget. A
-/// file left out of it is not marked as shown, so the next time orients it.
+/// One notice for the files of one `action`, from up to `most` views with one
+/// time budget. A file left out of it is not marked as shown, so the next time
+/// orients it.
 fn orient_together(
     files: Vec<Pending>,
     action: &str,
@@ -696,33 +696,51 @@ fn orient_together(
 ) -> Option<String> {
     let mut notices: Vec<(String, String)> = Vec::new();
     let mut missing = 0;
-    for Pending { index, rel, abs, key } in files {
-        let left = remaining_budget(started, total).filter(|_| notices.len() < most);
-        let Some(left) = left else {
+    for (n, Pending { index, rel, abs, key }) in files.into_iter().enumerate() {
+        let Some(left) = remaining_budget(started, total).filter(|_| n < most) else {
             missing += 1;
             continue;
         };
-        match orient_file(index, &rel, &abs, None, left, state) {
-            Some(text) => notices.push((key, text)),
-            None => {
-                // As with a single file, a slow view is not paid twice.
-                state.mark(&key);
-                missing += usize::from(remaining_budget(started, total).is_none());
-            }
+        if let Some(text) = orient_file(index, &rel, &abs, None, left, state) {
+            notices.push((key, text));
+            continue;
         }
-    }
-    if missing == 0 && notices.len() == 1 {
-        let (key, text) = notices.remove(0);
-        state.mark(&key);
-        return Some(text);
+        let out_of_time = remaining_budget(started, total).is_none();
+        missing += usize::from(out_of_time);
+        // As with a single file, a slow view is not paid twice; but one that
+        // only had the time others left has not had its turn.
+        if n == 0 || !out_of_time {
+            state.mark(&key);
+        }
     }
     notices.sort_by_key(|(_, text)| std::cmp::Reverse(users_in_notice(text)));
     let texts: Vec<&str> = notices.iter().map(|(_, text)| text.as_str()).collect();
-    let (out, shown) = join_notices(&texts, missing, action)?;
+    // When not even the first fits with the others' line, it goes as it came.
+    let (out, shown) = match join_notices(&texts, missing, action) {
+        Some(joined) => joined,
+        None => ((*texts.first()?).to_owned(), 1),
+    };
     for (key, _) in &notices[..shown] {
         state.mark(key);
     }
     Some(out)
+}
+
+/// The notice of one shell command. Most name a single file: it answers as
+/// any other first read or edit of that file.
+fn orient_command(
+    mut files: Vec<Pending>,
+    started: std::time::Instant,
+    total: Duration,
+    state: &State,
+) -> Option<String> {
+    if files.len() > 1 {
+        return orient_together(files, "command", PER_COMMAND, started, total, state);
+    }
+    let Pending { index, rel, abs, key } = files.pop()?;
+    let left = remaining_budget(started, total)?;
+    state.mark(&key);
+    orient_file(index, &rel, &abs, None, left, state)
 }
 
 /// How many files use the one a notice describes, by firm evidence.
@@ -880,11 +898,13 @@ fn before_shell(
         if !abs.is_file() {
             // On record before `after_shell` runs.
             state.mark_created(&key);
+        } else if mcview_extract::language_for_path(&abs).is_none() {
+            // Nothing to orient, and it must not take a code file's turn.
         } else if let Some(index) = index_of(n) {
             add_pending(&mut writes, Pending { index, rel, abs, key }, state);
         }
     }
-    if let Some(text) = orient_together(writes, "command", PER_COMMAND, started, total, state) {
+    if let Some(text) = orient_command(writes, started, total, state) {
         return Some(text);
     }
     // No write to orient (none named, every one already seen or created
@@ -909,7 +929,7 @@ fn before_shell(
             add_pending(&mut reads, Pending { index, rel, abs, key }, state);
         }
     }
-    orient_together(reads, "command", PER_COMMAND, started, total, state)
+    orient_command(reads, started, total, state)
 }
 
 /// Repositories a shell command may write into: the hook's `cwd` plus every

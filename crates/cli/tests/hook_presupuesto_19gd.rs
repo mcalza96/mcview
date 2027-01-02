@@ -192,19 +192,82 @@ fn hook_redirection_target_is_not_a_read() {
     }
 }
 
+/// Time enough for every view, so only the count of files decides.
+const UNHURRIED: &[(&str, &str)] = &[("MCVIEW_HOOK_TIMEOUT_MS", "60000")];
+
+fn shown(out: &str) -> usize {
+    out.matches("mcview orientation for ").count()
+}
+
 #[test]
-fn a_command_orients_up_to_three_files_and_the_next_one_the_rest() {
+fn a_command_orients_three_files_and_the_next_one_the_rest() {
     let d = project("19gd-varios");
     let command = "cat app/a.py app/b.py app/c.py app/d.py app/e.py";
-    let out = pre_bash(&d.0, "v1", command);
-    let shown = out.matches("mcview orientation for ").count();
-    assert!((1..=3).contains(&shown), "{out}");
-    assert_eq!(seen_names(&d.0, "v1").len(), shown, "only what was shown is marked: {out}");
-    assert!(
-        out.contains(&format!("{} more files of this command not shown here", 5 - shown)),
-        "{out}"
-    );
-    let next = pre_bash(&d.0, "v1", command);
-    assert!(next.contains("mcview orientation for "), "the rest: {next}");
+    let out = pre_bash_env(&d.0, "v1", command, UNHURRIED);
+    assert_eq!(shown(&out), 3, "{out}");
+    assert_eq!(seen_names(&d.0, "v1").len(), 3, "only what was shown is marked: {out}");
+    assert!(out.contains("2 more files of this command not shown here"), "{out}");
+    let next = pre_bash_env(&d.0, "v1", command, UNHURRIED);
+    assert_eq!(shown(&next), 2, "the rest: {next}");
     assert!(!next.contains("mcview orientation for app/a.py"), "{next}");
+}
+
+/// Whatever the time allows, a file marked as seen was shown; only the first
+/// one is marked when its own view ran out of time.
+#[test]
+fn a_file_cut_by_the_time_of_others_is_not_marked_seen() {
+    let d = project("19gd-cortado");
+    for ms in (10..=200).step_by(10) {
+        let session = format!("ms{ms}");
+        let limit = ms.to_string();
+        let out = pre_bash_env(
+            &d.0,
+            &session,
+            "cat app/a.py app/b.py app/c.py",
+            &[("MCVIEW_HOOK_TIMEOUT_MS", &limit)],
+        );
+        for name in seen_names(&d.0, &session) {
+            assert!(
+                name == "a.py" || out.contains(&format!("mcview orientation for app/{name}:")),
+                "{ms} ms: {name} marked without being shown: {out}"
+            );
+        }
+    }
+}
+
+#[test]
+fn files_without_orientation_do_not_take_the_turn_of_code() {
+    let d = project("19gd-documentos");
+    let mut docs = Vec::new();
+    for i in 0..5 {
+        let doc = format!("nota{i}.md");
+        std::fs::write(d.join(&doc), "a\n").unwrap();
+        docs.push(doc);
+    }
+    let command = format!("sed -i s/a/b/ {}; cat app/a.py", docs.join(" "));
+    let out = pre_bash_env(&d.0, "s", &command, UNHURRIED);
+    assert!(out.contains("mcview orientation for app/a.py"), "{out}");
+    assert!(!out.contains("not shown here"), "a document is not a missing file: {out}");
+}
+
+#[test]
+fn a_notice_that_does_not_fit_with_others_still_comes() {
+    let d = fixture("19gd-largo");
+    std::fs::create_dir_all(d.join("core")).unwrap();
+    std::fs::write(d.join("core/util.py"), "def shared(rows):\n    return rows\n").unwrap();
+    std::fs::write(d.join("core/z.py"), "def other():\n    return 1\n").unwrap();
+    let deep = ["x".repeat(60), "y".repeat(60), "z".repeat(60)].join("/");
+    std::fs::create_dir_all(d.join(&deep)).unwrap();
+    for i in 0..8 {
+        std::fs::write(
+            d.join(&deep).join(format!("user{i}.py")),
+            format!("from core.util import shared\n\ndef use{i}(rows):\n    return shared(rows)\n"),
+        )
+        .unwrap();
+    }
+    run_ok(&d, &["--init"]);
+    run_ok(&d, &["--reindex"]);
+    let out = pre_bash_env(&d.0, "s", "cat core/util.py core/z.py", UNHURRIED);
+    assert!(out.contains("mcview orientation for core/util.py"), "{out}");
+    assert_eq!(seen_names(&d.0, "s").len(), shown(&out), "{out}");
 }

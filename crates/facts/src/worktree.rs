@@ -111,20 +111,33 @@ pub fn worktree_tops(dir: &Path) -> Option<(PathBuf, PathBuf)> {
 /// T-RUST-19FP: es la única lectura del índice que alimenta la regla de
 /// `build`/`out`/`coverage` en [`crate::exclude`].
 pub fn tracked_files(root: &Path) -> BTreeSet<String> {
+    ls_files(root, &["--cached"]).unwrap_or_default()
+}
+
+/// The files of `folder` (relative to `root`, with `/`) that git does not
+/// ignore, tracked or still to be added, relative to `root`. `None` without a
+/// repository or if git fails.
+pub fn files_not_ignored(root: &Path, folder: &str) -> Option<BTreeSet<String>> {
+    ls_files(root, &["--cached", "--others", "--exclude-standard", "--", folder])
+}
+
+/// `git ls-files` from `root`, with `/` on every system; `None` if git fails.
+fn ls_files(root: &Path, args: &[&str]) -> Option<BTreeSet<String>> {
     let out = git_in(root)
-        .args(["ls-files", "-z", "--cached"])
+        .args(["--literal-pathspecs", "ls-files", "-z"])
+        .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
-        .output();
-    let Ok(out) = out else { return BTreeSet::new() };
-    if !out.status.success() {
-        return BTreeSet::new();
-    }
-    out.stdout
-        .split(|b| *b == 0)
-        .filter(|s| !s.is_empty())
-        .map(|s| String::from_utf8_lossy(s).replace('\\', "/"))
-        .collect()
+        .output()
+        .ok()
+        .filter(|out| out.status.success())?;
+    Some(
+        out.stdout
+            .split(|b| *b == 0)
+            .filter(|s| !s.is_empty())
+            .map(|s| String::from_utf8_lossy(s).replace('\\', "/"))
+            .collect(),
+    )
 }
 
 #[cfg(test)]

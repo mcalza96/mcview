@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Source files that git ignores inside a hidden folder, such as a compiled `.output`, are no
+  longer part of the project. `--diff` counted them as new code and as duplicates, and
+  `--orient` listed them as copies. A hidden folder that git does not ignore stays in, as
+  before, and so does everything in a project without git.
 - In `--locks`, `--propose` and the `mcview_locks` tool, a bare name is that symbol, as in
   `--sequence`, and no longer every symbol of its file. `requires = "guard"` could pass
   without checking anything when `guard` was in the same file as one of the ends;

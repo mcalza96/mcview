@@ -11,8 +11,8 @@
 // after a compaction, each file is oriented again. It asks
 // `mcview hook`, the same entry the Claude Code and Grok hooks use. Fail-open:
 // any error, a missing index or a slow view adds nothing and never blocks the
-// tool. With MCVIEW_EDIT_LIST=1, `edit` takes a list of changes and one
-// orientation covers all their files.
+// tool. `edit` takes a list of changes and one orientation covers all
+// their files; MCVIEW_EDIT_LIST=0 leaves `edit` as it was.
 import { spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
@@ -30,8 +30,8 @@ const SHELL = new Set(["bash", "shell"]);
 // The service that runs plugins may not see your shell's PATH: MCVIEW_BIN
 // names the binary when `mcview` alone does not find it.
 const BIN = process.env.MCVIEW_BIN || "mcview";
-// Off unless asked for: `edit` stays as opencode defines it.
-const EDIT_LIST = process.env.MCVIEW_EDIT_LIST === "1";
+// With MCVIEW_EDIT_LIST=0, `edit` stays as opencode defines it.
+const EDIT_LIST = process.env.MCVIEW_EDIT_LIST !== "0";
 
 function ask(payload) {
   try {

@@ -1,5 +1,5 @@
-//! The opencode plugin with `MCVIEW_EDIT_LIST=1`: `edit` takes a list of
-//! changes, each made by opencode's own `edit`. It runs against a minimal
+//! The opencode plugin makes `edit` take a list of changes, each made by
+//! opencode's own `edit`, unless `MCVIEW_EDIT_LIST=0`. It runs against a minimal
 //! opencode whose `edit` fails according to the name of the file.
 
 mod common;
@@ -119,8 +119,8 @@ fn run_node(dir: &Path, on: bool, case: &Value) -> Value {
         .env("MCVIEW_BIN", bin())
         .env("HARNESS_CASE", case.to_string())
         .env_remove("MCVIEW_EDIT_LIST");
-    if on {
-        cmd.env("MCVIEW_EDIT_LIST", "1");
+    if !on {
+        cmd.env("MCVIEW_EDIT_LIST", "0");
     }
     let out = cmd.output().expect("node runs: the opencode plugin is JavaScript");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -140,9 +140,9 @@ fn called(answer: &Value) -> Vec<&str> {
     calls.iter().map(|c| c["path"].as_str().unwrap()).collect()
 }
 
-/// Guards what the plugin already did.
+/// The way back: with the variable at 0, opencode's own `edit`.
 #[test]
-fn without_the_variable_edit_is_not_touched() {
+fn with_the_variable_at_zero_edit_is_not_touched() {
     let v = opencode("edit-list-off", false, "", json!([change("app/base.py")]));
     assert_eq!(v["untouched"], true, "{v}");
     assert_eq!(v["transforms"], 0, "{v}");

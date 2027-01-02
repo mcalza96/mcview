@@ -116,6 +116,6 @@ also lets the binary refresh the index in the background. It does not add the li
 files already oriented after a compaction; on an opencode without the `context` hook it adds no
 guide and the rest of the plugin still works. If the opencode service does
 not see your shell's `PATH`, set `MCVIEW_BIN` to the binary's path.
-With `MCVIEW_EDIT_LIST=1` in the environment of that service (off by default), `edit` takes a list of
-changes in one or several files, each still made by opencode's own `edit`, and one orientation covers
-all of them.
+The plugin also makes `edit` take a list of changes in one or several files, each still made by
+opencode's own `edit`, and one orientation covers all of them. `MCVIEW_EDIT_LIST=0` in the
+environment of that service leaves `edit` as opencode defines it.

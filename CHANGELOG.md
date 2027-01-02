@@ -9,9 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Optional, in opencode: with `MCVIEW_EDIT_LIST=1`, `edit` takes a list of changes in one or
-  several files, each still made by opencode's own `edit`, and the plugin adds one
-  orientation for all of them. Without the variable nothing changes.
+- In opencode, `edit` takes a list of changes in one or several files, each still made by
+  opencode's own `edit`, and the plugin adds one orientation for all of them. To keep
+  opencode's `edit`, set `MCVIEW_EDIT_LIST=0` in the environment of the opencode service.
 
 ### Fixed
 

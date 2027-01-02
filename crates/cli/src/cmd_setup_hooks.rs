@@ -279,7 +279,7 @@ const HUELLAS_PLUGIN_PUBLICADO: &[&str] = &[
     // 0.7.8 a 0.7.13
     "8809ad81e807cbfc07e467b9340541bd74138a39e5781d73a1c6a52f6aaa2e87",
     // Desde la siguiente: el plugin incrustado actual también está en la lista.
-    "cf708f40adad785041d29d4e0327d37dd2ed194242aa7e18c66bc8fe01354e3d",
+    "f05257e242a0e97c600ddf5099d06b69450f65fa50dd6b5ede55ad1b344a7db3",
 ];
 
 /// Lo que es un texto leído como plugin de opencode, según el único

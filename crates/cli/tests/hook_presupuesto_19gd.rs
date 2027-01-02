@@ -191,3 +191,20 @@ fn hook_redirection_target_is_not_a_read() {
         assert!(out.contains("mcview orientation for app/a.py"), "{label} ({command}): {out}");
     }
 }
+
+#[test]
+fn a_command_orients_up_to_three_files_and_the_next_one_the_rest() {
+    let d = project("19gd-varios");
+    let command = "cat app/a.py app/b.py app/c.py app/d.py app/e.py";
+    let out = pre_bash(&d.0, "v1", command);
+    let shown = out.matches("mcview orientation for ").count();
+    assert!((1..=3).contains(&shown), "{out}");
+    assert_eq!(seen_names(&d.0, "v1").len(), shown, "only what was shown is marked: {out}");
+    assert!(
+        out.contains(&format!("{} more files of this command not shown here", 5 - shown)),
+        "{out}"
+    );
+    let next = pre_bash(&d.0, "v1", command);
+    assert!(next.contains("mcview orientation for "), "the rest: {next}");
+    assert!(!next.contains("mcview orientation for app/a.py"), "{next}");
+}

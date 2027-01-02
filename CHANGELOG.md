@@ -36,6 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Before a console command that reads or writes several code files, the agent hook orients up
+  to three that the session has not seen yet, in one reply of the usual size, and no longer only
+  the first.
 - Right after an edit, the orientation the agent hook adds comes from the last complete index
   instead of waiting for the new one, which in a large repository took longer than the hook
   may wait, so nothing was shown. It says so in one line, and the index is brought up to date

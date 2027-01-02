@@ -174,7 +174,11 @@ fn rows_left_out_are_counted() {
     let shown = out.matches('×').count();
     let (_, json, _) = run(&d, &["--orient", "Left", "--json"]);
     let brief: Value = serde_json::from_str(&json).unwrap();
-    let all = brief["duplicates"].as_array().unwrap().len();
+    // The class's twins; `--json` also lists likeness inside its file, which
+    // depends on the order the folder gives its files.
+    let all = brief["duplicates"].as_array().unwrap().iter()
+        .filter(|r| r["where"].to_string().contains("b.py:"))
+        .count();
     let last = out.trim_end().lines().last().unwrap_or("");
     assert!(shown == 8 && all > 8, "{shown} of {all}: {out}");
     assert!(

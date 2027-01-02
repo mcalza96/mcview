@@ -120,3 +120,61 @@ fn a_block_repeated_only_inside_the_function_is_not_a_twin() {
     run(&d, &["--reindex"]);
     assert_eq!(twins(&d, "only_here"), "");
 }
+
+#[test]
+fn two_symbols_of_one_name_are_each_others_twin() {
+    let d = project("twins-same-name");
+    let body = "    out = []\n    for r in rows:\n        out.append(r.name)\n    out.sort()\n    return out\n";
+    for f in ["a.py", "b.py"] {
+        write(&d, f, &format!("def same_name(rows):\n{body}"));
+    }
+    run(&d, &["--reindex"]);
+    let out = twins(&d, "same_name");
+    assert!(out.contains("a.py:1") && out.contains("b.py:1"), "{out}");
+    let rows = twins_mcp(&d, "same_name").to_string();
+    assert!(rows.contains("a.py:1") && rows.contains("b.py:1"), "{rows}");
+}
+
+#[test]
+fn the_twin_in_another_file_is_not_hidden_by_those_of_the_same_file() {
+    let d = project("twins-near");
+    let same = |f: &str| {
+        format!("def {f}(rows):\n    out = []\n    for r in rows:\n        out.append(r.name)\n    out.sort()\n    return out\n\n\n")
+    };
+    write(&d, "a.py", &(0..7).map(|i| same(&format!("near_{i}"))).collect::<String>());
+    write(&d, "b.py", &same("far"));
+    run(&d, &["--reindex"]);
+    let out = twins(&d, "near_3");
+    assert!(out.contains("far") && out.contains("b.py:1"), "{out}");
+    // One group is one row, also where the rest of the file is listed.
+    let (_, json, _) = run(&d, &["--orient", "near_6", "--json"]);
+    let brief: Value = serde_json::from_str(&json).unwrap();
+    let whole = brief["duplicates"].as_array().unwrap().iter()
+        .filter(|r| r["where"].to_string().contains("b.py:1\""))
+        .count();
+    assert_eq!(whole, 1, "{}", brief["duplicates"]);
+}
+
+#[test]
+fn rows_left_out_are_counted() {
+    let d = project("twins-rest");
+    let class = |c: &str| {
+        let methods: String = (0..11)
+            .map(|i| {
+                let steps: String = (0..=i).map(|n| format!("        rows.step_{i}_{n}(rows.v{n} + {n})\n")).collect();
+                format!("    def m{i}(self, rows):\n{steps}        rows.save()\n        rows.close()\n        return rows.total\n\n")
+            })
+            .collect();
+        format!("class {c}:\n{methods}")
+    };
+    write(&d, "a.py", &class("Left"));
+    write(&d, "b.py", &class("Right"));
+    run(&d, &["--reindex"]);
+    let out = twins(&d, "Left");
+    let shown = out.matches('×').count();
+    let (_, json, _) = run(&d, &["--orient", "Left", "--json"]);
+    let brief: Value = serde_json::from_str(&json).unwrap();
+    let all = brief["duplicates"].as_array().unwrap().len();
+    assert!(shown == 8 && all > 8, "{shown} of {all}: {out}");
+    assert!(out.contains(&format!("and {} more", all - shown)), "{out}");
+}

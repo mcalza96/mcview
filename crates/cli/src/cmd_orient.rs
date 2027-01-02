@@ -638,7 +638,10 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
     };
     if !duplicados.is_empty() {
         println!("\n  ── ALREADY EXISTS ─────────────────────────────────────────");
-        for d in duplicados {
+        // A file or module comes already cut, by section; a symbol does not.
+        let most = if es_simbolo { mcview_views::orient::DEFAULT_TOP } else { usize::MAX };
+        let rest = duplicados.len().saturating_sub(most);
+        for d in duplicados.into_iter().take(most) {
             // T-RUST-18K: las filas generadas van al final (las ordena la
             // vista) y se marcan `generado`, sin esconderse.
             let marca = if d.generado { "  [generado]" } else { "" };
@@ -653,6 +656,9 @@ fn print_orient(r: &mcview_views::orient::OrientBrief) {
             for w in &d.where_ {
                 println!("                          {}", display(w));
             }
+        }
+        if rest > 0 {
+            println!("    … and {rest} more (full list in --json)");
         }
     }
     let homonimos: Vec<&mcview_views::homonyms::HomonymGroup> = if es_simbolo {

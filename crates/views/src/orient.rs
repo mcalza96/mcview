@@ -2029,53 +2029,77 @@ impl From<&SymbolTarget> for SymbolSpan {
     }
 }
 
+/// Which of the asked symbols hold a place, by position; empty when none does.
+fn holders(asked: &[SymbolSpan], file: &str, line: u32) -> Vec<usize> {
+    (0..asked.len()).filter(|i| asked[*i].holds(file, line)).collect()
+}
+
+/// Whether places repeat code of an asked symbol out of it: some are held by
+/// an asked symbol and not all by the same ones. Two symbols that answer to
+/// one name can be each other's twin.
+fn crosses_symbol(holders: &[Vec<usize>]) -> bool {
+    holders.iter().any(|h| *h != holders[0])
+}
+
 /// Whether a duplicates row says that code of an asked symbol, whole or one
 /// of its blocks, is also somewhere else. `places` are `"file:line"`.
 pub fn repeats_symbol<'a>(
     places: impl IntoIterator<Item = &'a str>,
     asked: &[SymbolSpan],
 ) -> bool {
-    let (mut inside, mut elsewhere) = (false, false);
-    for place in places {
-        let Some((file, line)) = place.rsplit_once(':') else {
-            continue;
-        };
-        let here = line.parse().is_ok_and(|line| asked.iter().any(|a| a.holds(file, line)));
-        inside |= here;
-        elsewhere |= !here;
-    }
-    inside && elsewhere
+    let held: Vec<Vec<usize>> = places
+        .into_iter()
+        .filter_map(|place| {
+            let (file, line) = place.rsplit_once(':')?;
+            Some(holders(asked, file, line.parse().ok()?))
+        })
+        .collect();
+    crosses_symbol(&held)
 }
 
-/// The twins of the asked symbols: the whole symbol first, then its blocks.
-/// Unlike [`duplicates_of_target`], which answers for a file, each row names
-/// the code on the other side and not only the first name of its group.
+/// The same items, first one of each key, then the second of each…: a cut
+/// list keeps as many keys as it can.
+fn one_of_each<T, K: Ord>(items: Vec<T>, key: impl Fn(&T) -> K) -> Vec<T> {
+    let mut seen: BTreeMap<K, usize> = BTreeMap::new();
+    let mut turns: Vec<(usize, T)> = items
+        .into_iter()
+        .map(|item| {
+            let turn = seen.entry(key(&item)).or_default();
+            *turn += 1;
+            (*turn, item)
+        })
+        .collect();
+    turns.sort_by_key(|(turn, _)| *turn);
+    turns.into_iter().map(|(_, item)| item).collect()
+}
+
+/// The twins of the asked symbols: the whole symbol first, then its blocks,
+/// generated code last. Unlike [`duplicates_of_target`], which answers for a
+/// file, each row names the code on the other side and not only the first
+/// name of its group, and no row is cut: each output says what it leaves out.
+/// Also returns the groups that are not about those symbols.
 fn twins_of_symbols(
     dups: &Duplicates,
     asked: &[SymbolSpan],
-    top: usize,
+    files: &BTreeSet<String>,
     generated: &BTreeSet<String>,
-) -> Vec<DuplicateRow> {
-    let groups = dups
-        .type12
-        .iter()
-        .map(|g| ("identical", 1.0, g.symbols.iter().collect::<Vec<_>>()))
-        .chain(
-            dups.type3
-                .iter()
-                .map(|p| ("casi", py_round(p.jaccard, 2), vec![&p.a, &p.b])),
-        );
-    let mut rows: Vec<(bool, bool, DuplicateRow)> = Vec::new();
-    for (kind, jaccard, members) in groups {
-        let (own, mut others): (Vec<&DupSymbol>, Vec<&DupSymbol>) =
-            members.iter().copied().partition(|s| asked.iter().any(|a| a.holds(&s.file, s.line)));
-        if own.is_empty() || others.is_empty() {
-            continue;
+) -> (Vec<DuplicateRow>, Duplicates) {
+    let held = |s: &DupSymbol| holders(asked, &s.file, s.line);
+    let row_of = |kind: &str, jaccard: f64, members: &[&DupSymbol]| {
+        let places: Vec<Vec<usize>> = members.iter().map(|s| held(s)).collect();
+        if !crosses_symbol(&places) {
+            return None;
         }
+        let (own, mut others): (Vec<&DupSymbol>, Vec<&DupSymbol>) =
+            members.iter().copied().partition(|s| !held(s).is_empty());
+        let own = one_of_each(own, |s| held(s));
         others.sort_by_key(|s| !asked.iter().any(|a| a.file == s.file));
+        let others = one_of_each(others, |s| s.file.as_str());
         let mut names: Vec<&str> = Vec::new();
-        for s in own.iter().take(1).chain(&others) {
-            if !names.contains(&s.name.as_str()) {
+        for s in own.iter().take(1).chain(&others).chain(own.iter().skip(1)) {
+            // Another block of the same symbol is not a name on the other side.
+            let twin = held(s).is_empty() || held(s) != held(own[0]);
+            if (names.is_empty() || twin) && !names.contains(&s.name.as_str()) {
                 names.push(&s.name);
             }
         }
@@ -2095,11 +2119,30 @@ fn twins_of_symbols(
                 .map(|s| s.loc())
                 .collect(),
         };
-        rows.push((row.generado, !whole, row));
+        Some((row.generado, !whole, row))
+    };
+    let mut rows: Vec<(bool, bool, DuplicateRow)> = Vec::new();
+    let mut rest = Duplicates::default();
+    for group in &dups.type12 {
+        match row_of("identical", 1.0, &group.symbols.iter().collect::<Vec<_>>()) {
+            Some(row) => rows.push(row),
+            None if group.symbols.iter().any(|s| files.contains(&s.file)) => {
+                rest.type12.push(group.clone());
+            }
+            None => {}
+        }
+    }
+    for pair in &dups.type3 {
+        match row_of("casi", py_round(pair.jaccard, 2), &[&pair.a, &pair.b]) {
+            Some(row) => rows.push(row),
+            None if files.contains(&pair.a.file) || files.contains(&pair.b.file) => {
+                rest.type3.push(pair.clone());
+            }
+            None => {}
+        }
     }
     rows.sort_by_key(|(generated, block, _)| (*generated, *block));
-    rows.truncate(top);
-    rows.into_iter().map(|(_, _, row)| row).collect()
+    (rows.into_iter().map(|(_, _, row)| row).collect(), rest)
 }
 
 /// One hot symbol inside the target.
@@ -6717,18 +6760,12 @@ where
         None => Vec::new(),
     };
     let duplicates = dups.map_or_else(Vec::new, |d| {
-        let of_files = duplicates_of_target(d, &files, top, generated);
         if asked.is_empty() {
-            return of_files;
+            return duplicates_of_target(d, &files, top, generated);
         }
         let spans: Vec<SymbolSpan> = asked.iter().map(SymbolSpan::from).collect();
-        // The file's own list is cut before knowing which symbol was asked.
-        let mut rows = twins_of_symbols(d, &spans, top, generated);
-        rows.extend(
-            of_files
-                .into_iter()
-                .filter(|r| !repeats_symbol(r.where_.iter().map(String::as_str), &spans)),
-        );
+        let (mut rows, rest) = twins_of_symbols(d, &spans, &files, generated);
+        rows.extend(duplicates_of_target(&rest, &files, top, generated));
         rows
     });
 

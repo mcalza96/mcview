@@ -66,3 +66,36 @@ fn diff_does_not_count_a_build_written_to_a_hidden_folder() {
     let v: serde_json::Value = serde_json::from_str(&json).expect("json");
     assert_eq!(v["net_total"], 0, "{json}");
 }
+
+#[test]
+fn a_tracked_file_and_a_folder_the_config_names_stay_in() {
+    let dir = fixture("hidden-ignored-kept");
+    project(&dir);
+    put(&dir, ".gitignore", ".output\n.mcview\n");
+    git_en(&dir, &["init", "-q", "."]);
+    git_en(&dir, &["add", "-f", ".output/server/total.ts"]);
+    put(&dir, ".output/server/other.ts", TOTAL);
+    let (_, out, _) = run(&dir, &["--duplicates"]);
+    assert!(out.contains(".output/server/total.ts"), "tracked: {out}");
+    assert!(!out.contains(".output/server/other.ts"), "ignored beside it: {out}");
+
+    git_en(&dir, &["rm", "-q", "--cached", ".output/server/total.ts"]);
+    assert_eq!(groups(&dir), 0, "no longer tracked");
+    let toml = fs::read_to_string(dir.join("mcview.toml")).unwrap();
+    put(&dir, "mcview.toml", &format!("{toml}\n[roots]\ndirs = [\".output/\"]\n"));
+    assert_eq!(groups(&dir), 1, "the config names it");
+}
+
+#[test]
+fn diff_sees_a_file_deleted_from_a_hidden_folder() {
+    let dir = fixture("hidden-deleted-diff");
+    project(&dir);
+    put(&dir, ".gitignore", ".output\n.mcview\n");
+    put(&dir, ".scripts/extra.ts", "export function extra(a: number) {\n  return a + 1;\n}\n");
+    git_en(&dir, &["init", "-q", "."]);
+    git_en(&dir, &["add", "."]);
+    git_en(&dir, &["commit", "-q", "-m", "start"]);
+    git_en(&dir, &["rm", "-q", ".scripts/extra.ts"]);
+    let (_, out, err) = run(&dir, &["--diff", "HEAD"]);
+    assert!(out.contains("files touched: 1"), "{out}{err}");
+}

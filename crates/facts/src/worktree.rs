@@ -111,33 +111,33 @@ pub fn worktree_tops(dir: &Path) -> Option<(PathBuf, PathBuf)> {
 /// T-RUST-19FP: es la única lectura del índice que alimenta la regla de
 /// `build`/`out`/`coverage` en [`crate::exclude`].
 pub fn tracked_files(root: &Path) -> BTreeSet<String> {
-    ls_files(root, &["--cached"]).unwrap_or_default()
+    ls_files(root, &["--cached"])
 }
 
-/// The files of `folder` (relative to `root`, with `/`) that git does not
-/// ignore, tracked or still to be added, relative to `root`. `None` without a
-/// repository or if git fails.
-pub fn files_not_ignored(root: &Path, folder: &str) -> Option<BTreeSet<String>> {
-    ls_files(root, &["--cached", "--others", "--exclude-standard", "--", folder])
+/// What git ignores under `root`, relative to it: files, and whole folders
+/// ending in `/`. Tracked files are never in it. Empty without a repository,
+/// if git fails, or if `root` itself is ignored.
+pub fn ignored_paths(root: &Path) -> BTreeSet<String> {
+    ls_files(root, &["--others", "--ignored", "--exclude-standard", "--directory"])
 }
 
-/// `git ls-files` from `root`, with `/` on every system; `None` if git fails.
-fn ls_files(root: &Path, args: &[&str]) -> Option<BTreeSet<String>> {
+/// `git ls-files` from `root`, with `/` on every system; empty if git fails.
+fn ls_files(root: &Path, args: &[&str]) -> BTreeSet<String> {
     let out = git_in(root)
-        .args(["--literal-pathspecs", "ls-files", "-z"])
+        .args(["ls-files", "-z"])
         .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|out| out.status.success())?;
-    Some(
-        out.stdout
-            .split(|b| *b == 0)
-            .filter(|s| !s.is_empty())
-            .map(|s| String::from_utf8_lossy(s).replace('\\', "/"))
-            .collect(),
-    )
+        .output();
+    let Ok(out) = out else { return BTreeSet::new() };
+    if !out.status.success() {
+        return BTreeSet::new();
+    }
+    out.stdout
+        .split(|b| *b == 0)
+        .filter(|s| !s.is_empty())
+        .map(|s| String::from_utf8_lossy(s).replace('\\', "/"))
+        .collect()
 }
 
 #[cfg(test)]

@@ -742,6 +742,10 @@ impl Config {
             .collect();
         let mut out = DirExcludes::new();
         out.set_root(&self.root);
+        let named = [&self.root_dirs, &self.product_dirs, &self.external_dirs, &self.generated_dirs];
+        for folder in named.into_iter().flatten() {
+            out.keep(folder);
+        }
         for entry in &self.ignored_dirs {
             let regla = crate::exclude::DirRule::parse(entry);
             if declaradas.contains(&regla) || !DEFAULT_IGNORED.contains(&entry.as_str()) {

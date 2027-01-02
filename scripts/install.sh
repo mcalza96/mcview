@@ -451,10 +451,12 @@ install_from_source() {
     || fail "mcview --mcp did not answer"
   TOOLS_EXPECTED=$(sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/crates/cli/src/mcp_tools.json")
   [ -n "$TOOLS_EXPECTED" ] || fail "could not read the versioned tools"
+  # tools/list offers part of them: the others answer a call by name.
+  TOOL_COUNT=0
   for tool in $TOOLS_EXPECTED; do
-    grep -q "\"$tool\"" "$PROBE/mcp.out" || fail "tools/list does not include $tool"
+    if grep -q "\"$tool\"" "$PROBE/mcp.out"; then TOOL_COUNT=$((TOOL_COUNT + 1)); fi
   done
-  TOOL_COUNT=$(printf '%s\n' "$TOOLS_EXPECTED" | wc -l | tr -d ' ')
+  [ "$TOOL_COUNT" -gt 0 ] || fail "tools/list offers none of the versioned tools"
   log "mcview --mcp tools/list OK ($TOOL_COUNT tools)"
 
   report_final "$CLI_VERSION"

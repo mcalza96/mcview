@@ -51,8 +51,7 @@ Everything below is mcview measuring **itself**, over this very workspace.
 Read it against the caveat, not around it: this is structural centrality, and it is *measured*
 not to predict execution (AUC 0.506). `crates/facts/src/display.rs` holding 12% of the mass says
 that almost every command prints through it, not that it is the most important file. Each row
-is a file, with or without declared `[modules]`; without them the text says the rows are files
-(`--modules` is the command that falls back to grouping by directory in that case).
+is a file, with or without declared `[modules]`; without them the text says the rows are files.
 
 `--orient <target> --flow --mermaid map` gives the neighbourhood — who reaches a target, what
 it reaches, and what every path crosses first:
@@ -172,17 +171,6 @@ cannot count: names built at runtime and plugins loaded by name never reach the 
 so absence from the chain is not proof of no use. The target's own file can appear as a row, marked `(same file)`. A name
 shared by several symbols gets one chain per symbol, never mixed.
 
-And when the question is a JOURNEY rather than a map, `--walkthrough <spec.toml>` draws it: lanes
-per process, stages in order, and the cuts as **bands** rather than arrows. It does not infer the
-journey — it receives it, because the useful unit is a STAGE and a stage is a grouping a person
-makes. What the tool does is refuse to draw a stage whose target does not resolve, so no box on
-the figure was invented. SVG always; PNG only if a converter is already on the machine.
-
-There is a third view, `--atlas`, and it is deliberately **not** shown here. It is an
-interactive 2D canvas, so putting it in this file would mean a screenshot — and the position
-of this project is that its output is text on purpose, because an image cannot be diffed and
-goes stale without saying so. Run `mcview --atlas > atlas.html` and open that file.
-
 ### "Alive" is not a boolean
 
 Collapsing it overestimated liveness by a factor of eight on the first project measured.
@@ -215,7 +203,7 @@ the levels above and changes none of them.
 | **`DEAD_CANDIDATE`** | Not a deletion order. A hypothesis with no *static* evidence of use. Names reached only through a string — a registry, `mock.patch`, config dispatch — are invisible to it. |
 | **flow / paths** | Structure, not execution. A path here may never be walked; an absent one may exist through dynamic dispatch. The bias is toward the false negative: it never invents a path. |
 | **sequence** | The *written* order. A call inside an `if` appears even if it never runs; a dynamically dispatched one does not appear even if it always runs. |
-| **cohesion** | Below 0.15 does not mean "split it" — it means it is not a unit, it is crosscutting infrastructure. `--hierarchy` measures it without hubs and gives a different number. |
+| **cohesion** | Below 0.15 does not mean "split it" — it means it is not a unit, it is crosscutting infrastructure. |
 | **runtime** | Confirms, never rules out. "Not observed" may mean it sits behind an `if`, fell outside the window, or ran in a process with no probe. |
 | **`--diff`** | Typed signals, never a single score. Only `net_symbols` is validated against history; change heat and concentration are not. |
 | **duplicates** | Same shape is not the same responsibility. Ask what would happen if *one* copy diverged. |

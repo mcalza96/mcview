@@ -38,6 +38,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `--help`, the skill and the docs tables name fewer commands: the ones used while working on a
+  change. Nothing was removed: the others still answer as before and `docs/commands.md` names
+  them in its last section.
+- The MCP server lists 7 tools instead of 15: `mcview_orient`, `mcview_exists`, `mcview_diff`,
+  `mcview_process`, `mcview_status`, `mcview_duplicates` and `mcview_init`. A client that calls
+  one of the other eight by name still gets its answer.
 - Right after an edit, the orientation the agent hook adds comes from the last complete index
   instead of waiting for the new one, which in a large repository took longer than the hook
   may wait, so nothing was shown. It says so in one line, and the index is brought up to date

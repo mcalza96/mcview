@@ -137,3 +137,11 @@ fn changes_without_a_path_leave_the_edit_as_it_was() {
     assert_eq!(notice(&d, "s2", changes), plain);
     assert_eq!(notice(&d, "s3", json!({"edits": [{"old_string": "a"}]})), "");
 }
+
+#[test]
+fn a_list_left_with_one_new_file_keeps_the_form_of_a_list() {
+    let d = project("edit-list-one-left", 1);
+    let out = notice(&d, "s", edits(&["base.py", "fresh.py"]));
+    assert!(out.contains(&head("base.py")), "{out}");
+    assert!(!out.contains("Full view: "), "{out}");
+}

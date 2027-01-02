@@ -31,6 +31,7 @@ use mcview_extract::cache::PACK_NAME;
 use mcview_facts::worktree::{canon, worktree_tops};
 use mcview_index::{freshness, Freshness};
 use serde_json::{json, Value};
+use std::cell::OnceCell;
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -151,11 +152,12 @@ hooks: a file oriented on read is not repeated on edit) or on an edit
 (orientation of the file, once per session; for a new
 Python file, what already exists with that shape; for an edit with a list of
 changes, one reply for all its files). PreToolUse on a shell
-command: the first file the command will write that this session has not
-seen yet, if the command names one (`sed -i`, `>`, heredocs, python); when
-there is no such write to orient, the first code file the command will
-read (`cat`, `head`, `sed -n`, `grep`, `rg`, ...), once per session and
-shared with the read and edit hooks (MCVIEW_HOOK_READS=0 turns it off).
+command: the files the command will write that this session has not seen
+yet, if the command names any (`sed -i`, `>`, heredocs, python); when there
+is no such write to orient, the code files the command will read (`cat`,
+`head`, `sed -n`, `grep`, `rg`, ...), once per session and shared with the
+read and edit hooks (MCVIEW_HOOK_READS=0 turns it off). One reply for
+up to three files of a command; the next command orients the rest.
 PreCompact/PostCompact
 (reset: PreCompact cannot add context to the model, so the reminder rides on
 the next SessionStart; Claude Code also resets on SessionStart after a
@@ -638,8 +640,7 @@ fn paths_of_edits(tool_input: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// One notice for all the files of one edit, with one time budget. A file
-/// left out of it is not marked as shown, so its next edit orients it.
+/// The files of one edit that this session has not seen yet.
 fn before_edits(
     targets: &[&str],
     cwd: &Path,
@@ -648,46 +649,98 @@ fn before_edits(
     state: &State,
 ) -> Option<String> {
     let started = std::time::Instant::now();
-    let total = budget();
-    let mut asked = std::collections::BTreeSet::new();
-    let mut notices: Vec<(String, String)> = Vec::new();
-    let mut missing = 0;
+    let mut files: Vec<Pending> = Vec::new();
     for target in targets {
         let abs = absolute_under(cwd, target);
         let Some(rel) = relative_to(root, &abs) else {
             continue;
         };
         let key = seen_key(root, &rel);
-        if !asked.insert(key.clone()) {
-            continue;
-        }
         if !abs.is_file() {
             state.mark_created(&key);
-            continue;
+        } else {
+            add_pending(&mut files, Pending { index, rel, abs, key }, state);
         }
-        if state.seen(&key) {
-            continue;
-        }
-        let Some(left) = remaining_budget(started, total) else {
+    }
+    orient_together(files, "edit", usize::MAX, started, budget(), state)
+}
+
+/// A file an edit or a shell command names, still to be oriented.
+struct Pending<'a> {
+    index: &'a Index,
+    rel: String,
+    abs: PathBuf,
+    key: String,
+}
+
+/// Adds a file once, unless this session has already seen it.
+fn add_pending<'a>(files: &mut Vec<Pending<'a>>, file: Pending<'a>, state: &State) {
+    if !state.seen(&file.key) && files.iter().all(|f| f.key != file.key) {
+        files.push(file);
+    }
+}
+
+/// How many notices one shell command gets: about what fits in [`CAP`].
+const PER_COMMAND: usize = 3;
+
+/// One text for the files of one `action`, from up to `most` notices with one
+/// time budget. A file with nothing to say gives way to the next. A file left out of it is not marked as shown, so the next time
+/// orients it.
+fn orient_together(
+    files: Vec<Pending>,
+    action: &str,
+    most: usize,
+    started: std::time::Instant,
+    total: Duration,
+    state: &State,
+) -> Option<String> {
+    let mut notices: Vec<(String, String)> = Vec::new();
+    let mut missing = 0;
+    for (n, Pending { index, rel, abs, key }) in files.into_iter().enumerate() {
+        let Some(left) = remaining_budget(started, total).filter(|_| notices.len() < most) else {
             missing += 1;
             continue;
         };
-        match orient_file(index, &rel, &abs, None, left, state) {
-            Some(text) => notices.push((key, text)),
-            None => {
-                // As with a single file, a slow view is not paid twice.
-                state.mark(&key);
-                missing += usize::from(remaining_budget(started, total).is_none());
-            }
+        if let Some(text) = orient_file(index, &rel, &abs, None, left, state) {
+            notices.push((key, text));
+            continue;
+        }
+        let out_of_time = remaining_budget(started, total).is_none();
+        missing += usize::from(out_of_time);
+        // As with a single file, a slow view is not paid twice; but one that
+        // only had the time others left has not had its turn.
+        if n == 0 || !out_of_time {
+            state.mark(&key);
         }
     }
     notices.sort_by_key(|(_, text)| std::cmp::Reverse(users_in_notice(text)));
     let texts: Vec<&str> = notices.iter().map(|(_, text)| text.as_str()).collect();
-    let (out, shown) = join_notices(&texts, missing)?;
+    // When not even the first fits with the others' line, it goes as it came.
+    let (out, shown) = match join_notices(&texts, missing, action) {
+        Some(joined) => joined,
+        None => ((*texts.first()?).to_owned(), 1),
+    };
     for (key, _) in &notices[..shown] {
         state.mark(key);
     }
     Some(out)
+}
+
+/// The notice of one shell command. Most name a single file: it answers as
+/// any other first read or edit of that file.
+fn orient_command(
+    mut files: Vec<Pending>,
+    started: std::time::Instant,
+    total: Duration,
+    state: &State,
+) -> Option<String> {
+    if files.len() > 1 {
+        return orient_together(files, "command", PER_COMMAND, started, total, state);
+    }
+    let Pending { index, rel, abs, key } = files.pop()?;
+    let left = remaining_budget(started, total)?;
+    state.mark(&key);
+    orient_file(index, &rel, &abs, None, left, state)
 }
 
 /// How many files use the one a notice describes, by firm evidence.
@@ -701,7 +754,7 @@ fn users_in_notice(text: &str) -> u64 {
 /// closing lines once. Each file gets its lines up to who uses it, in the
 /// order given and while they fit; the room left goes to the other lines.
 /// Returns the text and how many notices it has; `missing` files had none.
-fn join_notices(notices: &[&str], missing: usize) -> Option<(String, usize)> {
+fn join_notices(notices: &[&str], missing: usize, action: &str) -> Option<(String, usize)> {
     let caveat = notices.iter().any(|n| n.ends_with(CAVEAT));
     let tail = if caveat {
         format!("{NAMES_ARE_DATA}\n{CAVEAT}")
@@ -710,7 +763,7 @@ fn join_notices(notices: &[&str], missing: usize) -> Option<(String, usize)> {
     };
     let left_out = |n: usize| {
         let noun = if n == 1 { "file" } else { "files" };
-        format!("{n} more {noun} of this edit not shown here: mcview --orient FILE.\n")
+        format!("{n} more {noun} of this {action} not shown here: mcview --orient FILE.\n")
     };
     let size = |lines: &[&str]| lines.iter().map(|l| l.chars().count() + 1).sum::<usize>();
     // The room for that line is kept even if in the end it is not needed.
@@ -802,11 +855,10 @@ fn before_read(
 }
 
 /// Before a shell command: parse the paths it will write and orient the
-/// first existing file this session has not seen yet. When there is no
-/// write to orient, the first code file it will read gets the same
-/// orientation instead (T-RUST-19GD), one per command and with the same
-/// once-per-file keys as [`before_read`]. Uses the same worktree roots
-/// as [`after_shell`].
+/// existing files this session has not seen yet. When there is no write to
+/// orient, the code files it will read get the same orientation instead
+/// (T-RUST-19GD), with the same once-per-file keys as [`before_read`]. Uses
+/// the same worktree roots as [`after_shell`].
 fn before_shell(
     input: &Value,
     cwd: &Path,
@@ -824,72 +876,60 @@ fn before_shell(
     let started = std::time::Instant::now();
     let total = budget();
     let repos = shell_repos(command, cwd, cfg_path, root);
-    // Every target is walked even after the one to orient is found: the
-    // files the command creates must be on record before `after_shell` runs.
-    let mut first = None;
+    // Looked up once per repository, and only if a file of it needs it.
+    let indexes: Vec<OnceCell<Option<Index>>> = repos.iter().map(|_| OnceCell::new()).collect();
+    let index_of = |n: usize| {
+        let (cfg, repo) = &repos[n];
+        indexes[n].get_or_init(|| Index::locate(cfg, repo)).as_ref()
+    };
+    let place = |abs: &Path| {
+        repos.iter().enumerate().find_map(|(n, (_, repo))| {
+            let rel = relative_to(repo, abs)?;
+            let key = seen_key(repo, &rel);
+            Some((n, rel, key))
+        })
+    };
+    let mut writes: Vec<Pending> = Vec::new();
     for (eff_cwd, target) in shell_write_targets(command, cwd) {
         let abs = absolute_under(&eff_cwd, &target);
-        let Some((cfg, repo, rel)) = repos
-            .iter()
-            .find_map(|(cfg, r)| Some((cfg, r, relative_to(r, &abs)?)))
-        else {
+        let Some((n, rel, key)) = place(&abs) else {
             continue;
         };
-        let key = seen_key(repo, &rel);
         if !abs.is_file() {
+            // On record before `after_shell` runs.
             state.mark_created(&key);
-        } else if first.is_none() && !state.seen(&key) {
-            first = Some((cfg, repo, rel, abs, key));
+        } else if mcview_extract::language_for_path(&abs).is_none() {
+            // Nothing to orient, and it must not take a code file's turn.
+        } else if let Some(index) = index_of(n) {
+            add_pending(&mut writes, Pending { index, rel, abs, key }, state);
         }
     }
-    if let Some((cfg, repo, rel, abs, key)) = first {
-        if let Some(index) = Index::locate(cfg, repo) {
-            let Some(left) = remaining_budget(started, total) else {
-                return None;
-            };
-            // Marked before the view runs, like an edit.
-            state.mark(&key);
-            if let Some(text) = orient_file(&index, &rel, &abs, None, left, state) {
-                return Some(text);
-            }
-        }
+    if let Some(text) = orient_command(writes, started, total, state) {
+        return Some(text);
     }
     // No write to orient (none named, every one already seen or created
-    // here, or the first write would not orient): orient the first code
-    // file the command will read that this session has not seen, under
-    // the same rules as `before_read`.
+    // here, or none would orient): the code files the command will read,
+    // under the same rules as `before_read`.
     if !reads_enabled() {
         return None;
     }
+    let mut reads: Vec<Pending> = Vec::new();
     for (eff_cwd, target) in shell_targets(command, cwd, reads_in_segment) {
         let abs = absolute_under(&eff_cwd, &target);
         if !abs.is_file() || mcview_extract::language_for_path(&abs).is_none() {
             continue;
         }
-        let Some((cfg, repo, rel)) = repos
-            .iter()
-            .find_map(|(cfg, r)| Some((cfg, r, relative_to(r, &abs)?)))
-        else {
+        let Some((n, rel, key)) = place(&abs) else {
             continue;
         };
-        let key = seen_key(repo, &rel);
-        if state.seen(&key) || state.created(&key) {
+        if state.created(&key) {
             continue;
         }
-        let Some(index) = Index::locate(cfg, repo) else {
-            continue;
-        };
-        // Not attempted when the budget is spent, so it is not marked seen.
-        let Some(left) = remaining_budget(started, total) else {
-            return None;
-        };
-        state.mark(&key);
-        if let Some(text) = orient_file(&index, &rel, &abs, None, left, state) {
-            return Some(text);
+        if let Some(index) = index_of(n) {
+            add_pending(&mut reads, Pending { index, rel, abs, key }, state);
         }
-        // A file that would not orient gives way to the next operand.
     }
-    None
+    orient_command(reads, started, total, state)
 }
 
 /// Repositories a shell command may write into: the hook's `cwd` plus every

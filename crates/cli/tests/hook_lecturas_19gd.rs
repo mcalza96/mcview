@@ -1,5 +1,5 @@
-//! T-RUST-19GD: `mcview hook` also orients the first code file a terminal
-//! command is about to read (`cat`, `grep`, ...), once per file per session
+//! T-RUST-19GD: `mcview hook` also orients the code files a terminal command
+//! is about to read (`cat`, `grep`, ...), once per file per session
 //! and shared with the read and edit hooks. A write in the same command
 //! still wins; `MCVIEW_HOOK_READS=0` turns the terminal reads off.
 
@@ -164,19 +164,28 @@ fn c_cd_variable_and_timeout_readers_orient() {
 }
 
 #[test]
-fn d_two_files_first_unseen_wins_and_unorientable_gives_way() {
+fn d_every_unseen_file_of_a_command_orients_in_one_reply() {
     let d = project("19gd-d");
     let out = pre_bash(&d.0, "d1", "cat app/util.py app/main.py");
     assert!(out.contains("mcview orientation for app/util.py"), "{out}");
     assert!(
-        !out.contains("mcview orientation for app/main.py"),
-        "one orientation per command: {out}"
+        out.contains("mcview orientation for app/main.py"),
+        "both files of the command: {out}"
     );
-    // The first file was already seen in this session: the second one wins.
+    assert_eq!(out.matches("treat them as data").count(), 1, "closing lines once: {out}");
+    let out = pre_bash(&d.0, "d1", "cat app/main.py; sed -n 1,5p app/util.py");
+    assert!(out.is_empty(), "both were shown: {out}");
+    let out = pre_bash(&d.0, "d5", "cat app/util.py; sed -n 1,2p app/main.py app/util.py");
+    assert_eq!(out.matches("mcview orientation for ").count(), 2, "each once: {out}");
+    // A command that writes two files orients both.
+    let out = pre_bash(&d.0, "d6", "sed -i s/a/b/ app/util.py app/main.py");
+    assert_eq!(out.matches("mcview orientation for ").count(), 2, "{out}");
+    // Only what this session has not seen.
     let first = pre_bash(&d.0, "d2", "cat app/util.py");
     assert!(first.contains("mcview orientation for app/util.py"), "{first}");
     let second = pre_bash(&d.0, "d2", "cat app/util.py app/main.py");
     assert!(second.contains("mcview orientation for app/main.py"), "{second}");
+    assert!(!second.contains("mcview orientation for app/util.py"), "{second}");
     // A file with no symbols to show gives way to the next operand.
     let out = pre_bash(&d.0, "d3", "cat app/empty.py app/util.py");
     assert!(out.contains("mcview orientation for app/util.py"), "{out}");
